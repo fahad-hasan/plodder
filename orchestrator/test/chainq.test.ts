@@ -116,6 +116,15 @@ describe("queue: chain tasks", () => {
     expect(q.add({ dir: proj, text: "x", kind: "chain", steps: [{ agent: "coder", model: "local" }], continuesFrom: "/etc/passwd" }, "me")).toBe("continues from an unknown output");
   });
 
+  test("outputs leaves out an output whose file is gone (the add form never offers it)", () => {
+    put("code/proj/.harness/chains/old/1-judge.md", "NOTES\n- [major] x");
+    const here = join(proj, ".harness/chains/old/1-judge.md"), gone = join(proj, ".harness/chains/old/2-coder.md");
+    put("code/proj/.harness/outputs.json", JSON.stringify([
+      { id: "old-1", label: "Judge findings", kind: "findings", task: "old", step: 1, agent: "judge", model: "minimax", at: "2026-12-12T10:00:00Z", path: here },
+      { id: "old-2", label: "Coder changes", kind: "changes", task: "old", step: 2, agent: "coder", model: "local", at: "2026-12-12T11:00:00Z", path: gone }]));
+    expect(queue().outputs(proj).map((o) => o.id)).toEqual(["old-1"]);
+  });
+
   test("a finished job reads the chain state: questions from the planner's scope.json", async () => {
     seed([{ state: "running", job: "t0-chain", stage: "chain" as any, pid: 1 }]);
     put("harness/queue/jobs/t0-chain.result.json", JSON.stringify({ exit: 0 }));

@@ -560,10 +560,10 @@ export function createQueue(d: QueueDeps) {
       try { chain = JSON.parse(readFileSync(join(chainDir(t), "chain.json"), "utf8")); } catch { /* none */ }
       return { chain, state: chainState(t) };
     },
-    /** A project's outputs, newest first (seeded from its plans the first time). */
+    /** A project's outputs, newest first (seeded from its plans the first time); one whose file is gone is left out. */
     outputs(dirIn: string) {
       const dir = projectDir(dirIn);
-      return dir ? readOutputs(dir) : [];
+      return dir ? readOutputs(dir).filter((o) => existsSync(o.path)) : [];
     },
     plan(id: string): string | null {
       const t = find(id);
