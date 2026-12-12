@@ -1,0 +1,442 @@
+// The chain runner (plan 2026-12-12-agent-chains, Task 4), grown from the direct2.ts baseline runner.
+//   bun run orchestrator/src/chain.ts <project>/.harness/chains/<task>/chain.json
+// Runs one chain step by step: session steps as OpenCode sessions with the generated agent `<key>-<model>`, Planner
+// steps through `cli.ts plan`, Approval as a wait. State goes to state.json beside chain.json after every change, so a
+// kill at any moment resumes cleanly: finished steps never rerun, and an in-flight turn is waited for again, not resent.
+// A wait (questions or approval) writes result "waiting" and returns; the queue sets `answers`, `approved` (+ `note`)
+// or `stopped` in state.json and launches the runner again.
+// Reads opencode/agents.json for labels and step caps; never opencode.json (it holds API keys) or a secrets folder.
+
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, relative, resolve } from "node:path";
+import { changedFiles, countFindings, plannerMode, turnDecision, type ModelKey, type Step } from "./chainlogic";
+import { OpencodeClient, type Backend, type Session } from "./opencode";
+import { judgePrompt } from "./orchestrator";
+
+export interface ChainFile { task: string; dir: string; request: string; images: string[]; input?: string; steps: Step[] }
+export interface StepState {
+  status: "pending" | "running" | "waiting" | "done" | "skipped" | "failed"; sessions: string[]; output?: string; findings?: number;
+  error?: string; minutes?: number; wait?: "questions" | "approval"; answers?: Record<string, string>[]; note?: string; sent?: boolean;
+  turns?: number; idle?: number;
+  approved?: boolean;   // set by the queue on an Approval step (with an optional `note` for the next step)
+  stopped?: boolean;    // set by the queue: ends the chain "stopped" (also accepted on ChainState)
+  next?: string;        // the message the next turn sends (kept so a restart sends the same one)
+  ended?: boolean;      // the current session's work ended "done"; only the bookkeeping is left
+  task?: number;        // Task Coder: index of the plan task in progress
+}
+/** `step` is the 1-based number of the step in progress (the last one once the chain is done). */
+export interface ChainState { step: number; steps: StepState[]; result?: "done" | "failed" | "stopped" | "waiting"; planOfRecord?: string; stopped?: boolean }
+export interface Output { id: string; label: string; kind: string; task: string; step: number; agent: string; model: string; at: string; path: string }
+export interface ChainDeps { backend: Backend; spawn: (argv: string[], cwd: string) => Promise<number>; now: () => number }
+
+const HERE = import.meta.dir;
+const AGENTS_FILE = join(HERE, "..", "..", "opencode", "agents.json");
+const PACK_SCRIPT = join(HERE, "..", "..", "dashboard", "judge_pack.ps1");
+// HARNESS_CHAIN_CLI: a stand-in `cli.ts` for the dry run (plan Task 8a); the real one otherwise.
+const CLI = process.env.HARNESS_CHAIN_CLI ?? join(HERE, "cli.ts");
+const MAX_TURNS = 60;
+const TURN_TIMEOUT_MS = 8 * 3600_000;
+const CARRY_ON = "Use your best judgement and carry on.";
+
+/** The project's files as `path:size:mtimeMs` (direct2.ts). `.harness` is left out: the chain's own state lives there. */
+export function tree(d: string, out: string[] = []): string[] {
+  if (!existsSync(d)) return out;
+  for (const n of readdirSync(d, { withFileTypes: true })) {
+    if (["node_modules", ".git", ".harness"].includes(n.name)) continue;
+    const p = join(d, n.name);
+    if (n.isDirectory()) tree(p, out);
+    else if (n.isFile()) { const s = statSync(p); out.push(`${p}:${s.size}:${s.mtimeMs}`); }
+  }
+  return out;
+}
+
+const isReview = (s?: Step) => s?.agent === "judge" || s?.agent === "quick-review";
+const readJson = (f: string) => JSON.parse(readFileSync(f, "utf8"));
+const readText = (f: string) => readFileSync(f, "utf8");
+
+/** The plan.json beside a plan: `<dir>/plan.md` -> `<dir>/plan.json`; a step output `<n>-planner.md` -> `<n>-planner/plan.json`. */
+export function planJsonFor(p?: string): string | undefined {
+  if (!p) return undefined;
+  const a = join(dirname(p), "plan.json");
+  if (basename(p) === "plan.md" && existsSync(a)) return a;
+  const b = join(p.replace(/\.md$/, ""), "plan.json");
+  return existsSync(b) ? b : undefined;
+}
+
+type Outcome = "next" | "wait" | { fail: string };
+
+export async function runChain(file: string, deps: ChainDeps): Promise<ChainState> {
+  const chain: ChainFile = readJson(file);
+  const cdir = dirname(file);
+  const dir = chain.dir;
+  const stateF = join(cdir, "state.json");
+  const outF = join(dir, ".harness", "outputs.json");
+  const registry = readJson(AGENTS_FILE);
+  const st: ChainState = existsSync(stateF) ? readJson(stateF) : { step: 1, steps: [] };
+  chain.steps.forEach((_, i) => { st.steps[i] ??= { status: "pending", sessions: [] }; });
+
+  // Minutes are what this process spent on the step, added to earlier runs' (a wait counts nothing).
+  let timing: { s: StepState; base: number; t0: number } | undefined;
+  const save = () => {
+    // A stop the queue wrote while this process runs must survive this write.
+    try {
+      const d: ChainState | undefined = existsSync(stateF) ? readJson(stateF) : undefined;
+      if (d?.stopped || d?.steps?.some((x) => x?.stopped)) st.stopped = true;
+    } catch { /* a half-written file: the next save looks again */ }
+    if (timing) timing.s.minutes = Math.round((timing.base + (deps.now() - timing.t0) / 60_000) * 100) / 100;
+    mkdirSync(cdir, { recursive: true });
+    writeFileSync(stateF, JSON.stringify(st, null, 1));
+  };
+  const say = (line: string) => console.log(`${new Date(deps.now()).toISOString().slice(11, 19)} ${line}`);
+
+  // ---- registry ----
+  const agentOf = (key: string) => {
+    const a = registry.agents.find((x: any) => x.key === key);
+    if (!a) throw new Error(`agents.json has no agent ${key}`);
+    return a;
+  };
+  const capOf = (key: string, model: ModelKey): number | null => {
+    const a = agentOf(key);
+    const o = a.models?.[model];
+    if (!o) throw new Error(`${a.label} has no ${model} model in agents.json`);
+    return "steps" in o ? o.steps : a.steps;
+  };
+  const labelOf = (key: string) => agentOf(key).label as string;
+  const modelLabel = (m: ModelKey) => (registry.models?.[m]?.label ?? m) as string;
+
+  // ---- outputs.json ----
+  const outputs = (): Output[] => (existsSync(outF) ? readJson(outF) : []);
+  const upsertOutput = (o: Output) => {
+    const list = outputs().filter((x) => x.id !== o.id);
+    list.push(o);
+    mkdirSync(dirname(outF), { recursive: true });
+    writeFileSync(outF, JSON.stringify(list, null, 1));
+  };
+  const outputLabel = (j: number) => outputs().find((o) => o.id === `${chain.task}-${j + 1}`)?.label
+    ?? `${chain.steps[j].agent === "approval" ? "Approval" : labelOf(chain.steps[j].agent)} output`;
+  const labelOfPath = (p: string) => outputs().find((o) => resolve(o.path) === resolve(p))?.label ?? basename(p);
+
+  // ---- plan of record: the newest plan made in this chain, else a carried-forward plan, else the project's latest ----
+  const latestPlan = (): string | undefined => {
+    const fromList = outputs().filter((o) => (o.kind === "plan" || o.kind === "feature") && existsSync(o.path)).at(-1)?.path;
+    if (fromList) return fromList;
+    const plans = join(dir, ".harness", "plans");
+    if (!existsSync(plans)) return undefined;
+    const d = readdirSync(plans).filter((x) => existsSync(join(plans, x, "plan.md")) && existsSync(join(plans, x, "plan.json"))).sort().at(-1);
+    return d ? join(plans, d, "plan.md") : undefined;
+  };
+  if (!st.planOfRecord) {
+    const carried = chain.input && existsSync(chain.input)
+      && (planJsonFor(chain.input) || ["plan", "feature"].includes(outputs().find((o) => resolve(o.path) === resolve(chain.input!))?.kind ?? ""));
+    st.planOfRecord = carried ? chain.input : latestPlan();
+  }
+
+  // ---- what a step gets ----
+  /** Judge and Quick Review steps right before step i (Approvals skipped over), oldest first. */
+  const reviewsBefore = (i: number): number[] => {
+    const out: number[] = [];
+    for (let j = i - 1; j >= 0; j--) {
+      if (chain.steps[j].agent === "approval") continue;
+      if (!isReview(chain.steps[j])) break;
+      out.unshift(j);
+    }
+    return out;
+  };
+  type Block = { label: string; path: string; text: string };
+  const blockOf = (j: number): Block[] => {
+    const s = st.steps[j];
+    if (s.status === "skipped") return inputBlocks(j);           // a skipped step passes its input on
+    return s.output && existsSync(s.output) ? [{ label: outputLabel(j), path: s.output, text: readText(s.output) }] : [];
+  };
+  /** The previous output: all findings since the last Coder when reviews come right before, else the previous step's
+   *  output, else the carried-forward input (step 1). */
+  function inputBlocks(i: number): Block[] {
+    const revs = reviewsBefore(i);
+    if (revs.length) return revs.flatMap(blockOf);
+    for (let j = i - 1; j >= 0; j--) if (chain.steps[j].agent !== "approval") return blockOf(j);
+    if (!chain.input) return [];
+    if (!existsSync(chain.input)) throw new Error(`input file not found: ${chain.input}`);
+    return [{ label: labelOfPath(chain.input), path: chain.input, text: readText(chain.input) }];
+  }
+  const noteFor = (i: number) => (i > 0 && chain.steps[i - 1].agent === "approval" ? st.steps[i - 1].note : undefined);
+  const imagesText = () => (chain.images?.length ? `Images (the operator's screenshots):\n${chain.images.map((p) => `- ${p}`).join("\n")}` : "");
+  const noteText = (i: number) => (noteFor(i) ? `Note from the operator: ${noteFor(i)}` : "");
+  const blocksText = (b: Block[]) => b.map((x) => `Input (${x.label}): ${x.path}\n${x.text.trim()}`).join("\n\n");
+  const stepInput = (i: number) => [
+    chain.request.trim(), blocksText(inputBlocks(i)), st.planOfRecord ? `Plan of record: ${st.planOfRecord}` : "", noteText(i), imagesText(),
+  ].filter(Boolean).join("\n\n");
+  const earlierFindings = (i: number) => {
+    const b = reviewsBefore(i).flatMap(blockOf);
+    return b.length ? `EARLIER FINDINGS (from the review steps before this one; report only new bugs):\n\n${blocksText(b)}` : "";
+  };
+
+  // ---- step bookkeeping ----
+  const finish = (i: number, body: string, kind: string, label: string) => {
+    const step = chain.steps[i] as Exclude<Step, { agent: "approval" }>;
+    const s = st.steps[i];
+    const out = join(cdir, `${i + 1}-${step.agent}.md`);
+    writeFileSync(out, body);
+    s.output = out;
+    upsertOutput({ id: `${chain.task}-${i + 1}`, label, kind, task: chain.task, step: i + 1, agent: step.agent, model: step.model, at: new Date(deps.now()).toISOString(), path: out });
+    s.status = "done";
+    delete s.wait;
+  };
+  const startTree = (i: number) => {
+    const f = join(cdir, `${i + 1}-${chain.steps[i].agent}.start.json`);
+    if (!existsSync(f)) writeFileSync(f, JSON.stringify(tree(dir)));
+    return () => changedFiles(readJson(f), tree(dir)).map((p) => relative(dir, p));
+  };
+
+  /** One session's turns with direct2.ts's rules. A fresh session when nothing is in flight and no message is queued. */
+  async function converse(i: number, first: () => Promise<string>, cap: number | null): Promise<{ text: string } | { fail: string }> {
+    const step = chain.steps[i] as Exclude<Step, { agent: "approval" }>;
+    const s = st.steps[i];
+    const b = deps.backend;
+    if (s.ended) return { text: (await b.lastTurn({ id: s.sessions.at(-1)! })).text };
+    if (!s.sent && s.next === undefined) {
+      const text = await first();
+      const ses = await b.createSession(dir, `${step.agent}-${step.model}`, `harness: chain ${chain.task} step ${i + 1} ${labelOf(step.agent)} (${modelLabel(step.model)})`);
+      s.sessions.push(ses.id);
+      Object.assign(s, { turns: 0, idle: 0, next: text });
+      save();
+    }
+    const ses: Session = { id: s.sessions.at(-1)! };
+    const turnF = join(cdir, `${i + 1}-${step.agent}.turn.json`);
+    while (true) {
+      if (!s.sent) {
+        writeFileSync(turnF, JSON.stringify(tree(dir)));
+        await b.prompt(ses, s.next!);
+        s.sent = true;
+        save();
+      }
+      await b.wait(ses, TURN_TIMEOUT_MS);
+      const turn = await b.lastTurn(ses);
+      const steps = await stepCount(b, ses, cap);
+      const before: string[] = existsSync(turnF) ? readJson(turnF) : tree(dir);
+      const changed = changedFiles(before, tree(dir)).length > 0;
+      s.turns = (s.turns ?? 0) + 1;
+      const d = turnDecision({ steps, cap, text: turn.text, changed, idle: s.idle ?? 0, turns: s.turns });
+      s.idle = d.idle;
+      s.sent = false;
+      appendFileSync(join(cdir, "turns.jsonl"), JSON.stringify({ at: new Date(deps.now()).toISOString(), step: i + 1, agent: step.agent, session: ses.id, turn: s.turns, steps, changed, decision: d.decision, text: turn.text.slice(-400) }) + "\n");
+      if (d.decision === "done") { s.ended = true; save(); return { text: turn.text }; }
+      if (d.decision === "stuck") { save(); return { fail: "stuck: 3 continue turns in a row changed no file" }; }
+      if (s.turns >= MAX_TURNS) { save(); return { fail: `stopped at the ${MAX_TURNS}-turn cap` }; }
+      s.next = d.decision === "continue" ? "continue" : CARRY_ON;
+      save();
+    }
+  }
+
+  // ---- step kinds ----
+  async function sessionStep(i: number): Promise<Outcome> {
+    const step = chain.steps[i] as Exclude<Step, { agent: "approval" }>;
+    const s = st.steps[i];
+    const revs = reviewsBefore(i);
+    if (step.agent === "coder" && revs.length && revs.reduce((a, j) => a + (st.steps[j].findings ?? 0), 0) === 0) {
+      s.status = "skipped";
+      s.note = "nothing to fix";
+      return "next";
+    }
+    const cap = capOf(step.agent, step.model);
+    const changes = startTree(i);
+    const first = step.agent === "judge" ? (step.model === "local" ? () => localJudge(i) : () => cloudJudge(i)) : async () => stepInput(i);
+    const r = await converse(i, first, cap);
+    if ("fail" in r) return r;
+    const label = labelOf(step.agent);
+    if (isReview(step)) {
+      const n = countFindings(r.text);
+      if (n === null) return { fail: "the reply has no NOTES block" };
+      s.findings = n;
+      finish(i, r.text, "findings", `${label} findings`);
+    } else if (step.agent === "coder") {
+      finish(i, `${r.text}\n\nChanged files:\n${changes().map((p) => `- ${p}`).join("\n") || "(none)"}\n`, "changes", "Coder changes");
+    } else {
+      finish(i, r.text, "answer", "Answer");
+    }
+    return "next";
+  }
+
+  async function localJudge(i: number): Promise<string> {
+    inputBlocks(i);                                          // a missing carried-forward input fails here too
+    const pj = planJsonFor(st.planOfRecord);
+    const requirements = pj ? readJson(pj).requirements : undefined;
+    return [judgePrompt({ requirements, request: chain.request }), `PROJECT: ${dir}`, earlierFindings(i), noteText(i), imagesText()].filter(Boolean).join("\n\n");
+  }
+
+  /** The cloud Judge reads code only: judge_pack.ps1 packs the spec, the builder's notes, the test run and the source,
+   *  and the pack goes inline (OpencodeClient.prompt sends text only). */
+  async function cloudJudge(i: number): Promise<string> {
+    const n = i + 1;
+    const input = inputBlocks(i);
+    const reqF = join(cdir, "request.md");
+    writeFileSync(reqF, chain.request);
+    const spec = [st.planOfRecord, reqF].filter((p): p is string => !!p);
+    let notesF: string | undefined;
+    if (input.length && !reviewsBefore(i).length) {
+      notesF = join(cdir, `${n}-judge.notes.md`);
+      writeFileSync(notesF, blocksText(input));
+    }
+    const packF = join(cdir, `${n}-judge.pack.txt`);
+    const q = (p: string) => `'${p.replace(/'/g, "''")}'`;
+    const cmd = `& ${q(PACK_SCRIPT)} -Project ${q(dir)} -Out ${q(packF)} -Spec @(${spec.map(q).join(",")})${notesF ? ` -Notes ${q(notesF)}` : ""}`;
+    const code = await deps.spawn(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", cmd], dir);
+    if (code !== 0) throw new Error(`judge_pack.ps1 exited ${code}`);
+    if (!existsSync(packF)) throw new Error("judge_pack.ps1 wrote no pack");
+    return [
+      "Judge this build. The pack below holds the spec (the request and the plan of record), the builder's notes, the project's test run and every project file.",
+      earlierFindings(i), noteText(i), imagesText(), `PACK:\n${readText(packF)}`,
+    ].filter(Boolean).join("\n\n");
+  }
+
+  async function taskCoderStep(i: number): Promise<Outcome> {
+    const s = st.steps[i];
+    const pj = planJsonFor(st.planOfRecord);
+    if (!pj) return { fail: "Task Coder needs a plan of record with a plan.json" };
+    const tasks: { id: string; goal: string; done_when: string }[] = readJson(pj).tasks ?? [];
+    if (!tasks.length) return { fail: `the plan of record has no tasks (${pj})` };
+    const changes = startTree(i);
+    const out = join(cdir, `${i + 1}-task-coder.md`);
+    if (s.task === undefined) { s.task = 0; writeFileSync(out, ""); save(); }
+    const msg = (k: number) => `TASK ${tasks[k].id} (${k + 1} of ${tasks.length}): ${tasks[k].goal}\nDone when: ${tasks[k].done_when}`;
+    while (s.task! < tasks.length) {
+      const k = s.task!;
+      // A fresh session (first task, or a retry) gets the step's input with the task; later tasks only the task.
+      const r = await converse(i, async () => `${stepInput(i)}\n\n${msg(k)}`, capOf("task-coder", "local"));
+      if ("fail" in r) return { fail: `task ${tasks[k].id}: ${r.fail}` };
+      appendFileSync(out, `## Task ${tasks[k].id}\n${r.text.trim()}\n\n`);
+      Object.assign(s, { task: k + 1, ended: false, turns: 0, idle: 0, next: k + 1 < tasks.length ? msg(k + 1) : undefined });
+      save();
+    }
+    finish(i, `${readText(out)}Changed files:\n${changes().map((p) => `- ${p}`).join("\n") || "(none)"}\n`, "changes", "Task Coder changes");
+    return "next";
+  }
+
+  /** Through `cli.ts plan`: --ask (then --continue per answered round) when nothing automatic follows, else
+   *  --accept-recommendations. A second question round waits again at the same step. */
+  async function plannerStep(i: number): Promise<Outcome> {
+    const step = chain.steps[i] as Exclude<Step, { agent: "approval" }>;
+    const s = st.steps[i];
+    const n = i + 1;
+    const pdir = join(cdir, `${n}-planner`);
+    mkdirSync(pdir, { recursive: true });
+    const reqF = join(cdir, `${n}-planner.request.md`);
+    const scopeF = join(pdir, "scope.json");
+    const hasPlan = () => existsSync(join(pdir, "plan.json"));
+    const round = () => (existsSync(scopeF) ? readJson(scopeF).round ?? 1 : 0);
+    const collect = () => {
+      for (const f of ["scope.json", "meta.scope.json", "meta.followup.json", "meta.json"]) {
+        const p = join(pdir, f);
+        if (!existsSync(p)) continue;
+        for (const id of readJson(p).sessions ?? []) if (!s.sessions.includes(id)) s.sessions.push(id);
+      }
+    };
+    const plan = async (args: string[]) => {
+      const code = await deps.spawn([process.execPath, "run", CLI, "plan", dir, ...args, "--agent", `planner-${step.model}`], dir);
+      collect();
+      save();
+      if (code !== 0) throw new Error(`cli.ts plan exited ${code}`);
+    };
+    const request = () => { if (!existsSync(reqF)) writeFileSync(reqF, stepInput(i)); return reqF; };
+    if (!hasPlan()) {
+      if (plannerMode(chain.steps, i) === "auto") {
+        await plan(["--request-file", request(), "--out", pdir, "--accept-recommendations"]);
+      } else {
+        if (!existsSync(scopeF)) await plan(["--request-file", request(), "--out", pdir, "--ask"]);
+        while (!hasPlan()) {
+          if (!existsSync(scopeF)) throw new Error("cli.ts plan --ask wrote no scope.json");
+          const r = round();
+          s.answers ??= [];
+          // No questions in round 1: nothing to ask the operator, so the round is answered with the recommendations.
+          if (r === 1 && !s.answers.length && !readJson(scopeF).scope?.questions?.length) s.answers.push({});
+          if (s.answers.length < r) { s.wait = "questions"; return "wait"; }
+          const af = join(cdir, `${n}-planner.answers-${r}.json`);
+          writeFileSync(af, JSON.stringify(s.answers[r - 1]));
+          await plan(["--continue", pdir, "--answers", af]);
+          if (!hasPlan() && round() === r) throw new Error("cli.ts plan --continue wrote neither a plan nor more questions");
+        }
+      }
+      if (!hasPlan()) throw new Error("cli.ts plan wrote no plan.json");
+    }
+    // A planner reads only, so the project as it is now is the project before the step: code present -> feature plan.
+    const doc = readJson(join(pdir, "plan.json"));
+    const feature = tree(dir).length > 0;
+    const id = `${chain.task}-${n}`;
+    const title = String(doc.summary ?? "").split("\n")[0].trim().slice(0, 80) || chain.task;
+    const label = feature ? `Feature plan: ${title}` : `Plan v${outputs().filter((o) => o.kind === "plan" && o.id !== id).length + 1}`;
+    st.planOfRecord = join(pdir, "plan.md");
+    finish(i, readText(join(pdir, "plan.md")), feature ? "feature" : "plan", label);
+    return "next";
+  }
+
+  function approvalStep(i: number): Outcome {
+    const s = st.steps[i];
+    if (!s.approved) { s.wait = "approval"; return "wait"; }
+    s.status = "done";
+    delete s.wait;
+    return "next";
+  }
+
+  // ---- the run ----
+  const stopped = () => { save(); return !!(st.stopped || st.steps.some((s) => s?.stopped)); };
+  delete st.result;
+  save();
+  for (let i = 0; i < chain.steps.length; i++) {
+    const s = st.steps[i];
+    if (s.status === "done" || s.status === "skipped") continue;
+    st.step = i + 1;
+    if (stopped()) { st.stopped = true; st.result = "stopped"; save(); say(`stopped at step ${i + 1}`); return st; }
+    if (s.status === "failed") {
+      // Retry: the step runs again. A turn still in flight is waited for; otherwise a fresh session.
+      delete s.error;
+      if (!s.sent) { delete s.next; Object.assign(s, { ended: false, turns: 0, idle: 0 }); }
+    }
+    const agent = chain.steps[i].agent;
+    s.status = "running";
+    timing = { s, base: s.minutes ?? 0, t0: deps.now() };
+    save();
+    say(`step ${i + 1}: ${agent}`);
+    let r: Outcome;
+    try {
+      r = agent === "approval" ? approvalStep(i)
+        : agent === "planner" ? await plannerStep(i)
+        : agent === "task-coder" ? await taskCoderStep(i)
+        : await sessionStep(i);
+    } catch (e: any) {
+      r = { fail: String(e?.message ?? e) };
+    }
+    if (r === "wait") { s.status = "waiting"; st.result = "waiting"; save(); timing = undefined; say(`step ${i + 1} waits for ${s.wait}`); return st; }
+    if (typeof r === "object") { s.status = "failed"; s.error = r.fail; st.result = "failed"; save(); timing = undefined; say(`step ${i + 1} failed: ${r.fail}`); return st; }
+    save();
+    timing = undefined;
+  }
+  st.step = chain.steps.length;
+  st.result = "done";
+  save();
+  say("chain done");
+  return st;
+}
+
+/** Assistant messages in the turn that just ended: messages() comes newest first, so count back to the user message.
+ *  Only OpencodeClient has messages(); without it (or without a cap) the cap rule never fires. */
+async function stepCount(b: Backend, s: Session, cap: number | null): Promise<number> {
+  const m = (b as any).messages;
+  if (cap === null || typeof m !== "function") return 0;
+  const msgs: any[] = await m.call(b, s, Math.max(200, cap + 20));
+  let n = 0;
+  for (const x of msgs) { if (x.type === "user") break; if (x.type === "assistant") n++; }
+  return n;
+}
+
+async function main() {
+  const file = process.argv[2];
+  if (!file) { console.error("usage: chain.ts <project>/.harness/chains/<task>/chain.json"); process.exit(2); }
+  const st = await runChain(resolve(file), {
+    backend: new OpencodeClient(),
+    spawn: (argv, cwd) => Bun.spawn(argv, { cwd, stdout: "inherit", stderr: "inherit" }).exited,
+    now: () => Date.now(),
+  });
+  console.log(`chain ${st.result} at step ${st.step}`);
+  process.exit(st.result === "failed" ? 1 : 0);
+}
+
+if (import.meta.main) main().catch((e) => { console.error(`chain: ${e.message}`); process.exit(1); });

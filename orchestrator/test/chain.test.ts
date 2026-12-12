@@ -1,0 +1,330 @@
+import { describe, expect, test, beforeEach, afterEach } from "bun:test";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { tmpdir } from "node:os";
+import { runChain, type ChainFile, type ChainState } from "../src/chain";
+import type { Step } from "../src/chainlogic";
+import type { Backend, Session, Turn } from "../src/opencode";
+
+type Behaviour = (ctx: { agent: string; text: string; root: string; session: string }) => string;
+
+/** Modelled on orchestrator.test.ts's FakeBackend: a scripted reply per agent id, every call recorded. */
+class FakeBackend implements Backend {
+  sessions = new Map<string, { agent: string; title: string; replies: string[] }>();
+  calls: { op: "create" | "prompt" | "wait"; session: string; agent?: string; text?: string }[] = [];
+  turnSteps: number[] = [];         // assistant messages per turn, by prompt number (default 1), through messages()
+  constructor(private root: string, private behave: Behaviour) {}
+  async createSession(_dir: string, agent: string, title: string): Promise<Session> {
+    const id = `s${this.sessions.size + 1}`;
+    this.sessions.set(id, { agent, title, replies: [] });
+    this.calls.push({ op: "create", session: id, agent, text: title });
+    return { id };
+  }
+  async prompt(s: Session, text: string) {
+    const sess = this.sessions.get(s.id)!;
+    this.calls.push({ op: "prompt", session: s.id, agent: sess.agent, text });
+    sess.replies.push(this.behave({ agent: sess.agent, text, root: this.root, session: s.id }));
+  }
+  async wait(s: Session) { this.calls.push({ op: "wait", session: s.id }); }
+  async lastTurn(s: Session): Promise<Turn> {
+    const text = this.sessions.get(s.id)?.replies.at(-1) ?? "";
+    return { text, inputTokens: 100, outputTokens: 10, reasoningTokens: 0, toolCalls: 1 };
+  }
+  async messages(_s: Session, _limit: number): Promise<any[]> {
+    const n = this.turnSteps[this.prompts().length - 1] ?? 1;
+    return [...Array.from({ length: n }, () => ({ type: "assistant" })), { type: "user" }];
+  }
+  async interrupt() {}
+  prompts(agent?: string) { return this.calls.filter((c) => c.op === "prompt" && (!agent || c.agent === agent)); }
+}
+
+const put = (root: string, p: string, s: string) => { mkdirSync(dirname(join(root, p)), { recursive: true }); writeFileSync(join(root, p), s); };
+const coder: Step = { agent: "coder", model: "local" };
+const approval: Step = { agent: "approval" };
+
+let root: string;
+let spawns: string[][];
+let onSpawn: (argv: string[]) => number;
+beforeEach(() => { root = mkdtempSync(join(tmpdir(), "chain-")); spawns = []; onSpawn = () => 0; });
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+const deps = (backend: Backend) => ({ backend, spawn: async (argv: string[]) => { spawns.push(argv); return onSpawn(argv); }, now: () => Date.now() });
+function chainFile(steps: Step[], over: Partial<ChainFile> = {}): string {
+  const f = join(root, ".harness", "chains", "t1", "chain.json");
+  mkdirSync(dirname(f), { recursive: true });
+  writeFileSync(f, JSON.stringify({ task: "t1", dir: root, request: "Build a counter page.", images: [], steps, ...over }));
+  return f;
+}
+const stateOf = (f: string): ChainState => JSON.parse(readFileSync(join(dirname(f), "state.json"), "utf8"));
+const setState = (f: string, edit: (s: ChainState) => void) => { const s = stateOf(f); edit(s); writeFileSync(join(dirname(f), "state.json"), JSON.stringify(s)); };
+const outputs = () => JSON.parse(readFileSync(join(root, ".harness", "outputs.json"), "utf8"));
+const arg = (argv: string[], name: string) => argv[argv.indexOf(name) + 1];
+
+// A fake `cli.ts plan`: the ask stage writes one question, the first --continue a round-2 question, the second the plan.
+function fakePlanner(argv: string[]): number {
+  if (!argv.includes("plan")) return 0;
+  const dir = arg(argv, argv.includes("--continue") ? "--continue" : "--out");
+  mkdirSync(dir, { recursive: true });
+  const scopeF = join(dir, "scope.json");
+  const q = (id: string) => ({ id, question: `Question ${id}?`, why: "w", options: ["a", "b"], recommended: "a" });
+  if (argv.includes("--ask")) {
+    writeFileSync(scopeF, JSON.stringify({ request: "r", scope: { questions: [q("q1")] }, sessions: ["p1"] }));
+  } else if (argv.includes("--continue") && (JSON.parse(readFileSync(scopeF, "utf8")).round ?? 1) === 1) {
+    writeFileSync(scopeF, JSON.stringify({ request: "r", scope: { questions: [q("q1"), q("q2")] }, round: 2, sessions: ["p1", "p2"] }));
+  } else {
+    writeFileSync(join(dir, "plan.json"), JSON.stringify({ summary: "A counter page.", requirements: [{ id: "R1", text: "It counts.", priority: "must", check: "unit" }],
+      tasks: [{ id: "t1", goal: "Make the page", done_when: "page exists" }, { id: "t2", goal: "Add the button", done_when: "button works" }] }));
+    writeFileSync(join(dir, "plan.md"), "# Plan\nA counter page.\n");
+    writeFileSync(join(dir, "meta.json"), JSON.stringify({ sessions: ["p1", "p2", "p3"] }));
+  }
+  return 0;
+}
+
+describe("runChain", () => {
+  test("resume re-waits the in-flight turn", async () => {
+    const f = chainFile([coder]);
+    writeFileSync(join(dirname(f), "state.json"), JSON.stringify({ step: 1, steps: [{ status: "running", sessions: ["s1"], sent: true, turns: 0, idle: 0, next: "Build a counter page." }] }));
+    const b = new FakeBackend(root, () => "unused");
+    b.sessions.set("s1", { agent: "coder-local", title: "t", replies: ["Built the counter."] });
+    const st = await runChain(f, deps(b));
+    expect(b.prompts().length).toBe(0);
+    expect(b.calls.filter((c) => c.op === "wait").map((c) => c.session)).toEqual(["s1"]);
+    expect(st.steps[0].status).toBe("done");
+    expect(st.result).toBe("done");
+  });
+
+  test("finished steps never rerun", async () => {
+    const steps: Step[] = [coder, { agent: "research", model: "local" }, { agent: "general", model: "local" }];
+    const f = chainFile(steps);
+    const d = dirname(f);
+    writeFileSync(join(d, "1-coder.md"), "Built it.");
+    writeFileSync(join(d, "2-research.md"), "The answer is 42.");
+    writeFileSync(join(d, "state.json"), JSON.stringify({ step: 3, steps: [
+      { status: "done", sessions: ["x1"], output: join(d, "1-coder.md") },
+      { status: "done", sessions: ["x2"], output: join(d, "2-research.md") },
+      { status: "pending", sessions: [] },
+    ] }));
+    const b = new FakeBackend(root, () => "Here is the write-up.");
+    const st = await runChain(f, deps(b));
+    expect(b.calls.filter((c) => c.op === "create").map((c) => c.agent)).toEqual(["general-local"]);
+    expect(b.prompts()[0].text).toContain("The answer is 42.");
+    expect(st.result).toBe("done");
+  });
+
+  test("judge none skips the coder", async () => {
+    const f = chainFile([{ agent: "judge", model: "minimax" }, coder]);
+    // The fake judge_pack.ps1 writes its pack where -Out says.
+    onSpawn = (argv) => { const m = argv.join(" ").match(/-Out '([^']+)'/); if (m) writeFileSync(m[1], "===== PROJECT FILES (1) =====\nPACKED-SOURCE"); return 0; };
+    const b = new FakeBackend(root, () => "NOTES\nnone");
+    const st = await runChain(f, deps(b));
+    expect(spawns.some((a) => a.join(" ").includes("judge_pack.ps1"))).toBe(true);
+    expect(b.calls.find((c) => c.op === "create")!.agent).toBe("judge-minimax");
+    expect(b.prompts()[0].text).toContain("PACKED-SOURCE");
+    expect(st.steps[0].findings).toBe(0);
+    expect(st.steps[1].status).toBe("skipped");
+    expect(st.steps[1].note).toBe("nothing to fix");
+    expect(st.result).toBe("done");
+    expect(b.prompts("coder-local").length).toBe(0);
+  });
+
+  test("judge without NOTES fails", async () => {
+    const f = chainFile([{ agent: "judge", model: "local" }, coder]);
+    const b = new FakeBackend(root, () => "I looked around and it seems fine.");
+    const st = await runChain(f, deps(b));
+    expect(st.steps[0].status).toBe("failed");
+    expect(st.steps[0].error).toMatch(/NOTES/);
+    expect(st.result).toBe("failed");
+    expect(st.steps[1].status).toBe("pending");
+    expect(b.prompts()[0].text).toContain(`PROJECT: ${root}`);
+  });
+
+  test("judge findings run the coder with them", async () => {
+    const f = chainFile([{ agent: "judge", model: "local" }, coder]);
+    const b = new FakeBackend(root, ({ agent }) => agent.startsWith("judge") ? "NOTES\n- [major] the button does nothing (src/app.js:3)" : "Fixed.");
+    const st = await runChain(f, deps(b));
+    expect(st.steps[0].findings).toBe(1);
+    expect(st.steps[1].status).toBe("done");
+    expect(b.prompts("coder-local")[0].text).toContain("the button does nothing");
+    expect(b.prompts("coder-local")[0].text).toContain("Input (Judge findings)");
+  });
+
+  test("planner asks when last", async () => {
+    const f = chainFile([{ agent: "planner", model: "minimax" }]);
+    onSpawn = fakePlanner;
+    const b = new FakeBackend(root, () => "unused");
+    let st = await runChain(f, deps(b));
+    expect(spawns[0]).toContain("--ask");
+    expect(arg(spawns[0], "--agent")).toBe("planner-minimax");
+    expect(st.steps[0].status).toBe("waiting");
+    expect(st.steps[0].wait).toBe("questions");
+    expect(st.result).toBe("waiting");
+
+    setState(f, (s) => { s.steps[0].answers = [{ q1: "b" }]; });
+    st = await runChain(f, deps(b));
+    expect(spawns[1]).toContain("--continue");
+    expect(arg(spawns[1], "--agent")).toBe("planner-minimax");
+    expect(JSON.parse(readFileSync(arg(spawns[1], "--answers"), "utf8"))).toEqual({ q1: "b" });
+    expect(st.steps[0].status).toBe("waiting");
+    expect(st.step).toBe(1);
+    expect(st.result).toBe("waiting");
+
+    setState(f, (s) => { s.steps[0].answers!.push({ q2: "a" }); });
+    st = await runChain(f, deps(b));
+    expect(spawns[2]).toContain("--continue");
+    expect(JSON.parse(readFileSync(arg(spawns[2], "--answers"), "utf8"))).toEqual({ q2: "a" });
+    expect(st.steps[0].status).toBe("done");
+    expect(st.steps[0].sessions).toEqual(["p1", "p2", "p3"]);
+    expect(st.result).toBe("done");
+    expect(st.planOfRecord).toContain("1-planner");
+    expect(outputs()[0]).toMatchObject({ label: "Plan v1", kind: "plan", task: "t1", step: 1, agent: "planner", model: "minimax" });
+    expect(b.calls.length).toBe(0);
+  });
+
+  test("planner before a coder takes its recommendations, and the coder gets the plan", async () => {
+    put(root, "src/app.js", "// existing code\n");
+    const f = chainFile([{ agent: "planner", model: "opus" }, coder]);
+    // --accept-recommendations runs both stages in one call: the fake writes the plan straight away.
+    onSpawn = (argv) => {
+      const dir = arg(argv, "--out");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "plan.json"), JSON.stringify({ summary: "Add a reset button.\nMore.", requirements: [], tasks: [] }));
+      writeFileSync(join(dir, "plan.md"), "# Plan\nReset button.\n");
+      writeFileSync(join(dir, "meta.json"), JSON.stringify({ sessions: ["p1"] }));
+      return 0;
+    };
+    const b = new FakeBackend(root, () => "Added the reset button.");
+    const st = await runChain(f, deps(b));
+    expect(spawns[0]).toContain("--accept-recommendations");
+    expect(arg(spawns[0], "--agent")).toBe("planner-opus");
+    expect(readFileSync(arg(spawns[0], "--request-file"), "utf8")).toContain("Build a counter page.");
+    expect(st.result).toBe("done");
+    expect(outputs()[0]).toMatchObject({ label: "Feature plan: Add a reset button.", kind: "feature" });
+    expect(b.prompts()[0].text).toContain(`Plan of record: ${st.planOfRecord}`);
+  });
+
+  test("approval waits and passes the note", async () => {
+    const f = chainFile([coder, approval, coder]);
+    const b = new FakeBackend(root, () => "Done.");
+    let st = await runChain(f, deps(b));
+    expect(st.step).toBe(2);
+    expect(st.steps[1].status).toBe("waiting");
+    expect(st.steps[1].wait).toBe("approval");
+    expect(st.result).toBe("waiting");
+    expect(b.prompts().length).toBe(1);
+
+    st = await runChain(f, deps(b));               // relaunched before the operator acted: still waiting
+    expect(st.result).toBe("waiting");
+    expect(b.prompts().length).toBe(1);
+
+    setState(f, (s) => { (s.steps[1] as any).approved = true; s.steps[1].note = "skip finding 3"; });
+    st = await runChain(f, deps(b));
+    expect(st.steps[1].status).toBe("done");
+    expect(b.prompts().length).toBe(2);
+    expect(b.prompts()[1].text).toContain("Note from the operator: skip finding 3");
+    expect(st.result).toBe("done");
+  });
+
+  test("stop at an approval ends the chain stopped", async () => {
+    const f = chainFile([coder, approval, coder]);
+    const b = new FakeBackend(root, () => "Done.");
+    await runChain(f, deps(b));
+    setState(f, (s) => { (s as any).stopped = true; });
+    const st = await runChain(f, deps(b));
+    expect(st.result).toBe("stopped");
+    expect(b.prompts().length).toBe(1);
+    expect(outputs().length).toBe(1);
+  });
+
+  test("missing carried input fails clearly", async () => {
+    const f = chainFile([coder], { input: join(root, ".harness", "chains", "old", "1-coder.md") });
+    const b = new FakeBackend(root, () => "Done.");
+    const st = await runChain(f, deps(b));
+    expect(st.steps[0].status).toBe("failed");
+    expect(st.steps[0].error).toContain("input file not found");
+    expect(st.result).toBe("failed");
+    expect(b.calls.length).toBe(0);
+  });
+
+  test("carried input reaches step 1 with its label", async () => {
+    put(root, ".harness/chains/old/1-judge.md", "NOTES\n- [major] the counter skips 7");
+    writeFileSync(join(root, ".harness", "outputs.json"), JSON.stringify([{ id: "old-1", label: "Judge findings", kind: "findings", task: "old", step: 1, agent: "judge", model: "minimax", at: "x", path: join(root, ".harness/chains/old/1-judge.md") }]));
+    const f = chainFile([coder], { input: join(root, ".harness/chains/old/1-judge.md"), images: ["/tmp/shot1.png"] });
+    const b = new FakeBackend(root, () => "Fixed.");
+    await runChain(f, deps(b));
+    const text = b.prompts()[0].text!;
+    expect(text).toContain("Input (Judge findings)");
+    expect(text).toContain("the counter skips 7");
+    expect(text).toContain("/tmp/shot1.png");
+  });
+
+  test("outputs.json gets one entry per done step", async () => {
+    const f = chainFile([coder, { agent: "judge", model: "local" }, coder]);
+    const b = new FakeBackend(root, ({ agent, root: r }) => {
+      if (agent === "coder-local") { put(r, "src/app.js", `// ${Math.random()}\n`); return "Built it."; }
+      return "NOTES\n- [critical] it crashes on load";
+    });
+    const st = await runChain(f, deps(b));
+    expect(st.result).toBe("done");
+    const o = outputs();
+    expect(o.map((e: any) => [e.step, e.label, e.kind, e.agent, e.model])).toEqual([
+      [1, "Coder changes", "changes", "coder", "local"],
+      [2, "Judge findings", "findings", "judge", "local"],
+      [3, "Coder changes", "changes", "coder", "local"],
+    ]);
+    expect(readFileSync(o[0].path, "utf8")).toContain("src/app.js");
+    const calls = b.calls.length;
+    await runChain(f, deps(b));                    // a rerun of a finished chain changes nothing
+    expect(outputs().length).toBe(3);
+    expect(b.calls.length).toBe(calls);
+  });
+
+  test("session title and agent id", async () => {
+    const f = chainFile([{ agent: "research", model: "minimax" }]);
+    const b = new FakeBackend(root, () => "The answer, with sources.");
+    await runChain(f, deps(b));
+    const c = b.calls.find((x) => x.op === "create")!;
+    expect(c.agent).toBe("research-minimax");
+    expect(c.text).toBe("harness: chain t1 step 1 Research (MiniMax)");
+    expect(outputs()[0].label).toBe("Answer");
+  });
+
+  test("a turn that used the step cap gets continue", async () => {
+    const f = chainFile([{ agent: "general", model: "local" }]);
+    const b = new FakeBackend(root, () => (b.prompts().length === 1 ? "partial" : "All written."));
+    b.turnSteps = [15, 2];                         // general's cap in agents.json is 15
+    const st = await runChain(f, deps(b));
+    expect(b.prompts().map((p) => p.text)[1]).toBe("continue");
+    expect(b.prompts().length).toBe(2);
+    expect(st.steps[0].status).toBe("done");
+  });
+
+  test("a stalled coder fails stuck; retry starts a fresh session", async () => {
+    const f = chainFile([coder]);
+    let st = await runChain(f, deps(new FakeBackend(root, () => "")));
+    expect(st.steps[0].status).toBe("failed");
+    expect(st.steps[0].error).toMatch(/stuck/);
+    expect(st.result).toBe("failed");
+    const b = new FakeBackend(root, () => "Built it.");
+    st = await runChain(f, deps(b));
+    expect(st.steps[0].status).toBe("done");
+    expect(b.prompts()[0].text).toContain("Build a counter page.");
+    expect(st.steps[0].sessions.length).toBe(2);
+  });
+
+  test("task coder sends the plan's tasks in order in one session", async () => {
+    put(root, ".harness/plans/2026-12-12/plan.json", JSON.stringify({ summary: "s", requirements: [],
+      tasks: [{ id: "t1", goal: "Make the page", done_when: "page exists" }, { id: "t2", goal: "Add the button", done_when: "button works" }] }));
+    put(root, ".harness/plans/2026-12-12/plan.md", "# Plan");
+    const f = chainFile([{ agent: "task-coder", model: "local" }]);
+    const b = new FakeBackend(root, ({ text }) => `Finished ${text.match(/TASK (\w+)/)?.[1]}.`);
+    const st = await runChain(f, deps(b));
+    expect(st.result).toBe("done");
+    expect(b.calls.filter((c) => c.op === "create").length).toBe(1);
+    const p = b.prompts().map((x) => x.text!);
+    expect(p.length).toBe(2);
+    expect(p[0]).toContain("TASK t1");
+    expect(p[0]).toContain("Done when: page exists");
+    expect(p[1]).toContain("TASK t2");
+    expect(readFileSync(st.steps[0].output!, "utf8")).toContain("Finished t2.");
+  });
+});
