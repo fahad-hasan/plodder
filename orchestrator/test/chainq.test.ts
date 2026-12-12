@@ -125,6 +125,28 @@ describe("queue: chain tasks", () => {
     expect(queue().outputs(proj).map((o) => o.id)).toEqual(["old-1"]);
   });
 
+  test("output serves a step's file only from the chain's own folder", () => {
+    const cd = join(proj, ".harness", "chains", "t0");
+    put("code/proj/.harness/chains/t0/1-coder.md", "Changed the counter.");
+    put("code/proj/.harness/chains/other/1-judge.md", "someone else's output");
+    put("outside.md", "secret");
+    putState("t0", { step: 4, result: "failed", steps: [
+      { status: "done", sessions: [], output: join(cd, "1-coder.md") },
+      { status: "done", sessions: [], output: join(cd, "..", "other", "1-judge.md") },
+      { status: "done", sessions: [], output: join(root, "outside.md") },
+      { status: "done", sessions: [], output: join(cd, "4-gone.md") },
+    ] });
+    seed([{ state: "failed" }]);
+    const q = queue();
+    expect(q.output("t0", "1")).toEqual({ text: "Changed the counter." });
+    expect(q.output("t0", "2")).toMatchObject({ status: 403 });
+    expect(q.output("t0", "3")).toMatchObject({ status: 403 });
+    expect(q.output("t0", "4")).toMatchObject({ status: 404 });
+    expect(q.output("t0", "5")).toMatchObject({ status: 404 });
+    expect(q.output("t0", "x")).toMatchObject({ status: 404 });
+    expect(q.output("nope", "1")).toMatchObject({ status: 404 });
+  });
+
   test("a finished job reads the chain state: questions from the planner's scope.json", async () => {
     seed([{ state: "running", job: "t0-chain", stage: "chain" as any, pid: 1 }]);
     put("harness/queue/jobs/t0-chain.result.json", JSON.stringify({ exit: 0 }));

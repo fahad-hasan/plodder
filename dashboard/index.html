@@ -484,6 +484,7 @@
   .cstep .row { flex-wrap: wrap; gap: 6px; align-items: center; }
   .cstep .sn { font-family: var(--f-mono); color: var(--muted); font-size: 12px; min-width: 1.4em; }
   .cstep .sout { font-size: 12px; color: var(--ink2); margin-top: 2px; overflow-wrap: anywhere; }
+  .cstep .md { max-height: 50vh; overflow: auto; margin-top: 6px; }
   .cstep .serr { font-size: 12px; color: var(--fail); margin-top: 2px; overflow-wrap: anywhere; }
   .anote { width: 100%; font: 14px/1.5 var(--f-ui); color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; margin-top: 6px; resize: vertical; }
   .anote:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
@@ -1065,7 +1066,7 @@ function runSteps(d, fg, st) {
     .map((x) => ({ task: null, kind: "plan", word: /continued/.test(x.title) ? "plan" : "questions", session: x.id, start: x.created, end: x.updated, running: !!x.busy }));
   const steps = [...planners, ...d.v2.turns.map((t) => ({ ...t, word: STEP_WORD[t.kind] ?? t.kind }))].sort((a, b) => a.start - b.start);
   const tag = {}, role = {}, agentOf = Object.fromEntries((fg?.sessions ?? []).map((x) => [x.id, x.agent]));
-  for (const s of steps) if (s.session && !tag[s.session]) { tag[s.session] = `S${Object.keys(tag).length + 1}`; role[s.session] = agentOf[s.session] ?? (s.kind === "plan" ? "planner" : s.kind === "review" ? "reviewer" : s.kind === "judge" ? "judge" : "worker"); }
+  for (const s of steps) if (s.session && !tag[s.session]) { tag[s.session] = `S${Object.keys(tag).length + 1}`; role[s.session] = (agentOf[s.session] && agentLabel(agentOf[s.session])) ?? (s.kind === "plan" ? "planner" : s.kind === "review" ? "reviewer" : s.kind === "judge" ? "judge" : "worker"); }
   return { steps, tag, role };
 }
 const stepDur = (s, d) => s.end || s.running ? dur((s.end ?? d.now) - s.start) : "";
@@ -1859,7 +1860,7 @@ function qSub(t) {
     if (pos === 0) return `<span class="warnt">next · ${esc(q.paused ? "queue paused" : String(q.status).replace(/^waiting: /, "").replace(/^running: .*/, "after the running task").replace(/^idle: nothing queued/, "starts after 1 min idle"))}</span>`;
     return `queued #${pos + 1} · ${t.priority} priority${stage ? ` · ${stage}` : ""}`;
   }
-  if (t.state === "running") return `<span class="runt">${t.kind === "feature" ? STAGE[t.stage] ?? "running" : t.kind === "chain" ? chainNow(t) : "working"} · ${dur(Date.now() - (t.started ?? t.created))}</span>`;
+  if (t.state === "running") return `<span class="runt">${t.kind === "feature" ? STAGE[t.stage] ?? "running" : t.kind === "chain" ? esc(chainNow(t)) : "working"} · ${dur(Date.now() - (t.started ?? t.created))}</span>`;
   if (t.state === "questions") { const n = t.questions?.length ?? 0; return `<span class="warnt">${n} question${n === 1 ? "" : "s"} to answer</span>`; }
   if (t.state === "plan_ready") return `<span class="warnt">${t.kind === "chain" ? `waits for your approval${t.step ? ` at step ${t.step}` : ""}` : "plan ready: approve to build"}</span>`;
   return `${t.state}${t.finished ? ` ${fmtWhen(t.finished)}` : ""}`;
@@ -1894,22 +1895,33 @@ function questionsForm(t) {
   }).join("")}${edit ? `<div class="row end"><button class="btnp" type="submit">Send answers</button></div>` : ""}</form>`;
 }
 // Chain tasks (plan 2026-12-12-agent-chains): the chain file and its state, and the cost of its sessions, fetched with
-// the queue page. While a chain is active (and for 3 minutes after) both are fetched again on every refresh: a session's
-// cost is counted a little after it ends, so a cloud step shows "counting" until then.
-const chainCache = {}, costCache = {}, noteDraft = {};
-const chainLive = (t) => qActive(t) || Date.now() - (t.finished ?? t.updated) < 180_000;
+// the queue page: on every refresh while the chain runs, otherwise once each time the task changes. A session's cost is
+// counted a little after it ends, so a cloud step still at $0 gets one more cost check a minute later ("counting").
+const chainCache = {}, costCache = {}, noteDraft = {}, outCache = {};
+const chainRunning = (t) => t.state === "running";
+/** The cloud steps' sessions of a chain, as far as its state says. */
+const cloudSessions = (t) => chainSteps(t).flatMap((s, i) => isCloud(s) ? chainCache[t.id]?.state?.steps?.[i]?.sessions ?? [] : []);
+/** True while a cloud session's cost may still be on its way: the chain runs, or the late re-check has not happened yet. */
+const costPending = (t) => chainRunning(t) || !costCache[t.id]?.rechecked;
 async function refreshChains() {
   const chains = qTasks().filter((t) => t.kind === "chain");
   if (!chains.length) return;
   await loadChainBits();
   await Promise.all(chains.map(async (t) => {
     const c = chainCache[t.id];
-    if (!c || c.updated !== t.updated || chainLive(t)) {
+    if (!c || c.updated !== t.updated || chainRunning(t)) {
       try { const r = await api(`/api/queue/chain?id=${encodeURIComponent(t.id)}`); if (r.ok) chainCache[t.id] = { ...(await r.json()), updated: t.updated }; } catch { /* next time */ }
     }
-    if (t.sessions?.length && (!costCache[t.id] || chainLive(t))) {
-      try { const r = await api(`/api/chain-cost?id=${encodeURIComponent(t.id)}`); if (r.ok) costCache[t.id] = await r.json(); } catch { /* next time */ }
+    const k = costCache[t.id], fresh = !k || k.updated !== t.updated;
+    const zero = () => cloudSessions(t).some((id) => !((k.sessions ?? []).find((x) => x.id === id)?.cost > 0));
+    const late = k && !fresh && !k.rechecked && Date.now() - k.at > 60_000;
+    if (t.sessions?.length && (fresh || chainRunning(t) || late)) {
+      try {
+        const r = await api(`/api/chain-cost?id=${encodeURIComponent(t.id)}`);
+        if (r.ok) costCache[t.id] = { ...(await r.json()), updated: t.updated, at: Date.now(), rechecked: late || (!fresh && !chainRunning(t)) };
+      } catch { /* next time */ }
     }
+    if (costCache[t.id] && !fresh && !late && !chainRunning(t) && !zero()) costCache[t.id].rechecked = true;   // nothing left to count
   }));
 }
 const chainSteps = (t) => chainCache[t.id]?.chain?.steps ?? t.chain ?? [];
@@ -1932,17 +1944,25 @@ function chainRows(t) {
     else if (ss.status === "waiting" && !["questions", "plan_ready"].includes(t.state)) [cls, word] = ["s-pending", "resumes next"];
     else if (ss.status === "failed" && t.state === "queued") [cls, word] = ["s-pending", "retries next"];
     let money = "";
-    if (isCloud(s) && sess.length) { const sum = sess.reduce((a, id) => a + (costOf.get(id) ?? 0), 0); money = sum > 0 ? usd(sum) : chainLive(t) ? "cost: counting" : ""; }
-    const meta = [mins(ss.minutes), ss.findings != null ? `${ss.findings} finding${ss.findings === 1 ? "" : "s"}` : "", money].filter(Boolean).join(" · ");
+    if (isCloud(s) && sess.length) { const sum = sess.reduce((a, id) => a + (costOf.get(id) ?? 0), 0); money = sum > 0 ? usd(sum) : costPending(t) ? "cost: counting" : ""; }
+    // A running step's minutes are live: chain.ts records when it started (less the minutes earlier launches ran).
+    const minutes = ss.status === "running" && ss.started ? Math.max(0, ((nowd?.now ?? Date.now()) - ss.started) / 60_000) : ss.minutes;
+    const meta = [mins(minutes), ss.findings != null ? `${ss.findings} finding${ss.findings === 1 ? "" : "s"}` : "", money].filter(Boolean).join(" · ");
     const now = st && st.step === i + 1 && ["running", "waiting", "failed"].includes(ss.status);
     return `<li class="cstep${now ? " now" : ""}"><div class="row"><span class="sn">${i + 1}</span><b>${esc(stepName(s))}</b>${s.agent === "approval" ? "" : `<span class="kchip">${esc(modelName(s.model))}${isCloud(s) ? " (cloud)" : ""}</span>`}<span class="grow"></span>${meta ? `<span class="small muted">${esc(meta)}</span>` : ""}${pill(cls, word)}${sess.length ? openBtn(sess.at(-1), "Open") : ""}</div>
-      ${ss.status === "skipped" ? `<div class="sout">Nothing to fix, so this step was skipped.</div>` : ""}${ss.output ? `<div class="sout" title="${esc(ss.output)}">Output: ${esc(fileName(ss.output))}</div>` : ""}${ss.note ? `<div class="sout">Your note: ${esc(ss.note)}</div>` : ""}${ss.error ? `<div class="serr">${esc(ss.error)}</div>` : ""}</li>`;
+      ${ss.status === "skipped" ? `<div class="sout">Nothing to fix, so this step was skipped.</div>` : ""}${ss.output ? outDetails(t, i + 1, ss.output) : ""}${ss.note ? `<div class="sout">Your note: ${esc(ss.note)}</div>` : ""}${ss.error ? `<div class="serr">${esc(ss.error)}</div>` : ""}</li>`;
   }).join("");
   const from = t.continuesFrom ? `<div class="small muted" style="margin-top:8px;overflow-wrap:anywhere" title="${esc(t.continuesFrom)}">Continues from ${esc(fileName(t.continuesFrom))}</div>` : "";
   return `${from}<ol class="csteps" aria-label="Steps">${rows}</ol>`;
 }
+/** A step's output, loaded when opened (GET /api/queue/output, which reads only from the chain's own folder). */
+function outDetails(t, n, path) {
+  const k = `${t.id}|${n}|${path}`;
+  return `<details class="sout" data-key="out-${esc(t.id)}-${n}" data-out="${esc(t.id)}" data-step="${n}" data-okey="${esc(k)}"><summary class="link" title="${esc(path)}">Show output (${esc(fileName(path))})</summary>${outCache[k] != null ? `<div class="md">${md(outCache[k])}</div>` : `<p class="empty">Loading...</p>`}</details>`;
+}
 function chainApproval(t, edit) {
-  const out = `<details data-key="plan-${esc(t.id)}" data-plan="${esc(t.id)}"><summary class="link">Show the output before this step</summary>${planCache[t.id] != null ? `<div class="md">${md(planCache[t.id])}</div>` : `<p class="empty">Loading...</p>`}</details>`;
+  const k = `${t.id}:${t.step}`;   // one per Approval: a second Approval in the chain shows its own output
+  const out = `<details data-key="plan-${esc(k)}" data-plan="${esc(t.id)}" data-pkey="${esc(k)}" data-none="The previous step left no output."><summary class="link">Show the output before this step</summary>${planCache[k] != null ? `<div class="md">${md(planCache[k])}</div>` : `<p class="empty">Loading...</p>`}</details>`;
   if (!edit) return out;
   return `${out}<label class="flabel" for="an-${esc(t.id)}">Note for the next step (optional)</label><textarea class="anote" id="an-${esc(t.id)}" data-anote="${esc(t.id)}" rows="2" placeholder="Anything the next step should know or change.">${esc(noteDraft[t.id] ?? "")}</textarea>
     <div class="row end" style="margin-top:8px"><button class="btn2" data-stop="${esc(t.id)}">Stop</button><button class="btnp" data-capprove="${esc(t.id)}">${ic(ICON.check)} Approve</button></div>`;
@@ -2051,6 +2071,11 @@ const rules = () => chainRules ?? { withAutoCoders: (x) => x, chainWarnings: () 
 const regAgent = (k) => agentsReg?.agents?.find((a) => a.key === k);
 const stepName = (s) => s.agent === "approval" ? "Approval" : regAgent(s.agent)?.label ?? s.agent;
 const modelName = (m) => m === "local" ? "Local" : agentsReg?.models?.[m]?.label ?? m;
+/** "Planner (MiniMax)" for a generated agent id like planner-minimax; other ids (the run's own agents) as they are. */
+function agentLabel(id) {
+  for (const a of agentsReg?.agents ?? []) for (const m of Object.keys(a.models ?? {})) if (id === `${a.key}-${m}`) return `${a.label} (${modelName(m)})`;
+  return id;
+}
 const isCloud = (s) => s.agent !== "approval" && !!agentsReg?.models?.[s.model]?.cloud;
 let atSteps = [], atDrag = null, atOutputs = { dir: null, list: [] };
 
@@ -2081,7 +2106,9 @@ async function openAddTask(dir) {
 /** The chosen template's steps, with the Coders the rules add after a Judge or Quick Review. */
 const atTpl = () => TEMPLATES.find(([k]) => k === $("#at-tpl").value) ?? TEMPLATES[0];
 const tplSteps = (t) => rules().withAutoCoders(t[2].map((s) => ({ ...s })));
+let atTplPrev = "change";
 function atTemplate() {
+  atTplPrev = $("#at-tpl").value;
   atSteps = tplSteps(atTpl());
   atRender();
 }
@@ -2175,7 +2202,8 @@ async function submitAddTask(e) {
     const b = e.target.closest("[data-sadd]");
     if (!b) return;
     // A Judge or Quick Review brings its Coder (the operator can remove it); added at the end, so nothing follows it yet.
-    atSteps.push(...rules().withAutoCoders([stp(b.dataset.sadd)]));
+    const k = b.dataset.sadd;
+    atSteps.push(...rules().withAutoCoders([stp(k, Object.keys(regAgent(k)?.models ?? {})[0] ?? "local")]));
     $("#at-menu").hidden = true;
     atRender();
   });
@@ -2274,6 +2302,7 @@ async function refresh() {
   document.querySelectorAll("[data-view]").forEach((a) => a.classList.toggle("on", a.dataset.view === view));
   if (inFlight) return;
   inFlight = true;
+  if (!agentsReg) loadChainBits();   // agent labels for the run views and chain cards; not waited for
   const ok = () => { lastOk = Date.now(); connFails = 0; setConn(null); };
   try {
     const nr = await api("/api/now");
@@ -2480,15 +2509,29 @@ $("#main").addEventListener("submit", (e) => {
 document.addEventListener("toggle", async (e) => {
   const d = e.target;
   if (!d.open) return;
-  if (d.dataset?.plan && planCache[d.dataset.plan] == null) {
-    try { const r = await api(`/api/queue/plan?id=${encodeURIComponent(d.dataset.plan)}`); planCache[d.dataset.plan] = r.ok ? (await r.json()).markdown : "No plan file found."; } catch { return; }
+  const pk = d.dataset?.pkey ?? d.dataset?.plan;
+  if (d.dataset?.plan && planCache[pk] == null) {
+    try { const r = await api(`/api/queue/plan?id=${encodeURIComponent(d.dataset.plan)}`); planCache[pk] = r.ok ? (await r.json()).markdown : d.dataset.none ?? "No plan file found."; } catch { return; }
+    refresh();
+  }
+  if (d.dataset?.out && outCache[d.dataset.okey] == null) {
+    try { const r = await api(`/api/queue/output?id=${encodeURIComponent(d.dataset.out)}&step=${d.dataset.step}`); const j = await r.json().catch(() => ({})); outCache[d.dataset.okey] = r.ok ? j.text || "(empty)" : `Could not read this output: ${j.error ?? r.status}.`; } catch { return; }
     refresh();
   }
   if (d.dataset?.log) { await refreshLogs(); refresh(); }
 }, true);
 $("#atform").addEventListener("submit", submitAddTask);
 $("#atform").addEventListener("change", addTaskInfo);
-$("#at-tpl").addEventListener("change", atTemplate);
+$("#at-tpl").addEventListener("change", async () => {
+  const prev = TEMPLATES.find(([k]) => k === atTplPrev) ?? TEMPLATES[0], sel = $("#at-tpl");
+  if (atSteps.length && JSON.stringify(atSteps) !== JSON.stringify(tplSteps(prev))) {
+    const want = sel.value;
+    sel.value = atTplPrev;   // until answered, the row still matches what is chosen
+    if (!(await askConfirm(`Replace your edited steps with the ${TEMPLATES.find(([k]) => k === want)?.[1]} steps?`, "Replace", { cancel: "Keep mine" }))) return;
+    sel.value = want;
+  }
+  atTemplate();
+});
 $("#at-text").addEventListener("input", addTaskInfo);
 $("#at-fromx").addEventListener("click", () => { $("#at-from").value = ""; addTaskInfo(); });
 $("#at-cancel").addEventListener("click", () => $("#addtask").close());

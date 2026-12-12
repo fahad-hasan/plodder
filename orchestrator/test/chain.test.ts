@@ -93,6 +93,18 @@ describe("runChain", () => {
     expect(st.result).toBe("done");
   });
 
+  test("a running step records when it started, minus the minutes it already ran (for the dashboard's live minutes)", async () => {
+    const f = chainFile([coder]);
+    writeFileSync(join(dirname(f), "state.json"), JSON.stringify({ step: 1, steps: [{ status: "failed", sessions: [], minutes: 2, error: "x" }] }));
+    let clock = 1_000_000;
+    const seen: (number | undefined)[] = [];
+    const b = new FakeBackend(root, () => { seen.push(stateOf(f).steps[0].started); clock += 60_000; return "Built it."; });
+    const st = await runChain(f, { ...deps(b), now: () => clock });
+    expect(seen[0]).toBe(1_000_000 - 2 * 60_000);   // effective start: the 2 minutes from the failed run count
+    expect(st.steps[0].started).toBe(1_000_000 - 2 * 60_000);
+    expect(st.steps[0].minutes).toBe(3);
+  });
+
   test("finished steps never rerun", async () => {
     const steps: Step[] = [coder, { agent: "research", model: "local" }, { agent: "general", model: "local" }];
     const f = chainFile(steps);

@@ -18,6 +18,7 @@ export interface StepState {
   status: "pending" | "running" | "waiting" | "done" | "skipped" | "failed"; sessions: string[]; output?: string; findings?: number;
   error?: string; minutes?: number; wait?: "questions" | "approval"; answers?: Record<string, string>[]; note?: string; sent?: boolean;
   turns?: number; idle?: number;
+  started?: number;     // ms: when this launch started the step, less the minutes earlier launches ran (live minutes = now - started)
   approved?: boolean;   // set by the queue on an Approval step (with an optional `note` for the next step)
   stopped?: boolean;    // set by the queue: ends the chain "stopped" (also accepted on ChainState)
   next?: string;        // the message the next turn sends (kept so a restart sends the same one)
@@ -419,6 +420,7 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     const agent = chain.steps[i].agent;
     s.status = "running";
     timing = { s, base: s.minutes ?? 0, t0: deps.now() };
+    s.started = timing.t0 - timing.base * 60_000;
     save();
     say(`step ${i + 1}: ${agent}`);
     let r: Outcome;

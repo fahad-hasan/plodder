@@ -15,7 +15,7 @@
 // PLODDER_QUEUE_LAUNCH=spawn (dry runs off the PC): jobs run as `bun run` children instead of the scheduled task.
 
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { ChainFile, ChainState } from "../orchestrator/src/chain";
 import { withAutoCoders, type Step } from "../orchestrator/src/chainlogic";
 import { chainTaskState, editChainState, nextTask, queueOrder, readOutputs } from "./chainq";
@@ -78,7 +78,7 @@ export function createQueue(d: QueueDeps) {
   try { db = { paused: false, tasks: [], loaded: null, modelJob: null, ...JSON.parse(readFileSync(file, "utf8")) }; } catch { /* first start */ }
   for (const t of db.tasks) t.kind = OLD_KIND[t.kind] ?? t.kind;
   const modelsFile = join(qDir, "models.json");
-  if (!existsSync(modelsFile)) writeFileSync(modelsFile, JSON.stringify([{ id: "default", label: "Live coder (llm-stack.json)", config: null }], null, 2));
+  if (!existsSync(modelsFile)) writeFileSync(modelsFile, JSON.stringify([{ id: "default", label: "Live coder", config: null }], null, 2));
   const models = (): ModelChoice[] => { try { return JSON.parse(readFileSync(modelsFile, "utf8").replace(/^\uFEFF/, "")); } catch { return [{ id: "default", label: "Live coder", config: null }]; } };
   const modelOf = (id?: string | null) => models().find((m) => m.id === (id ?? "default")) ?? models()[0];
   const save = () => writeFileSync(file, JSON.stringify(db, null, 2));
@@ -424,8 +424,9 @@ export function createQueue(d: QueueDeps) {
   return {
     view() {
       const order = queueOrder(db.tasks).map((t) => t.id);   // held tasks (an earlier task in the project waits) last
+      // Model labels lose a trailing config file name: "Live coder (llm-stack.json)" reads "Live coder".
       const recent = Date.now() - 7 * 86400_000;
-      return { paused: db.paused, status, idleSince, order, models: models().map(({ id, label }) => ({ id, label })), loaded: db.loaded ?? "default", loading: db.modelJob?.target ?? null, tasks: db.tasks.filter((t) => !["done", "failed", "cancelled"].includes(t.state) || (t.finished ?? t.updated) > recent).sort((a, b) => b.created - a.created) };
+      return { paused: db.paused, status, idleSince, order, models: models().map(({ id, label }) => ({ id, label: label.replace(/\s*\([\w.-]+\.json\)$/, "") })), loaded: db.loaded ?? "default", loading: db.modelJob?.target ?? null, tasks: db.tasks.filter((t) => !["done", "failed", "cancelled"].includes(t.state) || (t.finished ?? t.updated) > recent).sort((a, b) => b.created - a.created) };
     },
     add(body: any, by: string): Task | string {
       const dir = projectDir(body?.dir);
@@ -559,6 +560,17 @@ export function createQueue(d: QueueDeps) {
       let chain: ChainFile | null = null;
       try { chain = JSON.parse(readFileSync(join(chainDir(t), "chain.json"), "utf8")); } catch { /* none */ }
       return { chain, state: chainState(t) };
+    },
+    /** The text of a chain step's output, read only from that chain's own folder (403 outside it, 404 when missing). */
+    output(id: string, stepIn: string): { text: string } | { status: number; error: string } {
+      const t = find(id);
+      if (!t || t.kind !== "chain") return { status: 404, error: "no such chain" };
+      const n = Number(stepIn), p = Number.isInteger(n) && n > 0 ? chainState(t)?.steps?.[n - 1]?.output : undefined;
+      if (!p) return { status: 404, error: "that step has no output" };
+      const root = resolve(chainDir(t)), full = resolve(root, p), rel = relative(root, full);
+      if (!rel || rel.startsWith("..") || isAbsolute(rel)) return { status: 403, error: "the output is not in this chain's folder" };
+      if (!existsSync(full)) return { status: 404, error: "the output file is gone" };
+      return { text: readFileSync(full, "utf8").slice(0, 300_000) };
     },
     /** A project's outputs, newest first (seeded from its plans the first time); one whose file is gone is left out. */
     outputs(dirIn: string) {

@@ -61,6 +61,7 @@ export const handler = (queue: Queue) => async (req: Request): Promise<Response>
     if (p === "/plans") return json(queue.plans(q("dir")));
     if (p === "/log") return json({ log: queue.log(q("id")) });
     if (p === "/outputs") return json(queue.outputs(q("dir")));
+    if (p === "/output") { const o = queue.output(q("id"), q("step")); return "text" in o ? json(o) : json({ error: o.error }, o.status); }
     if (p === "/chain") { const c = queue.chain(q("id")); return c ? json(c) : json({ error: "no such chain" }, 404); }
     return json({ error: "not found" }, 404);
   }
