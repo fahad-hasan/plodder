@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Sign up</title>
+<style>body { font-family: sans-serif; margin: 40px; } #confirm[hidden] { display: none; }</style></head>
+<body>
+  <h1>Sign up</h1>
+  <form id="f">
+    <label>Name <input id="name" name="name" required></label>
+    <button id="submit" type="submit">Send</button>
+  </form>
+  <p id="confirm" hidden></p>
+  <script>
+    document.getElementById("f").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const c = document.getElementById("confirm");
+      c.textContent = "Thanks, " + document.getElementById("name").value + "!";
+      c.hidden = false;
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,6 @@
+{
+  "commands": [
+    { "ap": "AP1", "run": "node greet.js Ada", "exit": 0, "stdout": "Hello, Ada!" },
+    { "ap": "AP2", "run": "node greet.js", "exit": 2, "stderr": "/usage: node greet\\.js/" }
+  ]
+}

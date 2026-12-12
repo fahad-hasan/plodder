@@ -1,0 +1,18 @@
+{
+  "_note": "Test fixture for the acceptance probe: the single-agent baseline racer (D:\\Code\\racer-baseline and its patched copy). Racer specifics live here, never in harness code.",
+  "web": {
+    "start": [{ "press": ["Enter"] }, { "wait": 4000 }],
+    "started": { "selector": "#kmh-num", "ap": "AP1" },
+    "steps": [
+      { "name": "accelerate", "ap": "AP2", "hold": ["ArrowUp", "w"], "ms": 5000,
+        "expect": [{ "selector": "#kmh-num", "op": ">", "value": 20, "at": "end" }, { "changes": true }, { "fps_min": 50, "ap": "AP5" }] },
+      { "name": "steer right", "ap": "AP3", "hold": ["ArrowUp", "ArrowRight"], "ms": 2500, "expect": [{ "changes": true }] },
+      { "name": "steer left", "ap": "AP3", "hold": ["ArrowUp", "ArrowLeft"], "ms": 2500, "expect": [{ "changes": true }] },
+      { "name": "boost", "ap": "AP4", "hold": ["ArrowUp", "Space"], "ms": 3000, "expect": [{ "changes": true }, { "selector": "#kmh-num", "op": ">", "value": 20 }] }
+    ],
+    "visible": [
+      { "ap": "AP6", "text": "a road track with the player's car on it" },
+      { "ap": "AP6", "text": "HUD: time, lap, score and speed in km/h" }
+    ]
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "_note": "Test fixture for the acceptance probe: racer run 4's delivered build (D:\\Code\\racer\\dist). Its car spawns at a wall, so the speed must not rise and this must fail.",
+  "web": {
+    "start": [{ "click": "#btn-start" }, { "wait": 4500 }],
+    "steps": [
+      { "name": "accelerate", "ap": "AP2", "hold": ["ArrowUp", "w"], "ms": 5000,
+        "expect": [{ "selector": "#hud-speed", "op": ">", "value": 20, "at": "end" }, { "changes": true }] },
+      { "name": "steer right", "ap": "AP3", "hold": ["ArrowUp", "ArrowRight"], "ms": 2500, "expect": [{ "changes": true }] },
+      { "name": "steer left", "ap": "AP3", "hold": ["ArrowUp", "ArrowLeft"], "ms": 2500, "expect": [{ "changes": true }] }
+    ],
+    "visible": [{ "ap": "AP6", "text": "a track with the car on it, and the lap, time and speed readouts" }]
+  }
+}

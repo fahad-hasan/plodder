@@ -1,0 +1,6 @@
+{
+  "web": {
+    "steps": [{ "name": "look", "ap": "AP1", "wait": 200, "expect": [{ "selector": "#visits", "op": ">", "value": 0 }] }],
+    "visible": [{ "ap": "AP2", "text": "three summary cards and a table of visits per day" }]
+  }
+}

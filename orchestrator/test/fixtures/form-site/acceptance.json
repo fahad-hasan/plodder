@@ -1,0 +1,9 @@
+{
+  "web": {
+    "steps": [
+      { "name": "type a name", "ap": "AP1", "click": "#name", "type": "Ada", "expect": [{ "selector": "#name" }] },
+      { "name": "submit", "ap": "AP2", "click": "#submit", "wait": 300, "expect": [{ "selector": "#confirm", "text": "Thanks, Ada!" }] }
+    ],
+    "visible": [{ "ap": "AP3", "text": "a sign-up form with a name field and a Send button, then a thank-you line" }]
+  }
+}

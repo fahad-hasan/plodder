@@ -1,0 +1,60 @@
+{
+  "_help": [
+    "Cloud models OpenCode and the harness can use. Edit this file, then run: powershell -File D:\\Code\\_harness\\opencode\\apply-cloud.ps1",
+    "Never run apply-cloud.ps1 while a build is running: OpenCode applies opencode.json changes live.",
+    "providers: one entry per cloud account. keyFile holds the API key on its own (one line). A provider whose key file is",
+    "  empty or missing is left out of OpenCode, so a placeholder does nothing until you paste the key in.",
+    "models: key = the name OpenCode and roles.json use (as <provider>/<key>, e.g. openrouter/minimax-m4-low);",
+    "  id = the provider's own model id; reasoning = low | medium | high (OpenRouter: reasoning tokens are billed as output,",
+    "  images = true when the model reads pictures (OpenRouter models: read from OpenRouter's list when not set);",
+    "  low roughly halves them); verbosity = low | medium | high (OpenRouter, Claude models: shorter answers);",
+    "  maxOutput = cap on output tokens per call (default 32768); cost = USD per million tokens. For OpenRouter models",
+    "  cost, context and limits are read from OpenRouter's public model list when you run the script; for other",
+    "  providers set cost yourself (the dashboard's per-session spend uses it).",
+    "Use a model for a harness role in D:\\Code\\_harness\\roles.json, e.g. \"planner\": \"openrouter/minimax-m4-low\",",
+    "  then run apply-config.ps1. Pick one by hand in OpenCode's model list.",
+    "Claude models go through the Anthropic API only (operator 2026-12-11), not OpenRouter."
+  ],
+  "providers": {
+    "openrouter": {
+      "name": "OpenRouter",
+      "baseURL": "https://openrouter.ai/api/v1",
+      "keyFile": "D:/Code/_harness/secrets/openrouter.key"
+    },
+    "anthropic": {
+      "name": "Anthropic (direct API)",
+      "native": true,
+      "keyFile": "D:/Code/_harness/secrets/anthropic.key"
+    }
+  },
+  "models": [
+    {
+      "provider": "openrouter",
+      "key": "minimax-m4-low",
+      "id": "minimax/minimax-m4",
+      "name": "MiniMax M4 (OpenRouter, low reasoning)",
+      "reasoning": "low"
+    },
+    {
+      "provider": "openrouter",
+      "key": "minimax-m4-medium",
+      "id": "minimax/minimax-m4",
+      "name": "MiniMax M4 (OpenRouter, medium reasoning)",
+      "reasoning": "medium"
+    },
+    {
+      "provider": "anthropic",
+      "key": "claude-opus-5-5",
+      "id": "claude-opus-5-5",
+      "name": "Claude Opus 5.5 (Anthropic API)",
+      "cost": {
+        "input": 4,
+        "output": 20,
+        "cache_read": 0.2,
+        "cache_write": 5
+      },
+      "context": 1000000,
+      "images": true
+    }
+  ]
+}
