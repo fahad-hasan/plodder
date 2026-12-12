@@ -91,6 +91,18 @@ describe("countFindings", () => {
   test("only minors is 0", () => {
     expect(countFindings("NOTES\n- [minor] x")).toBe(0);
   });
+  // A cloud judge told to "reply with only the NOTES block" may leave the heading out (live 2026-12-12, judge-minimax).
+  test("a bare none reply is 0", () => {
+    expect(countFindings("none")).toBe(0);
+    expect(countFindings("  `none`.\n")).toBe(0);
+  });
+  test("a reply of only finding lines counts them", () => {
+    expect(countFindings("- [critical] a\n- [minor] b\n1. [major] c")).toBe(2);
+  });
+  test("prose with a finding-like line and no heading is still null", () => {
+    expect(countFindings("I checked it.\n- [major] a")).toBeNull();
+    expect(countFindings("None of the buttons work.")).toBeNull();
+  });
 });
 
 describe("plannerMode", () => {

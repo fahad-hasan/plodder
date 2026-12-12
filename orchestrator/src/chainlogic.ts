@@ -57,17 +57,26 @@ export function turnDecision(o: {
   return { decision, idle };
 }
 
-/** Counts critical and major findings in the judges' NOTES block. null when there is no NOTES block. */
+const FINDING = /^(?:[-*]|\d+[.)])\s*\[(\w+)\]/;
+
+/** Counts critical and major findings in the judges' NOTES block. null when there is no NOTES block.
+ *  A reply that is nothing but finding lines, or only "none", is the block without its heading. */
 export function countFindings(reply: string): number | null {
   const lines = reply.split(/\r?\n/);
-  const start = lines.findIndex((l) => /^\s*NOTES\b/.test(l));
-  if (start < 0) return null;
+  let start = lines.findIndex((l) => /^\s*NOTES\b/.test(l));
+  if (start < 0) {
+    const body = lines.map((l) => l.trim()).filter(Boolean);
+    if (!body.length) return null;
+    if (body.length === 1 && /^[`*_"]*none[`*_".]*$/i.test(body[0])) return 0;
+    if (!body.every((l) => FINDING.test(l))) return null;
+    start = -1;
+  }
   let n = 0;
   for (const raw of lines.slice(start + 1)) {
     const l = raw.trim();
     if (!l) continue;
     if (/^none\b/i.test(l)) continue;
-    const m = /^(?:[-*]|\d+[.)])\s*\[(\w+)\]/.exec(l);
+    const m = FINDING.exec(l);
     if (!m) break;
     if (/^(critical|major)$/i.test(m[1])) n++;
   }
