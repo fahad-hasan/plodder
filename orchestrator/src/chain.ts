@@ -7,7 +7,7 @@
 // or `stopped` in state.json and launches the runner again.
 // Reads opencode/agents.json for labels and step caps; never opencode.json (it holds API keys) or a secrets folder.
 
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { projectPlans, renameRetry } from "./chainfs";
 import { changedFiles, countFindings, plannerMode, turnDecision, type ModelKey, type Step } from "./chainlogic";
@@ -193,7 +193,13 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     return [{ label: labelOfPath(chain.input), path: chain.input, text: readText(chain.input) }];
   }
   const noteFor = (i: number) => (i > 0 && chain.steps[i - 1].agent === "approval" ? st.steps[i - 1].note : undefined);
-  const imagesText = () => (chain.images?.length ? `Images (the operator's screenshots):\n${chain.images.map((p) => `- ${p}`).join("\n")}` : "");
+  // The steps get a copy of each image inside the chain's folder: OpenCode refuses reads outside the project
+  // ("external_directory"), and the queue keeps the originals in its own folder. A missing original keeps its path.
+  const images = (chain.images ?? []).map((p) => {
+    const copy = join(cdir, "images", basename(p));
+    try { if (!existsSync(copy)) { mkdirSync(dirname(copy), { recursive: true }); copyFileSync(p, copy); } return copy; } catch { return p; }
+  });
+  const imagesText = () => (images.length ? `Images (the operator's screenshots):\n${images.map((p) => `- ${p}`).join("\n")}` : "");
   const noteText = (i: number) => (noteFor(i) ? `Note from the operator: ${noteFor(i)}` : "");
   const blocksText = (b: Block[]) => b.map((x) => `Input (${x.label}): ${x.path}\n${x.text.trim()}`).join("\n\n");
   const stepInput = (i: number) => [

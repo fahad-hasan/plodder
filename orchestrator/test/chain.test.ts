@@ -270,6 +270,25 @@ describe("runChain", () => {
     expect(text).toContain("/tmp/shot1.png");
   });
 
+  // OpenCode refuses reads outside the project ("external_directory"; live 2026-12-12, the Planner could not open the
+  // operator's style image in queue\jobs), so the steps get a copy inside the chain's folder.
+  test("images are copied into the chain folder and the steps get the copy", async () => {
+    const outside = mkdtempSync(join(tmpdir(), "chain-img-"));
+    try {
+      const img = join(outside, "t1.img-1.jpg");
+      writeFileSync(img, "fake jpeg bytes");
+      const f = chainFile([coder, coder], { images: [img] });
+      const b = new FakeBackend(root, () => "Done.");
+      await runChain(f, deps(b));
+      const copy = join(dirname(f), "images", "t1.img-1.jpg");
+      expect(readFileSync(copy, "utf8")).toBe("fake jpeg bytes");
+      for (const p of b.prompts()) {
+        expect(p.text).toContain(copy);
+        expect(p.text).not.toContain(img);
+      }
+    } finally { rmSync(outside, { recursive: true, force: true }); }
+  });
+
   test("outputs.json gets one entry per done step", async () => {
     const f = chainFile([coder, { agent: "judge", model: "local" }, coder]);
     const b = new FakeBackend(root, ({ agent, root: r }) => {

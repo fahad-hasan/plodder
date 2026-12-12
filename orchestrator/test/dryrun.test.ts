@@ -9,7 +9,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { defaultReply } from "./fakeoc";
 import { PRICES, REPO, startDryRun, type DryRun } from "./dryrun/env";
 
@@ -428,7 +428,10 @@ test("14. Images on the task [every step's prompt lists the image paths]", async
   expect(end.state).toBe("done");
   const { state, chain: cf } = await chain(t.id);
   expect(cf.images).toEqual(t.images);
-  const block = `Images (the operator's screenshots):\n${t.images.map((p: string) => `- ${p}`).join("\n")}`;
+  // The steps get copies inside the chain's folder (OpenCode refuses reads outside the project); the originals stay.
+  const copies = t.images.map((p: string) => join(cf.dir, ".harness", "chains", t.id, "images", basename(p)));
+  for (const c of copies) expect(existsSync(c)).toBe(true);
+  const block = `Images (the operator's screenshots):\n${copies.map((p: string) => `- ${p}`).join("\n")}`;
   expect(cliCalls("c14")[0].request).toContain(block);
   for (const i of [1, 2, 3]) expect({ step: i + 1, has: ses(state.steps[i].sessions[0]).prompts[0].includes(block) }).toEqual({ step: i + 1, has: true });
   for (const p of t.images) expect(existsSync(p)).toBe(true);
