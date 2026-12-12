@@ -321,8 +321,9 @@
   .back { display: inline-flex; align-items: center; gap: 4px; margin: 10px 0 6px; padding: 6px 10px 6px 4px; border: 0; background: none; color: var(--brand-ink); font: 600 15px var(--f-ui); cursor: pointer; }
   .phead { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
   .pacts { display: flex; align-items: center; gap: 8px; }
-  .iconbtn { display: inline-grid; place-items: center; width: 34px; height: 34px; flex: none; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: var(--card); color: var(--ink); cursor: pointer; }
-  .iconbtn:hover, .iconbtn:focus-visible { border-color: var(--brand); color: var(--brand-ink); outline: none; }
+  .iconbtn { display: inline-grid; place-items: center; width: 34px; height: 34px; flex: none; padding: 0; border: 0; border-radius: 50%; background: var(--brand); color: #fff; cursor: pointer; }
+  .iconbtn:hover { background: #7f6aff; }
+  .iconbtn:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--brand-soft); }
   .phead h3 { font-family: var(--f-display); font-size: 18px; font-weight: 700; margin: 0; }
   .card { background: var(--card); border-color: var(--line); border-radius: 12px; }
   .repo { padding: 14px; margin-bottom: 12px; }
