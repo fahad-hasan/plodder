@@ -7,7 +7,7 @@
 // or `stopped` in state.json and launches the runner again.
 // Reads opencode/agents.json for labels and step caps; never opencode.json (it holds API keys) or a secrets folder.
 
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { changedFiles, countFindings, plannerMode, turnDecision, type ModelKey, type Step } from "./chainlogic";
 import { OpencodeClient, type Backend, type Session } from "./opencode";
@@ -50,6 +50,24 @@ export function tree(d: string, out: string[] = []): string[] {
   return out;
 }
 
+/** Writes through a temp file and a rename in the same folder, so the queue never reads a half-written file. */
+function writeAtomic(f: string, text: string) {
+  const tmp = `${f}.${process.pid}.tmp`;
+  writeFileSync(tmp, text);
+  renameSync(tmp, f);
+}
+
+/** Code present: any project file (outside .harness, .git, node_modules) that is not markdown, text, an image or a
+ *  dotfile (nor inside a dot folder). A folder with only a README, a request and reference pictures gets a project plan. */
+export function hasCode(dir: string): boolean {
+  return tree(dir).some((e) => {
+    const p = e.slice(0, e.lastIndexOf(":", e.lastIndexOf(":") - 1));
+    const rel = relative(dir, p).split(/[\\/]/);
+    if (rel.some((x) => x.startsWith("."))) return false;
+    return !/\.(md|txt|png|jpe?g|webp|gif)$/i.test(rel.at(-1)!);
+  });
+}
+
 const isReview = (s?: Step) => s?.agent === "judge" || s?.agent === "quick-review";
 const readJson = (f: string) => JSON.parse(readFileSync(f, "utf8"));
 const readText = (f: string) => readFileSync(f, "utf8");
@@ -78,14 +96,21 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
   // Minutes are what this process spent on the step, added to earlier runs' (a wait counts nothing).
   let timing: { s: StepState; base: number; t0: number } | undefined;
   const save = () => {
-    // A stop the queue wrote while this process runs must survive this write.
+    // What the queue may have written while this process runs survives this write: a stop (chain or any step), an
+    // approval with its note, and answers rounds this process does not have yet.
     try {
       const d: ChainState | undefined = existsSync(stateF) ? readJson(stateF) : undefined;
       if (d?.stopped || d?.steps?.some((x) => x?.stopped)) st.stopped = true;
-    } catch { /* a half-written file: the next save looks again */ }
+      d?.steps?.forEach((x, i) => {
+        const s = st.steps[i];
+        if (!x || !s) return;
+        if (x.approved && !s.approved) { s.approved = true; if (x.note !== undefined) s.note = x.note; }
+        if ((x.answers?.length ?? 0) > (s.answers?.length ?? 0)) s.answers = x.answers;
+      });
+    } catch { /* unreadable: the next save looks again */ }
     if (timing) timing.s.minutes = Math.round((timing.base + (deps.now() - timing.t0) / 60_000) * 100) / 100;
     mkdirSync(cdir, { recursive: true });
-    writeFileSync(stateF, JSON.stringify(st, null, 1));
+    writeAtomic(stateF, JSON.stringify(st, null, 1));
   };
   const say = (line: string) => console.log(`${new Date(deps.now()).toISOString().slice(11, 19)} ${line}`);
 
@@ -110,7 +135,7 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     const list = outputs().filter((x) => x.id !== o.id);
     list.push(o);
     mkdirSync(dirname(outF), { recursive: true });
-    writeFileSync(outF, JSON.stringify(list, null, 1));
+    writeAtomic(outF, JSON.stringify(list, null, 1));
   };
   const outputLabel = (j: number) => outputs().find((o) => o.id === `${chain.task}-${j + 1}`)?.label
     ?? `${chain.steps[j].agent === "approval" ? "Approval" : labelOf(chain.steps[j].agent)} output`;
@@ -218,7 +243,7 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
       const d = turnDecision({ steps, cap, text: turn.text, changed, idle: s.idle ?? 0, turns: s.turns });
       s.idle = d.idle;
       s.sent = false;
-      appendFileSync(join(cdir, "turns.jsonl"), JSON.stringify({ at: new Date(deps.now()).toISOString(), step: i + 1, agent: step.agent, session: ses.id, turn: s.turns, steps, changed, decision: d.decision, text: turn.text.slice(-400) }) + "\n");
+      appendFileSync(join(cdir, "turns.jsonl"), JSON.stringify({ at: new Date(deps.now()).toISOString(), step: i + 1, agent: step.agent, session: ses.id, turn: s.turns, steps, input: turn.inputTokens, out: turn.outputTokens, reasoning: turn.reasoningTokens, changed, decision: d.decision, text: turn.text.slice(-400) }) + "\n");
       if (d.decision === "done") { s.ended = true; save(); return { text: turn.text }; }
       if (d.decision === "stuck") { save(); return { fail: "stuck: 3 continue turns in a row changed no file" }; }
       if (s.turns >= MAX_TURNS) { save(); return { fail: `stopped at the ${MAX_TURNS}-turn cap` }; }
@@ -357,9 +382,10 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
       }
       if (!hasPlan()) throw new Error("cli.ts plan wrote no plan.json");
     }
+    collect();                                               // sessions of a call a killed run never recorded
     // A planner reads only, so the project as it is now is the project before the step: code present -> feature plan.
     const doc = readJson(join(pdir, "plan.json"));
-    const feature = tree(dir).length > 0;
+    const feature = hasCode(dir);
     const id = `${chain.task}-${n}`;
     const title = String(doc.summary ?? "").split("\n")[0].trim().slice(0, 80) || chain.task;
     const label = feature ? `Feature plan: ${title}` : `Plan v${outputs().filter((o) => o.kind === "plan" && o.id !== id).length + 1}`;
@@ -417,11 +443,10 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
 }
 
 /** Assistant messages in the turn that just ended: messages() comes newest first, so count back to the user message.
- *  Only OpencodeClient has messages(); without it (or without a cap) the cap rule never fires. */
+ *  A backend without messages() (or a step without a cap) never fires the cap rule. */
 async function stepCount(b: Backend, s: Session, cap: number | null): Promise<number> {
-  const m = (b as any).messages;
-  if (cap === null || typeof m !== "function") return 0;
-  const msgs: any[] = await m.call(b, s, Math.max(200, cap + 20));
+  if (cap === null || !b.messages) return 0;
+  const msgs = await b.messages(s, Math.max(200, cap + 20));
   let n = 0;
   for (const x of msgs) { if (x.type === "user") break; if (x.type === "assistant") n++; }
   return n;

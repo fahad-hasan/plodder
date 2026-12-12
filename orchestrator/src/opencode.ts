@@ -44,6 +44,8 @@ export interface Backend {
   /** Waits up to `ms` for the session to go idle, without interrupting it: true when idle. Lets the harness watch a
    *  turn in progress (the watchdog) instead of blocking on wait() for up to ten minutes. */
   poll?(session: Session, ms: number): Promise<boolean>;
+  /** The session's newest `limit` messages, newest first (the chain runner counts a turn's steps with it). */
+  messages?(session: Session, limit: number): Promise<any[]>;
 }
 
 function serviceAuth(): string {
