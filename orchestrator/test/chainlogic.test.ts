@@ -1,0 +1,107 @@
+import { describe, expect, test } from "bun:test";
+import { changedFiles, chainWarnings, countFindings, plannerMode, turnDecision, withAutoCoders, type Step } from "../src/chainlogic";
+
+const judge = (model: any = "minimax"): Step => ({ agent: "judge", model });
+const coder = (model: any = "local"): Step => ({ agent: "coder", model });
+const planner: Step = { agent: "planner", model: "opus" };
+const approval: Step = { agent: "approval" };
+
+describe("withAutoCoders", () => {
+  test("judge gets a coder after it", () => {
+    expect(withAutoCoders([judge()])).toEqual([judge(), coder()]);
+  });
+  test("a run of judges gets one coder at the end", () => {
+    expect(withAutoCoders([judge("local"), judge("minimax")])).toEqual([judge("local"), judge("minimax"), coder()]);
+  });
+  test("quick-review then coder is unchanged", () => {
+    const s: Step[] = [{ agent: "quick-review", model: "local" }, coder()];
+    expect(withAutoCoders(s)).toEqual(s);
+  });
+  test("no judges: unchanged", () => {
+    const s: Step[] = [planner, approval, coder()];
+    expect(withAutoCoders(s)).toEqual(s);
+  });
+  test("does not mutate its input", () => {
+    const s: Step[] = [judge()];
+    withAutoCoders(s);
+    expect(s.length).toBe(1);
+  });
+});
+
+describe("chainWarnings", () => {
+  const o = { hasInput: false, hasText: true };
+  test("task coder without a plan", () => {
+    expect(chainWarnings([{ agent: "task-coder", model: "local" }], o)).toContain("Task Coder has no plan before it");
+  });
+  test("task coder after a planner is fine", () => {
+    expect(chainWarnings([planner, { agent: "task-coder", model: "local" }], o)).not.toContain("Task Coder has no plan before it");
+  });
+  test("approval first", () => {
+    expect(chainWarnings([approval, coder()], o)).toContain("Approval is first");
+  });
+  test("two approvals in a row", () => {
+    expect(chainWarnings([coder(), approval, approval], o)).toContain("two Approvals in a row");
+  });
+  test("never throws on empty", () => {
+    expect(() => chainWarnings([], { hasInput: false, hasText: false })).not.toThrow();
+  });
+});
+
+describe("turnDecision", () => {
+  const base = { steps: 10, cap: 180, text: "all done", changed: true, idle: 0, turns: 1 };
+  test("cap reached continues", () => {
+    expect(turnDecision({ ...base, steps: 180 })).toEqual({ decision: "continue", idle: 0 });
+  });
+  test("question answers", () => {
+    expect(turnDecision({ ...base, text: "Which one?  " }).decision).toBe("answer");
+  });
+  test("empty and unchanged continues with idle+1", () => {
+    expect(turnDecision({ ...base, text: "", changed: false, idle: 1 })).toEqual({ decision: "continue", idle: 2 });
+  });
+  test("idle reaching 3 is stuck", () => {
+    expect(turnDecision({ ...base, text: "", changed: false, idle: 2 })).toEqual({ decision: "stuck", idle: 3 });
+  });
+  test("normal text is done", () => {
+    expect(turnDecision(base)).toEqual({ decision: "done", idle: 0 });
+  });
+  test("turn 60 is reported as computed", () => {
+    expect(turnDecision({ ...base, turns: 60 }).decision).toBe("done");
+  });
+  test("null cap never continues on cap", () => {
+    expect(turnDecision({ ...base, steps: 100000, cap: null }).decision).toBe("done");
+  });
+});
+
+describe("countFindings", () => {
+  test("counts critical and major", () => {
+    expect(countFindings("NOTES\n- [critical] a\n- [major] b\n- [minor] c")).toBe(2);
+  });
+  test("none is 0", () => {
+    expect(countFindings("NOTES\nnone")).toBe(0);
+  });
+  test("no block is null", () => {
+    expect(countFindings("I looked around")).toBeNull();
+  });
+  test("case-insensitive", () => {
+    expect(countFindings("NOTES:\n- [Critical] a\n- [MAJOR] b")).toBe(2);
+  });
+  test("block followed by other text", () => {
+    expect(countFindings("Review text\nNOTES\n- [major] a\n\nThanks, bye\n- [critical] not a note")).toBe(1);
+  });
+  test("only minors is 0", () => {
+    expect(countFindings("NOTES\n- [minor] x")).toBe(0);
+  });
+});
+
+describe("plannerMode", () => {
+  test("followed by coder is auto", () => expect(plannerMode([planner, coder()], 0)).toBe("auto"));
+  test("last step asks", () => expect(plannerMode([planner], 0)).toBe("ask"));
+  test("followed by approval asks", () => expect(plannerMode([planner, approval, coder()], 0)).toBe("ask"));
+});
+
+describe("changedFiles", () => {
+  test("added and removed entries", () => {
+    expect(changedFiles(["a", "b"], ["b", "c"])).toEqual(["a", "c"]);
+  });
+  test("identical is empty", () => expect(changedFiles(["a"], ["a"])).toEqual([]));
+});

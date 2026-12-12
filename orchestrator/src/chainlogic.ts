@@ -1,0 +1,84 @@
+// Pure chain rules. No Node/Bun imports and no side effects: the dashboard imports this file too.
+
+export type ModelKey = "local" | "opus" | "minimax";
+export type Step =
+  | { agent: "planner" | "coder" | "task-coder" | "judge" | "quick-review" | "research" | "general"; model: ModelKey }
+  | { agent: "approval" };
+
+const isReview = (s: Step) => s.agent === "judge" || s.agent === "quick-review";
+
+/** A Coder after the last of each run of judge/quick-review steps, unless a Coder already follows. */
+export function withAutoCoders(steps: Step[]): Step[] {
+  const out: Step[] = [];
+  steps.forEach((s, i) => {
+    out.push(s);
+    const next = steps[i + 1];
+    if (isReview(s) && !(next && isReview(next)) && !(next && next.agent === "coder")) {
+      out.push({ agent: "coder", model: "local" });
+    }
+  });
+  return out;
+}
+
+export function chainWarnings(steps: Step[], o: { hasInput: boolean; hasText: boolean }): string[] {
+  const w: string[] = [];
+  const list = Array.isArray(steps) ? steps : [];
+  list.forEach((s, i) => {
+    if (s.agent === "task-coder" && !o.hasInput && !list.slice(0, i).some((p) => p.agent === "planner")) {
+      if (!w.includes("Task Coder has no plan before it")) w.push("Task Coder has no plan before it");
+    }
+  });
+  if (list[0]?.agent === "approval") w.push("Approval is first");
+  if (list.some((s, i) => s.agent === "approval" && list[i + 1]?.agent === "approval")) w.push("two Approvals in a row");
+  return w;
+}
+
+/** Ported from the direct2.ts runner. A null cap means no step cap, so a turn never continues on cap. */
+export function turnDecision(o: {
+  steps: number;
+  cap: number | null;
+  text: string;
+  changed: boolean;
+  idle: number;
+  turns: number;
+}): { decision: "continue" | "answer" | "done" | "stuck"; idle: number } {
+  let decision: "continue" | "answer" | "done" | "stuck";
+  if (o.cap !== null && o.steps >= o.cap) decision = "continue";
+  else if (/\?\s*$/.test(o.text)) decision = "answer";
+  // An empty turn that changed nothing is a false finish, not the end; the idle guard ends it after 3 in a row.
+  else if (!o.text && !o.changed) decision = "continue";
+  else decision = "done";
+  const idle = decision === "continue" && !o.changed ? o.idle + 1 : 0;
+  if (idle >= 3) decision = "stuck";
+  return { decision, idle };
+}
+
+/** Counts critical and major findings in the judges' NOTES block. null when there is no NOTES block. */
+export function countFindings(reply: string): number | null {
+  const lines = reply.split(/\r?\n/);
+  const start = lines.findIndex((l) => /^\s*NOTES\b/.test(l));
+  if (start < 0) return null;
+  let n = 0;
+  for (const raw of lines.slice(start + 1)) {
+    const l = raw.trim();
+    if (!l) continue;
+    if (/^none\b/i.test(l)) continue;
+    const m = /^[-*]\s*\[(\w+)\]/.exec(l);
+    if (!m) break;
+    if (/^(critical|major)$/i.test(m[1])) n++;
+  }
+  return n;
+}
+
+/** The planner asks questions when nothing automatic follows it (next is an Approval, or it is last). */
+export function plannerMode(steps: Step[], i: number): "ask" | "auto" {
+  const next = steps[i + 1];
+  return !next || next.agent === "approval" ? "ask" : "auto";
+}
+
+/** Entries present in only one of the two tree() listings, sorted. */
+export function changedFiles(before: string[], after: string[]): string[] {
+  const b = new Set(before);
+  const a = new Set(after);
+  return [...new Set([...before.filter((x) => !a.has(x)), ...after.filter((x) => !b.has(x))])].sort();
+}
