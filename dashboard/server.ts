@@ -11,7 +11,7 @@ import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createResolver, strataSlot, strataTimings } from "./modelserver";
-import { chainCost, transpileTs } from "./chaincost";
+import { chainCost, chainSessionIds, transpileTs } from "./chaincost";
 
 const here = import.meta.dir;
 const startedAt = Date.now();
@@ -870,9 +870,12 @@ Bun.serve({
     if (url.pathname === "/api/chain-cost") {
       const t = (queueView?.tasks ?? []).find((x: any) => x.id === url.searchParams.get("id"));
       if (!t) return json({ error: "no such task" }, 404);
+      // The sessions come from the chain's state.json too: the task lists them only when a launch ends.
+      const c = await queueCall(`/chain?id=${encodeURIComponent(t.id)}`).catch(() => null);
+      const ids = chainSessionIds(c?.status === 200 ? c.data?.state : null, t.sessions);
       const all = await sessions();
       const byId = new Map(all.map((s) => [s.id, s]));
-      return json(chainCost(t.sessions ?? [], (id) => { const s = byId.get(id); return s ? sumOf(s) : sums[id] ?? null; }));
+      return json(chainCost(ids, (id) => { const s = byId.get(id); return s ? sumOf(s) : sums[id] ?? null; }));
     }
     if (url.pathname === "/api/whoami") return json({ ...who(req), owner: owner ? owner.replace(/^(.).*(@.*)$/, "$1...$2") : "" });
     if (url.pathname === "/api/queue") return json({ ...queue.view(), canEdit: who(req).canEdit, now: Date.now() });

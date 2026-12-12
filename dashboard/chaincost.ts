@@ -6,6 +6,15 @@ export function chainCost(ids: string[], sumOf: (id: string) => { cloud: number 
   return { cost: sessions.reduce((a, s) => a + s.cost, 0), sessions };
 }
 
+/** A chain's sessions for its cost: every step's sessions from its state.json, in step order (so a running step's
+ *  session counts while it runs), then any the queue task lists that the state lacks. The task's own list is set only
+ *  when a launch ends. */
+export function chainSessionIds(state: { steps?: { sessions?: string[] }[] } | null | undefined, taskSessions: string[] | undefined): string[] {
+  const ids = (state?.steps ?? []).flatMap((s) => s?.sessions ?? []);
+  for (const id of taskSessions ?? []) ids.push(id);
+  return [...new Set(ids)];
+}
+
 /** TypeScript to browser JavaScript (types stripped, ES module syntax kept). */
 export function transpileTs(src: string): string {
   return new Bun.Transpiler({ loader: "ts" }).transformSync(src);

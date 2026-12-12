@@ -47,7 +47,7 @@ async function paused<T>(f: () => Promise<T>): Promise<T> {
   await act("/pause", { paused: true });
   try { return await f(); } finally { await act("/pause", { paused: false }); }
 }
-const chain = async (id: string): Promise<{ chain: any; state: any }> => d.q(`/chain?id=${id}`);
+const chain = async (id: string): Promise<{ chain: any; state: any; planLabel?: string }> => d.q(`/chain?id=${id}`);
 const ses = (id: string) => d.fake.sessions.get(id)!;
 const outputs = (project: string): any[] => JSON.parse(readFileSync(join(d.code, project, ".harness", "outputs.json"), "utf8"));
 const cliCalls = (project: string) => d.jsonl("cli").filter((c) => c.argv[1] === join(d.code, project));
@@ -501,6 +501,94 @@ test("16. A cloud session whose messages cost 0 [/api/chain-cost prices its toke
     const page: any = await (await fetch(`${base}/api/session?id=${id}`)).json();
     expect(page.cloud?.cost).toBeCloseTo(want, 12);
   } finally { d.fake.script = undefined; }
+  expectClean();
+}, T);
+
+// ---- final fix wave (whole-branch review of the agent chains) ----
+
+test("17. Judge(local) finds nothing [the Coder still fixes the operator's findings; with no text it is skipped]", async () => {
+  d.project("c17a"); d.project("c17b");
+  const a = await add("c17a", [S("judge"), S("coder")], "The jump button does nothing on level 2.");
+  const b = await add("c17b", [S("judge"), S("coder")], "");
+  const ea = await waitTask(a.id, isState("done", "failed"), "done");
+  const eb = await waitTask(b.id, isState("done", "failed"), "done");
+  expect([ea.state, eb.state]).toEqual(["done", "done"]);
+  const sa = (await chain(a.id)).state, sb = (await chain(b.id)).state;
+  expect(sa.steps.map((s: any) => [s.status, s.findings ?? null])).toEqual([["done", 0], ["done", null]]);
+  expect(sb.steps.map((s: any) => s.status)).toEqual(["done", "skipped"]);
+  // the judge and the coder both get the text as the operator's findings, not as a spec
+  const judge = ses(sa.steps[0].sessions[0]).prompts[0], coder = ses(sa.steps[1].sessions[0]).prompts[0];
+  expect(judge).toContain("Operator's findings (seen while using the product; treat them as real):\nThe jump button does nothing on level 2.");
+  expect(judge).not.toContain("SPEC (the request):\nThe jump button");
+  expect(coder).toContain("Operator's findings (seen while using the product; treat them as real):\nThe jump button does nothing on level 2.");
+  await expectAgents(a.id, "c17a", ["judge-local", "coder-local"]);
+  await expectAgents(b.id, "c17b", ["judge-local", null]);
+  await expectOwnSessions([a.id], "c17a");
+  await expectOwnSessions([b.id], "c17b");
+  expectClean();
+}, T);
+
+test("18. A cloud step whose model errors [failed at step 1 with the model's message after one prompt, not stuck]", async () => {
+  const dir = d.project("c18");
+  d.fake.script = (c) => (c.dir === dir && c.agent === "research-minimax" ? { error: { type: "APIError", message: "No endpoints found for minimax/m4-bogus" } } : undefined);
+  try {
+    const t = await add("c18", [S("research", "minimax"), S("coder")], "What does the scoring do?");
+    const f = await waitTask(t.id, isState("failed", "done"), "the failure");
+    expect(f.state).toBe("failed");
+    expect(f.error).toContain("failed at step 1: model error: No endpoints found for minimax/m4-bogus");
+    const { state } = await chain(t.id);
+    expect(state.steps.map((s: any) => s.status)).toEqual(["failed", "pending"]);
+    expect(ses(state.steps[0].sessions[0]).prompts.length).toBe(1);
+    await expectAgents(t.id, "c18", ["research-minimax", null]);
+    await expectOwnSessions([t.id], "c18");
+  } finally { d.fake.script = undefined; }
+  expectClean();
+}, T);
+
+test("19. /api/chain-cost while a cloud step runs [its session and its first turn's cost show before the step ends]", async () => {
+  const dir = d.project("c19");
+  // Turn 1 ends in a question (so the runner sends a second turn); turn 2 takes 15 s.
+  d.fake.script = (c, f) => (c.dir === dir && c.agent === "research-minimax"
+    ? (c.turn === 1 ? { text: "Shall I read the tests as well?" } : { ...defaultReply(c, f), delayMs: 15_000 }) : undefined);
+  try {
+    const t = await add("c19", [S("research", "minimax")], "What does the scoring do?");
+    const base = `http://127.0.0.1:${d.dashPort}`;
+    let cost: any, running: any;
+    const until = Date.now() + 14_000;
+    while (Date.now() < until) {
+      running = await task(t.id);
+      const r = await fetch(`${base}/api/chain-cost?id=${t.id}`);
+      if (r.ok) { cost = await r.json(); if (cost.cost === 0.125) break; }
+      await Bun.sleep(300);
+    }
+    expect(running.state).toBe("running");
+    expect(running.sessions ?? []).toEqual([]);           // the queue task lists none until the launch ends
+    expect(cost.cost).toBe(0.125);                         // turn 1: 2 assistant messages at $0.0625
+    expect(cost.sessions.length).toBe(1);
+    const end = await waitTask(t.id, isState("done", "failed"), "done");
+    expect(end.state).toBe("done");
+    expect(cost.sessions[0].id).toBe(end.sessions[0]);
+  } finally { d.fake.script = undefined; }
+  expectClean();
+}, T);
+
+test("20. A build plan from the old Feature (auto) in .harness/runs [listed as Build plan (<date>); Task Coder builds it; the card names it]", async () => {
+  const dir = d.project("c20");
+  mkdirSync(join(dir, ".harness", "runs", "run-1"), { recursive: true });
+  writeFileSync(join(dir, ".harness", "runs", "run-1", "plan.md"), "# Build plan\nAdd a pause key.\n");
+  writeFileSync(join(dir, ".harness", "runs", "run-1", "plan.json"), JSON.stringify({ summary: "Add a pause key.", requirements: [],
+    tasks: [{ id: "P1", goal: "Pause on P", done_when: "P pauses" }] }));
+  const outs = await d.q(`/outputs?dir=${encodeURIComponent(dir)}`);
+  expect(outs.map((o: any) => o.label)).toEqual([expect.stringMatching(/^Build plan \(\d{4}-\d\d-\d\d\)$/)]);
+  const t = await add("c20", [S("task-coder")], "Build it.");
+  const end = await waitTask(t.id, isState("done", "failed"), "done");
+  expect(end.state).toBe("done");
+  const c = await chain(t.id);
+  expect(c.state.planOfRecord).toBe(join(dir, ".harness", "runs", "run-1", "plan.md"));
+  expect(c.planLabel).toBe(outs[0].label);
+  expect(ses(c.state.steps[0].sessions[0]).prompts[0]).toContain("TASK P1 (1 of 1): Pause on P");
+  await expectAgents(t.id, "c20", ["task-coder-local"]);
+  await expectOwnSessions([t.id], "c20");
   expectClean();
 }, T);
 

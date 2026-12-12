@@ -2,9 +2,10 @@
 // waiting on the operator is held), what a chain's state.json means for its task, and a project's output list.
 // No queue state here: queue.ts calls these.
 
-import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import type { ChainState, Output } from "../orchestrator/src/chain";
+import { projectPlans, renameRetry } from "../orchestrator/src/chainfs";
 import type { State as TaskState, Task } from "./queue";
 
 const prio = { high: 0, normal: 1, low: 2 } as const;
@@ -35,24 +36,16 @@ export function chainTaskState(s: ChainState): { state: TaskState; stage?: strin
   return { state: "failed", stage: `failed at step ${n}${cur?.error ? `: ${cur.error}` : ""}` };
 }
 
-const pad = (x: number) => String(x).padStart(2, "0");
-const day = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
-
 /** A project's outputs (`<dir>/.harness/outputs.json`), newest first. When the file is missing, the project's plans
- *  (`.harness/plans/<name>/plan.md` with a plan.json) are seeded into it as "Plan (<date>)". The seed never replaces
- *  a file the chain runner wrote in the meantime. */
+ *  (`.harness/plans/<name>/plan.md` as "Plan (<date>)" and the old Feature kinds' `.harness/runs/<run>/plan.md` as
+ *  "Build plan (<date>)", each with a plan.json) are seeded into it. The seed never replaces a file the chain runner
+ *  wrote in the meantime. */
 export function readOutputs(dir: string): Output[] {
   const f = join(dir, ".harness", "outputs.json");
   const newestFirst = (l: Output[]) => [...l].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
   const read = (): Output[] => { try { const l = JSON.parse(readFileSync(f, "utf8").replace(/^﻿/, "")); return Array.isArray(l) ? l : []; } catch { return []; } };
   if (existsSync(f)) return newestFirst(read());
-  const plans = join(dir, ".harness", "plans");
-  if (!existsSync(plans)) return [];
-  const seed: Output[] = readdirSync(plans)
-    .filter((n) => existsSync(join(plans, n, "plan.md")) && existsSync(join(plans, n, "plan.json")))
-    .map((n) => ({ n, ms: statSync(join(plans, n, "plan.json")).mtimeMs }))
-    .sort((a, b) => a.ms - b.ms)
-    .map(({ n, ms }) => ({ id: `plan-${n}`, label: `Plan (${day(ms)})`, kind: "plan", task: "", step: 0, agent: "planner", model: "", at: new Date(ms).toISOString(), path: join(plans, n, "plan.md") }));
+  const seed = projectPlans(dir);
   if (!seed.length) return [];
   // Created only if still missing: a hard link of a finished temp file, which fails when the runner got there first.
   mkdirSync(dirname(f), { recursive: true });
@@ -63,6 +56,15 @@ export function readOutputs(dir: string): Output[] {
   return newestFirst(read());
 }
 
+/** The task card's name for a chain's plan of record: its label in outputs.json (read only, never seeded), else the
+ *  label of a plan made outside chains, else the file name. */
+export function planLabel(dir: string, path: string): string {
+  const same = (o: Output) => resolve(o.path ?? "") === resolve(path);
+  let list: Output[] = [];
+  try { const l = JSON.parse(readFileSync(join(dir, ".harness", "outputs.json"), "utf8").replace(/^\uFEFF/, "")); if (Array.isArray(l)) list = l; } catch { /* none */ }
+  return list.find(same)?.label ?? projectPlans(dir).find(same)?.label ?? basename(path);
+}
+
 /** Reads a chain's state.json, edits it and writes it back through a temp file and a rename in the same folder (the
  *  runner reads it at any moment, as chain.ts writes it). Returns null when there is no state file. */
 export function editChainState(file: string, edit: (s: ChainState) => void): ChainState | null {
@@ -71,6 +73,6 @@ export function editChainState(file: string, edit: (s: ChainState) => void): Cha
   edit(s);
   const tmp = `${file}.${process.pid}.q.tmp`;
   writeFileSync(tmp, JSON.stringify(s, null, 1));
-  renameSync(tmp, file);
+  renameRetry(tmp, file);   // tried again when Windows holds the file for a moment
   return s;
 }

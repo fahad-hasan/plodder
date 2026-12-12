@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { chainTaskState, nextTask, readOutputs } from "../../dashboard/chainq";
+import { chainTaskState, nextTask, planLabel, readOutputs } from "../../dashboard/chainq";
 import { createQueue, type Task } from "../../dashboard/queue";
 import type { ChainState } from "../src/chain";
 import type { Step } from "../src/chainlogic";
@@ -66,9 +66,32 @@ describe("readOutputs", () => {
     put(".harness/outputs.json", JSON.stringify([{ id: "t-1", label: "Coder changes", at: "2026-12-12T10:00:00Z" }, { id: "t-2", label: "Judge findings", at: "2026-12-12T11:00:00Z" }]));
     expect(readOutputs(root).map((o) => o.id)).toEqual(["t-2", "t-1"]);
   });
+  test("seeds build plans from .harness/runs as Build plan (<date>) with the project's plans, newest first (final fix wave)", () => {
+    const at = (f: string, d: string) => { const t = new Date(`${d}T12:00:00`); utimesSync(join(root, f), t, t); };
+    put(".harness/plans/p1/plan.md", "# Plan"); put(".harness/plans/p1/plan.json", "{}"); at(".harness/plans/p1/plan.json", "2026-12-10");
+    put(".harness/runs/r1/plan.md", "# Build"); put(".harness/runs/r1/plan.json", "{}"); at(".harness/runs/r1/plan.json", "2026-12-11");
+    put(".harness/runs/r2/plan.md", "# No json");
+    put(".harness/runs/r3/state.json", "{}");
+    const out = readOutputs(root);
+    expect(out.map((o) => o.label)).toEqual(["Build plan (2026-12-11)", "Plan (2026-12-10)"]);
+    expect(out[0]).toMatchObject({ kind: "plan", path: join(root, ".harness/runs/r1/plan.md") });
+  });
   test("no plans and no list: empty, nothing written", () => {
     expect(readOutputs(root)).toEqual([]);
     expect(existsSync(join(root, ".harness/outputs.json"))).toBe(false);
+  });
+});
+
+describe("planLabel (final fix wave)", () => {
+  test("the label from outputs.json, else a build plan's label, else the file name", () => {
+    put(".harness/chains/a/1-planner.md", "# P");
+    put(".harness/outputs.json", JSON.stringify([{ id: "a-1", label: "Plan v2", kind: "plan", at: "2026-12-12T10:00:00Z", path: join(root, ".harness/chains/a/1-planner.md") }]));
+    put(".harness/runs/r1/plan.md", "# B"); put(".harness/runs/r1/plan.json", "{}");
+    const t = new Date("2026-12-11T12:00:00"); utimesSync(join(root, ".harness/runs/r1/plan.json"), t, t);
+    expect(planLabel(root, join(root, ".harness/chains/a/1-planner.md"))).toBe("Plan v2");
+    expect(planLabel(root, join(root, ".harness/runs/r1/plan.md"))).toBe("Build plan (2026-12-11)");
+    expect(planLabel(root, join(root, "notes", "my-plan.md"))).toBe("my-plan.md");
+    expect(existsSync(join(root, ".harness/runs/r1/outputs.json"))).toBe(false);
   });
 });
 
@@ -209,6 +232,16 @@ describe("queue: chain tasks", () => {
     const t = q.add({ dir: proj, text: "Build it.", kind: "chain", steps: [{ agent: "coder", model: "local" }] }, "me") as Task;
     expect(typeof t).toBe("object");
     expect(readJ(join(proj, ".harness/outputs.json")).map((o: any) => o.label)).toEqual([expect.stringMatching(/^Plan \(\d{4}-\d\d-\d\d\)$/)]);
+  });
+
+  test("chain shows the plan of record with its label (final fix wave)", () => {
+    seed([{ id: "t0" }]);
+    put("code/proj/.harness/runs/r1/plan.md", "# B"); put("code/proj/.harness/runs/r1/plan.json", "{}");
+    const t = new Date("2026-12-11T12:00:00"); utimesSync(join(proj, ".harness/runs/r1/plan.json"), t, t);
+    putState("t0", { step: 1, steps: [{ status: "pending", sessions: [] }], planOfRecord: join(proj, ".harness/runs/r1/plan.md") });
+    expect(queue().chain("t0")!.planLabel).toBe("Build plan (2026-12-11)");
+    putState("t0", { step: 1, steps: [{ status: "pending", sessions: [] }] });
+    expect(queue().chain("t0")!.planLabel).toBeUndefined();
   });
 
   test("add takes any number of steps", () => {

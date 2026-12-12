@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { chainCost, transpileTs } from "../../dashboard/chaincost";
+import { chainCost, chainSessionIds, transpileTs } from "../../dashboard/chaincost";
 
 describe("chainCost", () => {
   test("sums cloud cost per session, unknown sessions count 0", () => {
@@ -19,5 +19,17 @@ describe("transpileTs", () => {
     const js = transpileTs(src);
     expect(js).toContain("export");
     expect(js).not.toContain(": Step[]");
+  });
+});
+
+describe("chainSessionIds (final fix wave)", () => {
+  test("the running chain's sessions from its state, in step order, then any the task has that the state lacks", () => {
+    const state = { step: 2, steps: [{ status: "done", sessions: ["a", "b"] }, { status: "running", sessions: ["c"] }, { status: "pending", sessions: [] }] };
+    expect(chainSessionIds(state as any, [])).toEqual(["a", "b", "c"]);
+    expect(chainSessionIds(state as any, ["a", "z"])).toEqual(["a", "b", "c", "z"]);
+  });
+  test("no state: the task's own list", () => {
+    expect(chainSessionIds(null, ["x"])).toEqual(["x"]);
+    expect(chainSessionIds(undefined, undefined)).toEqual([]);
   });
 });

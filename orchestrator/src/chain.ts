@@ -7,8 +7,9 @@
 // or `stopped` in state.json and launches the runner again.
 // Reads opencode/agents.json for labels and step caps; never opencode.json (it holds API keys) or a secrets folder.
 
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
+import { projectPlans, renameRetry } from "./chainfs";
 import { changedFiles, countFindings, plannerMode, turnDecision, type ModelKey, type Step } from "./chainlogic";
 import { OpencodeClient, type Backend, type Session } from "./opencode";
 import { judgePrompt } from "./orchestrator";
@@ -51,11 +52,12 @@ export function tree(d: string, out: string[] = []): string[] {
   return out;
 }
 
-/** Writes through a temp file and a rename in the same folder, so the queue never reads a half-written file. */
+/** Writes through a temp file and a rename in the same folder, so the queue never reads a half-written file. The rename
+ *  is tried again when Windows holds the file for a moment (renameRetry). */
 function writeAtomic(f: string, text: string) {
   const tmp = `${f}.${process.pid}.tmp`;
   writeFileSync(tmp, text);
-  renameSync(tmp, f);
+  renameRetry(tmp, f);
 }
 
 /** Code present: any project file (outside .harness, .git, node_modules) that is not markdown, text, an image or a
@@ -143,13 +145,12 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
   const labelOfPath = (p: string) => outputs().find((o) => resolve(o.path) === resolve(p))?.label ?? basename(p);
 
   // ---- plan of record: the newest plan made in this chain, else a carried-forward plan, else the project's latest ----
+  /** The project's latest plan: the newest of the plans in outputs.json and the plans made outside chains
+   *  (`.harness/plans/*` and the old Feature kinds' `.harness/runs/*` build plans, each with a plan.json). */
   const latestPlan = (): string | undefined => {
-    const fromList = outputs().filter((o) => (o.kind === "plan" || o.kind === "feature") && existsSync(o.path)).at(-1)?.path;
-    if (fromList) return fromList;
-    const plans = join(dir, ".harness", "plans");
-    if (!existsSync(plans)) return undefined;
-    const d = readdirSync(plans).filter((x) => existsSync(join(plans, x, "plan.md")) && existsSync(join(plans, x, "plan.json"))).sort().at(-1);
-    return d ? join(plans, d, "plan.md") : undefined;
+    const listed = outputs().filter((o) => (o.kind === "plan" || o.kind === "feature") && existsSync(o.path));
+    const all = [...projectPlans(dir), ...listed].map((o, k) => ({ path: o.path, ms: Date.parse(o.at) || 0, k }));
+    return all.sort((a, b) => a.ms - b.ms || a.k - b.k).at(-1)?.path;
   };
   if (!st.planOfRecord) {
     const carried = chain.input && existsSync(chain.input)
@@ -158,6 +159,13 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
   }
 
   // ---- what a step gets ----
+  const firstWork = chain.steps.findIndex((s) => s.agent !== "approval");
+  /** A chain that starts with a Judge or Quick Review: the operator's text is their own findings, not a spec. */
+  const opFindings = isReview(chain.steps[firstWork]);
+  const requestText = () => {
+    const r = chain.request.trim();
+    return r && opFindings ? `Operator's findings (seen while using the product; treat them as real):\n${r}` : r;
+  };
   /** Judge and Quick Review steps right before step i (Approvals skipped over), oldest first. */
   const reviewsBefore = (i: number): number[] => {
     const out: number[] = [];
@@ -189,7 +197,7 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
   const noteText = (i: number) => (noteFor(i) ? `Note from the operator: ${noteFor(i)}` : "");
   const blocksText = (b: Block[]) => b.map((x) => `Input (${x.label}): ${x.path}\n${x.text.trim()}`).join("\n\n");
   const stepInput = (i: number) => [
-    chain.request.trim(), blocksText(inputBlocks(i)), st.planOfRecord ? `Plan of record: ${st.planOfRecord}` : "", noteText(i), imagesText(),
+    requestText(), blocksText(inputBlocks(i)), st.planOfRecord ? `Plan of record: ${st.planOfRecord}` : "", noteText(i), imagesText(),
   ].filter(Boolean).join("\n\n");
   const earlierFindings = (i: number) => {
     const b = reviewsBefore(i).flatMap(blockOf);
@@ -244,7 +252,12 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
       const d = turnDecision({ steps, cap, text: turn.text, changed, idle: s.idle ?? 0, turns: s.turns });
       s.idle = d.idle;
       s.sent = false;
-      appendFileSync(join(cdir, "turns.jsonl"), JSON.stringify({ at: new Date(deps.now()).toISOString(), step: i + 1, agent: step.agent, session: ses.id, turn: s.turns, steps, input: turn.inputTokens, out: turn.outputTokens, reasoning: turn.reasoningTokens, changed, decision: d.decision, text: turn.text.slice(-400) }) + "\n");
+      appendFileSync(join(cdir, "turns.jsonl"), JSON.stringify({ at: new Date(deps.now()).toISOString(), step: i + 1, agent: step.agent, session: ses.id, turn: s.turns, steps, input: turn.inputTokens, out: turn.outputTokens, reasoning: turn.reasoningTokens, changed, decision: turn.error && !turn.overflow ? "error" : d.decision, ...(turn.error ? { error: turn.error } : {}), text: turn.text.slice(-400) }) + "\n");
+      if (turn.error && !turn.overflow) {
+        // A wrong model id, a provider error (credits, 429) or a crashed local server: no amount of "continue" helps.
+        save();
+        return { fail: `model error: ${turn.error.message || turn.error.type || "unknown"}` };
+      }
       if (d.decision === "done") { s.ended = true; save(); return { text: turn.text }; }
       if (d.decision === "stuck") { save(); return { fail: "stuck: 3 continue turns in a row changed no file" }; }
       if (s.turns >= MAX_TURNS) { save(); return { fail: `stopped at the ${MAX_TURNS}-turn cap` }; }
@@ -258,7 +271,9 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     const step = chain.steps[i] as Exclude<Step, { agent: "approval" }>;
     const s = st.steps[i];
     const revs = reviewsBefore(i);
-    if (step.agent === "coder" && revs.length && revs.reduce((a, j) => a + (st.steps[j].findings ?? 0), 0) === 0) {
+    // The reviews that open the chain come with the operator's own findings (the request): the Coder fixes those too.
+    const opToFix = opFindings && revs[0] === firstWork && !!chain.request.trim();
+    if (step.agent === "coder" && revs.length && !opToFix && revs.reduce((a, j) => a + (st.steps[j].findings ?? 0), 0) === 0) {
       s.status = "skipped";
       s.note = "nothing to fix";
       return "next";
@@ -286,7 +301,8 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     inputBlocks(i);                                          // a missing carried-forward input fails here too
     const pj = planJsonFor(st.planOfRecord);
     const requirements = pj ? readJson(pj).requirements : undefined;
-    return [judgePrompt({ requirements, request: chain.request }), `PROJECT: ${dir}`, earlierFindings(i), noteText(i), imagesText()].filter(Boolean).join("\n\n");
+    const request = opFindings ? "(none given: judge the product against what it is plainly for)" : chain.request;
+    return [judgePrompt({ requirements, request }), opFindings ? requestText() : "", `PROJECT: ${dir}`, earlierFindings(i), noteText(i), imagesText()].filter(Boolean).join("\n\n");
   }
 
   /** The cloud Judge reads code only: judge_pack.ps1 packs the spec, the builder's notes, the test run and the source,
@@ -294,8 +310,9 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
   async function cloudJudge(i: number): Promise<string> {
     const n = i + 1;
     const input = inputBlocks(i);
-    const reqF = join(cdir, "request.md");
-    writeFileSync(reqF, chain.request);
+    // The request is the spec, unless the chain opens with this review: then it is the operator's findings, sent as such.
+    let reqF: string | undefined;
+    if (!opFindings) { reqF = join(cdir, "request.md"); writeFileSync(reqF, chain.request); }
     const spec = [st.planOfRecord, reqF].filter((p): p is string => !!p);
     let notesF: string | undefined;
     if (input.length && !reviewsBefore(i).length) {
@@ -309,8 +326,8 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     if (code !== 0) throw new Error(`judge_pack.ps1 exited ${code}`);
     if (!existsSync(packF)) throw new Error("judge_pack.ps1 wrote no pack");
     return [
-      "Judge this build. The pack below holds the spec (the request and the plan of record), the builder's notes, the project's test run and every project file.",
-      earlierFindings(i), noteText(i), imagesText(), `PACK:\n${readText(packF)}`,
+      `Judge this build. The pack below holds the spec (${opFindings ? "the plan of record, if there is one" : "the request and the plan of record"}), the builder's notes, the project's test run and every project file.`,
+      opFindings ? requestText() : "", earlierFindings(i), noteText(i), imagesText(), `PACK:\n${readText(packF)}`,
     ].filter(Boolean).join("\n\n");
   }
 

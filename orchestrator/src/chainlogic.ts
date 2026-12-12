@@ -28,7 +28,10 @@ export function chainWarnings(steps: Step[], o: { hasInput: boolean; hasText: bo
       if (!w.includes("Task Coder has no plan before it")) w.push("Task Coder has no plan before it");
     }
   });
-  if (!o.hasText && !o.hasInput) w.push("The first step has no request text and no input");
+  // A Judge or Quick Review reads the code itself, so it needs no request text (the operator's findings are optional).
+  const first = list.find((s) => s.agent !== "approval");
+  const reads = first?.agent === "judge" || first?.agent === "quick-review";
+  if (!o.hasText && !o.hasInput && !reads) w.push("The first step has no request text and no input");
   if (list[0]?.agent === "approval") w.push("Approval is first");
   if (list.some((s, i) => s.agent === "approval" && list[i + 1]?.agent === "approval")) w.push("two Approvals in a row");
   return w;

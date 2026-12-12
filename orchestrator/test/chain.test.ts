@@ -124,7 +124,8 @@ describe("runChain", () => {
   });
 
   test("judge none skips the coder", async () => {
-    const f = chainFile([{ agent: "judge", model: "minimax" }, coder]);
+    // No operator findings in the request (with some, the Coder runs on them: final fix wave item 1).
+    const f = chainFile([{ agent: "judge", model: "minimax" }, coder], { request: "" });
     // The fake judge_pack.ps1 writes its pack where -Out says.
     onSpawn = (argv) => { const m = argv.join(" ").match(/-Out '([^']+)'/); if (m) writeFileSync(m[1], "===== PROJECT FILES (1) =====\nPACKED-SOURCE"); return 0; };
     const b = new FakeBackend(root, () => "NOTES\nnone");
@@ -411,6 +412,123 @@ describe("runChain", () => {
     expect(st.steps[0].error).toMatch(/NOTES/);
     expect(st.steps[1].status).toBe("pending");
     expect(st.result).toBe("failed");
+  });
+
+  // ---- final fix wave ----
+  test("judge none with the operator's findings still runs the coder on them", async () => {
+    const f = chainFile([{ agent: "judge", model: "local" }, coder], { request: "The jump button does nothing on the second level." });
+    const b = new FakeBackend(root, ({ agent }) => (agent.startsWith("judge") ? "NOTES\nnone" : "Fixed the jump button."));
+    const st = await runChain(f, deps(b));
+    expect(st.steps[0].findings).toBe(0);
+    expect(st.steps[1].status).toBe("done");
+    expect(b.prompts("coder-local").length).toBe(1);
+    expect(b.prompts("coder-local")[0].text).toContain("The jump button does nothing on the second level.");
+    expect(st.result).toBe("done");
+  });
+
+  test("judge none with no operator text still skips the coder", async () => {
+    const f = chainFile([approval, { agent: "judge", model: "local" }, coder], { request: "  " });
+    const b = new FakeBackend(root, () => "NOTES\nnone");
+    writeFileSync(join(dirname(f), "state.json"), JSON.stringify({ step: 1, steps: [{ status: "pending", sessions: [], approved: true }] }));
+    const st = await runChain(f, deps(b));
+    expect(st.steps[2].status).toBe("skipped");
+    expect(b.prompts("coder-local").length).toBe(0);
+  });
+
+  test("a later judge's none skips its coder even when the operator wrote findings", async () => {
+    const f = chainFile([{ agent: "judge", model: "local" }, coder, { agent: "judge", model: "local" }, coder], { request: "The score never resets." });
+    const b = new FakeBackend(root, ({ agent }) => (agent.startsWith("judge") ? "NOTES\nnone" : "Fixed."));
+    const st = await runChain(f, deps(b));
+    expect(st.steps.map((s) => s.status)).toEqual(["done", "done", "done", "skipped"]);
+  });
+
+  test("a judge first gets the operator's text labelled as their findings, not as the spec", async () => {
+    const f = chainFile([{ agent: "judge", model: "local" }, coder], { request: "The pause menu overlaps the score." });
+    const b = new FakeBackend(root, ({ agent }) => (agent.startsWith("judge") ? "NOTES\n- [major] the menu overlaps (ui.js:3)" : "Fixed."));
+    await runChain(f, deps(b));
+    const j = b.prompts("judge-local")[0].text!;
+    expect(j).toContain("Operator's findings");
+    expect(j).toContain("The pause menu overlaps the score.");
+    expect(j).not.toContain("SPEC (the request):\nThe pause menu overlaps the score.");
+    expect(b.prompts("coder-local")[0].text).toContain("Operator's findings");
+  });
+
+  test("a cloud judge first gets the operator's findings in its message, not packed as the spec", async () => {
+    const f = chainFile([{ agent: "judge", model: "minimax" }, coder], { request: "The pause menu overlaps the score." });
+    onSpawn = (argv) => { const m = argv.join(" ").match(/-Out '([^']+)'/); if (m) writeFileSync(m[1], "PACK"); return 0; };
+    const b = new FakeBackend(root, () => "NOTES\nnone");
+    await runChain(f, deps(b));
+    const cmd = spawns.find((a) => a.join(" ").includes("judge_pack.ps1"))!.join(" ");
+    expect(cmd).not.toContain("request.md");
+    const j = b.prompts("judge-minimax")[0].text!;
+    expect(j).toContain("Operator's findings");
+    expect(j).toContain("The pause menu overlaps the score.");
+  });
+
+  test("a cloud judge after a coder still packs the request as the spec", async () => {
+    const f = chainFile([coder, { agent: "judge", model: "minimax" }, coder]);
+    onSpawn = (argv) => { const m = argv.join(" ").match(/-Out '([^']+)'/); if (m) writeFileSync(m[1], "PACK"); return 0; };
+    const b = new FakeBackend(root, ({ agent }) => (agent.startsWith("judge") ? "NOTES\nnone" : "Built."));
+    await runChain(f, deps(b));
+    expect(spawns.find((a) => a.join(" ").includes("judge_pack.ps1"))!.join(" ")).toContain("request.md");
+    expect(b.prompts("judge-minimax")[0].text).not.toContain("Operator's findings");
+  });
+
+  test("a turn ending in a model error fails the step at once; retry starts a fresh session", async () => {
+    const f = chainFile([{ agent: "research", model: "minimax" }]);
+    const b = new FakeBackend(root, () => "");
+    const lt = b.lastTurn.bind(b);
+    b.lastTurn = async (s) => ({ ...(await lt(s)), finish: "error", error: { type: "APIError", message: "Insufficient credits (402)" } });
+    let st = await runChain(f, deps(b));
+    expect(st.steps[0].status).toBe("failed");
+    expect(st.steps[0].error).toBe("model error: Insufficient credits (402)");
+    expect(st.result).toBe("failed");
+    expect(b.prompts().length).toBe(1);
+    const b2 = new FakeBackend(root, () => "The answer.");
+    st = await runChain(f, deps(b2));
+    expect(st.steps[0].status).toBe("done");
+    expect(b2.calls.filter((c) => c.op === "create").length).toBe(1);
+    expect(st.steps[0].sessions.length).toBe(2);
+  });
+
+  test("a context overflow is not a model error", async () => {
+    const f = chainFile([coder]);
+    const b = new FakeBackend(root, () => (b.prompts().length === 1 ? "" : "Built it."));
+    const lt = b.lastTurn.bind(b);
+    b.lastTurn = async (s) => {
+      const t = await lt(s);
+      return b.prompts().length === 1 ? { ...t, finish: "error", error: { type: "ContextOverflowError", message: "too long" }, overflow: true } : t;
+    };
+    const st = await runChain(f, deps(b));
+    expect(st.steps[0].status).toBe("done");
+    expect(b.prompts().map((p) => p.text)[1]).toBe("continue");
+  });
+
+  test("the plan of record falls back to the newest build plan in .harness/runs", async () => {
+    const t0 = new Date("2026-12-10T12:00:00"), t1 = new Date("2026-12-11T12:00:00");
+    put(root, ".harness/plans/old/plan.md", "# Old");
+    put(root, ".harness/plans/old/plan.json", JSON.stringify({ summary: "s", requirements: [], tasks: [{ id: "OLD", goal: "Old task", done_when: "x" }] }));
+    put(root, ".harness/runs/run-2/plan.md", "# Build plan");
+    put(root, ".harness/runs/run-2/plan.json", JSON.stringify({ summary: "s", requirements: [], tasks: [{ id: "NEW", goal: "New task", done_when: "y" }] }));
+    put(root, ".harness/runs/run-3/plan.md", "# No json beside it");
+    const { utimesSync } = await import("node:fs");
+    utimesSync(join(root, ".harness/plans/old/plan.json"), t0, t0);
+    utimesSync(join(root, ".harness/runs/run-2/plan.json"), t1, t1);
+    const f = chainFile([{ agent: "task-coder", model: "local" }]);
+    const b = new FakeBackend(root, () => "Done.");
+    const st = await runChain(f, deps(b));
+    expect(st.planOfRecord).toBe(join(root, ".harness/runs/run-2/plan.md"));
+    expect(b.prompts()[0].text).toContain("TASK NEW");
+  });
+
+  test("a build plan newer than every listed plan is the plan of record", async () => {
+    put(root, ".harness/chains/old/1-planner.md", "# Listed plan");
+    writeFileSync(join(root, ".harness", "outputs.json"), JSON.stringify([{ id: "old-1", label: "Plan v1", kind: "plan", task: "old", step: 1, agent: "planner", model: "local", at: "2026-12-01T10:00:00.000Z", path: join(root, ".harness/chains/old/1-planner.md") }]));
+    put(root, ".harness/runs/run-9/plan.md", "# Build plan");
+    put(root, ".harness/runs/run-9/plan.json", JSON.stringify({ summary: "s", requirements: [], tasks: [] }));
+    const f = chainFile([coder]);
+    const st = await runChain(f, deps(new FakeBackend(root, () => "Done.")));
+    expect(st.planOfRecord).toBe(join(root, ".harness/runs/run-9/plan.md"));
   });
 
   test("turns.jsonl records token counts; no temp files left behind", async () => {

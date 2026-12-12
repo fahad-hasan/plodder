@@ -118,4 +118,11 @@ describe("fix round 1", () => {
     expect(chainWarnings([coder()], { hasInput: true, hasText: false })).not.toContain(w);
     expect(chainWarnings([coder()], { hasInput: false, hasText: true })).not.toContain(w);
   });
+  test("a Judge or Quick Review first needs no request text (final fix wave)", () => {
+    const w = "The first step has no request text and no input", none = { hasInput: false, hasText: false };
+    expect(chainWarnings([judge(), coder()], none)).not.toContain(w);
+    expect(chainWarnings([{ agent: "quick-review", model: "local" }, coder()], none)).not.toContain(w);
+    expect(chainWarnings([approval, judge("local"), coder()], none)).not.toContain(w);
+    expect(chainWarnings([planner, judge()], none)).toContain(w);
+  });
 });

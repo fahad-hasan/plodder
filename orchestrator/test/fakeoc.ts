@@ -24,6 +24,7 @@ export interface Reply {
   delayMs?: number;                    // when the turn ends (default 20 ms)
   hang?: boolean;                      // never ends until interrupted
   cost?: number;                       // cost per assistant message (default COST[model]); 0 = left for the price file
+  error?: { type: string; message: string };   // the turn's last message ends with this error (finish "error", no text)
 }
 export interface PromptCall { session: string; title: string; agent: string; key: string; model: string; dir: string; text: string; turn: number; first: string }
 export type Script = (c: PromptCall, fake: FakeOC) => Reply | undefined;
@@ -170,8 +171,9 @@ export class FakeOC {
     const n = Math.max(1, r.steps ?? 2);
     for (let k = 0; k < n; k++) {
       const t = this.now(), last = k === n - 1;
-      const content = last ? (r.text ? [{ type: "text", text: r.text }] : []) : [{ type: "tool", name: "read", state: { status: "completed", input: { filePath: join(s.dir, "src", "app.js") }, content: "..." }, time: { created: t } }];
-      s.messages.push({ id: this.id("msg"), type: "assistant", finish: last ? "stop" : "tool-calls", model: { providerID: s.providerID, id: s.modelID },
+      const content = last ? (r.text && !r.error ? [{ type: "text", text: r.text }] : []) : [{ type: "tool", name: "read", state: { status: "completed", input: { filePath: join(s.dir, "src", "app.js") }, content: "..." }, time: { created: t } }];
+      const end = last && r.error ? { finish: "error", error: r.error } : { finish: last ? "stop" : "tool-calls" };
+      s.messages.push({ id: this.id("msg"), type: "assistant", ...end, model: { providerID: s.providerID, id: s.modelID },
         tokens: { input: 1000, output: 100, reasoning: 20, cache: { read: 500, write: 0 } }, cost: r.cost ?? COST[s.model] ?? 0,
         time: { created: t, firstToken: t, streamed: t, completed: t }, content });
     }

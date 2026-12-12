@@ -18,7 +18,7 @@ import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSyn
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { ChainFile, ChainState } from "../orchestrator/src/chain";
 import { withAutoCoders, type Step } from "../orchestrator/src/chainlogic";
-import { chainTaskState, editChainState, nextTask, queueOrder, readOutputs } from "./chainq";
+import { chainTaskState, editChainState, nextTask, planLabel, queueOrder, readOutputs } from "./chainq";
 
 export type Kind = "fix" | "change" | "feature" | "judge-fix" | "chain";   // judge-fix: Plodder's Judge & Fix (plan 2026-12-12-judge-fix-button)
 // Kinds and agents lost their old names (plan 2026-12-09-agent-names): tasks saved before then are read as the new ones.
@@ -554,12 +554,14 @@ export function createQueue(d: QueueDeps) {
       return null;
     },
     /** A chain task's snapshot and state (null state before its first launch). */
-    chain(id: string): { chain: ChainFile | null; state: ChainState | null } | null {
+    chain(id: string): { chain: ChainFile | null; state: ChainState | null; planLabel?: string } | null {
       const t = find(id);
       if (!t || t.kind !== "chain") return null;
       let chain: ChainFile | null = null;
       try { chain = JSON.parse(readFileSync(join(chainDir(t), "chain.json"), "utf8")); } catch { /* none */ }
-      return { chain, state: chainState(t) };
+      const state = chainState(t);
+      // The plan of record is a step input (the Judge's spec, Task Coder's tasks), so the card names it.
+      return { chain, state, ...(state?.planOfRecord ? { planLabel: planLabel(t.dir, state.planOfRecord) } : {}) };
     },
     /** The text of a chain step's output, read only from that chain's own folder (403 outside it, 404 when missing). */
     output(id: string, stepIn: string): { text: string } | { status: number; error: string } {
