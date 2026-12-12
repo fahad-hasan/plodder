@@ -569,7 +569,6 @@
   <ul class="warns" id="at-warn" aria-live="polite"></ul>
   <div id="at-fromrow" hidden><label class="flabel" for="at-from">Continues from</label>
     <div class="fromrow"><select id="at-from" name="from"></select><button type="button" class="btn2" id="at-fromx" title="Start clean" aria-label="Start clean">&times;</button></div></div>
-  <div id="at-planrow" hidden><label class="flabel" for="at-plan">Plan</label><select id="at-plan" name="plan"></select></div>
   <div id="at-modelrow"><label class="flabel" for="at-model">Local model</label><select id="at-model" name="model"></select></div>
   <div class="flabel">Priority</div>
   <div class="seg" id="at-prio"><label><input type="radio" name="priority" value="low">low</label><label><input type="radio" name="priority" value="normal" checked>normal</label><label><input type="radio" name="priority" value="high">high</label></div>
@@ -1849,7 +1848,6 @@ readHash();
 const qTasks = () => nowd?.queue?.tasks ?? [];
 const qActive = (t) => ["queued", "running", "questions", "plan_ready"].includes(t.state);
 const QPILL = { queued: ["s-pending", "queued"], running: ["s-active", "working"], questions: ["s-warn", "needs answers"], plan_ready: ["s-warn", "approve plan"], done: ["s-done", "done"], failed: ["s-failed", "failed"], cancelled: ["s-idle", "cancelled"] };
-const STAGE = { ask: "planning: questions", continue: "planning", build: "building", run: "unattended: planning and building" };
 
 function topbar() {
   const d = nowd;
@@ -1871,13 +1869,12 @@ function topbar() {
 function qSub(t) {
   const q = nowd?.queue, pos = q?.order?.indexOf(t.id) ?? -1;
   if (t.state === "queued") {
-    const stage = t.kind === "feature" ? { ask: "plan first", continue: "planning next", build: "approved, builds next", run: "unattended, plans and builds next" }[t.stage] ?? "" : "";
     if (pos === 0) return `<span class="warnt">next · ${esc(q.paused ? "queue paused" : String(q.status).replace(/^waiting: /, "").replace(/^running: .*/, "after the running task").replace(/^idle: nothing queued/, "starts after 1 min idle"))}</span>`;
-    return `queued #${pos + 1} · ${t.priority} priority${stage ? ` · ${stage}` : ""}`;
+    return `queued #${pos + 1} · ${t.priority} priority`;
   }
-  if (t.state === "running") return `<span class="runt">${t.kind === "feature" ? STAGE[t.stage] ?? "running" : t.kind === "chain" ? esc(chainNow(t)) : "working"} · ${dur(Date.now() - (t.started ?? t.created))}</span>`;
+  if (t.state === "running") return `<span class="runt">${esc(chainNow(t))} · ${dur(Date.now() - (t.started ?? t.created))}</span>`;
   if (t.state === "questions") { const n = t.questions?.length ?? 0; return `<span class="warnt">${n} question${n === 1 ? "" : "s"} to answer</span>`; }
-  if (t.state === "plan_ready") return `<span class="warnt">${t.kind === "chain" ? `waits for your approval${t.step ? ` at step ${t.step}` : ""}` : "plan ready: approve to build"}</span>`;
+  if (t.state === "plan_ready") return `<span class="warnt">waits for your approval${t.step ? ` at step ${t.step}` : ""}</span>`;
   return `${t.state}${t.finished ? ` ${fmtWhen(t.finished)}` : ""}`;
 }
 const qItem = (t) => `<div class="qitem" data-qtask="${esc(t.id)}" role="button" tabindex="0" title="Open in the queue"><div class="row nowrap"><span class="kchip">${esc(t.kind)}</span><span class="grow clamp2">${esc(t.title)}</span></div><div class="qsub">${qSub(t)}</div></div>`;
@@ -1985,24 +1982,24 @@ function chainApproval(t, edit) {
     <div class="row end" style="margin-top:8px"><button class="btn2" data-stop="${esc(t.id)}">Stop</button><button class="btnp" data-capprove="${esc(t.id)}">${ic(ICON.check)} Approve</button></div>`;
 }
 function qCard(t) {
-  const [cls, word] = t.kind === "chain" && t.state === "plan_ready" ? ["s-warn", "approve"] : QPILL[t.state] ?? ["s-idle", t.state], edit = nowd?.queue?.canEdit, chain = t.kind === "chain";
+  // Only chains run; a task of an old kind (fix, change, feature, judge-fix) is shown as the history it is.
+  const [cls, word] = t.state === "plan_ready" ? ["s-warn", "approve"] : QPILL[t.state] ?? ["s-idle", t.state], edit = nowd?.queue?.canEdit, chain = t.kind === "chain";
   let body = "";
   if (t.state === "questions") body += `<div class="small" style="margin-top:6px">The planner has questions before it writes the plan. The recommended answer is picked for each; change what you want.</div>${questionsForm(t)}`;
-  if (t.state === "plan_ready" && chain) body += chainApproval(t, edit);
-  else if (t.state === "plan_ready") body += `<details data-key="plan-${esc(t.id)}" data-plan="${esc(t.id)}"><summary class="link">Show the plan</summary>${planCache[t.id] != null ? `<div class="md">${md(planCache[t.id])}</div>` : `<p class="empty">Loading...</p>`}</details>${edit ? `<div class="row end"><button class="btnp" data-approve="${esc(t.id)}">${ic(ICON.check)} Approve and build</button></div>` : ""}`;
+  if (t.state === "plan_ready") body += chainApproval(t, edit);
   if (t.state === "running") {
-    const w = (nowd?.working ?? []).find((x) => x.id === t.session || ((t.kind === "feature" || chain) && normDir(x.dir) === normDir(t.dir)));
-    body += `<div class="small" style="margin-top:6px;overflow-wrap:anywhere">${t.kind === "feature" ? `<b>${esc(STAGE[t.stage] ?? "running")}</b> · ` : chain ? `<b>${esc(chainNow(t))}</b> · ` : ""}${w ? `now: <b>${esc(w.doing)}</b> (${w.steps} steps)` : "between steps"} · started ${clock(t.started ?? t.created)}</div>`;
+    const w = (nowd?.working ?? []).find((x) => normDir(x.dir) === normDir(t.dir));
+    body += `<div class="small" style="margin-top:6px;overflow-wrap:anywhere"><b>${esc(chainNow(t))}</b> · ${w ? `now: <b>${esc(w.doing)}</b> (${w.steps} steps)` : "between steps"} · started ${clock(t.started ?? t.created)}</div>`;
   }
   if (t.result && !chain) body += `<details data-key="res-${esc(t.id)}"><summary class="link">${t.kind === "feature" ? "Result" : "Final answer"}</summary><pre>${esc(t.result)}</pre></details>`;
   if (t.error) body += `<pre class="err">${esc(t.error)}</pre>`;
   if (t.job) body += `<details data-key="log-${esc(t.id)}" data-log="${esc(t.id)}"><summary class="link">${chain ? "Log" : "Harness log"}</summary><pre>${esc(logCache[t.id] ?? "Loading...")}</pre></details>`;
   const links = (t.session ? openBtn(t.session) : "") + (t.runId ? `<button class="btn" data-sel-run="${esc(dirName(t.dir))}|${esc(t.runId)}">Open the run</button>` : "");
   const retry = edit && chain && t.state === "failed" ? `<button class="btnp" data-retry="${esc(t.id)}" title="Finished steps are not run again">Retry from step ${esc(t.step ?? 1)}</button>` : "";
-  const stop = edit && qActive(t) && !(chain && t.state === "plan_ready") ? (chain ? `<button class="btn ghost" data-stop="${esc(t.id)}">Stop</button>` : `<button class="btn ghost" data-cancel="${esc(t.id)}">Cancel task</button>`) : "";
+  const stop = edit && qActive(t) && t.state !== "plan_ready" ? `<button class="btn ghost" data-stop="${esc(t.id)}">Stop</button>` : "";
   return `<div class="card qcard ${highlightTask === t.id ? "hl" : ""}" id="q-${esc(t.id)}">
     <div class="row nowrap"><span class="kchip">${esc(t.kind)}</span><b class="grow clamp2">${esc(t.title)}</b>${pill(cls, word)}</div>
-    <div class="small muted qmeta">${esc(dirName(t.dir))} · ${esc(t.priority)} priority · added ${fmtWhen(t.created)}${t.kind === "feature" ? (t.plan ? ` · builds plan ${esc(t.plan.split(/[\\/]/).pop())}` : " · plan first, you approve") : ""}${t.model ? ` · local model ${esc((nowd?.queue?.models ?? []).find((m) => m.id === t.model)?.label ?? t.model)}` : ""}${chain && costCache[t.id]?.cost > 0 ? ` · cloud ${usd(costCache[t.id].cost)}` : ""}${t.finished ? ` · finished ${fmtWhen(t.finished)}` : ""}</div>
+    <div class="small muted qmeta">${esc(dirName(t.dir))} · ${esc(t.priority)} priority · added ${fmtWhen(t.created)}${t.model ? ` · local model ${esc((nowd?.queue?.models ?? []).find((m) => m.id === t.model)?.label ?? t.model)}` : ""}${chain && costCache[t.id]?.cost > 0 ? ` · cloud ${usd(costCache[t.id].cost)}` : ""}${t.finished ? ` · finished ${fmtWhen(t.finished)}` : ""}</div>
     ${t.text.trim() !== t.title.trim() ? `<div class="clamp small ${opened.has("qt-" + t.id) ? "open" : ""}" data-k="qt-${esc(t.id)}">${esc(t.text)}</div>` : ""}
     ${chain ? chainRows(t) : ""}
     ${body}
@@ -2062,8 +2059,6 @@ function nowHtml() {
 // Chains (plan 2026-12-12-agent-chains): a task is a list of steps, each an agent on one of its models, or an Approval.
 // A template fills the row of steps; the operator drags, removes and adds them. The rules (a Coder after a Judge or
 // Quick Review, the warnings, when the Planner asks) are the orchestrator's own chainlogic.ts, served as /chainlogic.js.
-// Classic: the old kinds (change, feature, feature unattended, Judge & Fix cloud and local) stay on offer under their
-// own heading, submitted exactly as the form before chains did, until plan Task 8 removes them after the live smoke.
 const stp = (agent, model = "local") => agent === "approval" ? { agent } : { agent, model };
 const TEMPLATES = [
   ["feature", "Feature", [stp("planner", "minimax"), stp("approval"), stp("coder"), stp("judge", "minimax")], "The Planner asks its questions and writes a plan, you approve it, the Coder builds it, then a Judge checks the work and the Coder fixes what it finds."],
@@ -2074,11 +2069,7 @@ const TEMPLATES = [
   ["judge-fix", "Judge & Fix", [stp("judge", "minimax")], "MiniMax reads the code for critical and major bugs (a few cents), then the Coder fixes them and your findings."],
   ["quick", "Quick review", [stp("quick-review")], "Quick Review checks the plan was met and runs the tests and the build, then the Coder fixes what it finds."],
 ];
-const JUDGE_KINDS = { "judge-cloud": "cloud", "judge-local": "local" };
-const CLASSIC = [["change", "Small change", "the code agent edits directly"], ["feature", "Feature", "plan first, you approve, then the build"], ["feature-auto", "Feature, unattended", "plans on the planner's recommendations and builds: no questions, no approval stop"], ["judge-cloud", "Judge & Fix: Cloud", "MiniMax M4 reads the code for bugs (about 5 min, 10-20 cents), then the code agent fixes them and your findings"], ["judge-local", "Judge & Fix: Local", "the PC's model reads the code for bugs (free, slower), then the code agent fixes them and your findings"]];
-/** The classic kind chosen in the Steps dropdown ("change", "feature", ...), or null for a chain template. */
-const classicKind = () => { const v = $("#at-tpl").value; return v.startsWith("classic:") ? v.slice(8) : null; };
-const tplName = (v) => v.startsWith("classic:") ? `classic ${CLASSIC.find(([k]) => `classic:${k}` === v)?.[1]}` : TEMPLATES.find(([k]) => k === v)?.[1];
+const tplName = (v) => TEMPLATES.find(([k]) => k === v)?.[1];
 const WARN_TEXT = {
   "Task Coder has no plan before it": "Task Coder has no plan to work from: put a Planner before it or continue from a plan.",
   "The first step has no request text and no input": "The first step has nothing to work from: say what should happen, or continue from an earlier output.",
@@ -2157,9 +2148,7 @@ async function openAddTask(dir) {
   const pre = dir || (selected?.startsWith("dir:") ? repoOf(selected.slice(4)).path : selected?.includes("|") ? repoOf(runs.find((r) => key(r) === selected)?.dir ?? "").path : "");
   fillDirs(pre);
   npShow(false);
-  $("#at-tpl").innerHTML = `<optgroup label="Chains of steps">${TEMPLATES.map(([k, name]) => `<option value="${k}" ${k === "change" ? "selected" : ""}>${esc(name)}</option>`).join("")}</optgroup>`
-    + `<optgroup label="Classic (the old task kinds)">${CLASSIC.map(([k, name]) => `<option value="classic:${k}">Classic: ${esc(name)}</option>`).join("")}</optgroup>`;
-  planListFor = "";
+  $("#at-tpl").innerHTML = TEMPLATES.map(([k, name]) => `<option value="${k}" ${k === "change" ? "selected" : ""}>${esc(name)}</option>`).join("");
   const ms = nowd?.queue?.models ?? [];
   $("#at-model").innerHTML = ms.map((m) => `<option value="${esc(m.id)}">${esc(m.label)}</option>`).join("");
   $("#at-menu").innerHTML = [...(agentsReg?.agents ?? []).map((a) => [a.key, a.label, a.description]), ["approval", "Approval", "Pauses here: you approve, add a note for the next step, or stop"]]
@@ -2182,7 +2171,7 @@ const tplSteps = (t) => rules().withAutoCoders(t[2].map((s) => ({ ...s })));
 let atTplPrev = "change";
 function atTemplate() {
   atTplPrev = $("#at-tpl").value;
-  atSteps = classicKind() ? [] : tplSteps(atTpl());
+  atSteps = tplSteps(atTpl());
   atRender();
 }
 function atChip(s, i) {
@@ -2193,53 +2182,11 @@ function atChip(s, i) {
   return `<div class="stepchip${isCloud(s) ? " cloud" : ""}${s.agent === "approval" ? " appr" : ""}" draggable="true" data-si="${i}" title="Drag to move"><b>${esc(name)}</b>${model}<button type="button" data-sdel="${i}" aria-label="Remove step ${i + 1}, ${esc(name)}" title="Remove">&times;</button></div>`;
 }
 function atRender() {
-  const ck = classicKind();
-  $("#at-chain").hidden = !!ck;
-  if (ck) {
-    $("#at-menu").hidden = true;
-    $("#at-chain").innerHTML = "";
-    const d = CLASSIC.find(([k]) => k === ck)[2];
-    $("#at-kdesc").textContent = `Classic task, not a chain: ${d}.`;
-    return addTaskInfo();
-  }
   $("#at-chain").innerHTML = atSteps.map(atChip).join(`<span class="sarrow" aria-hidden="true">&rsaquo;</span>`)
     + `<button type="button" class="addstep" id="at-plus" aria-haspopup="menu" aria-expanded="${!$("#at-menu").hidden}">+ Add step</button>`;
   const t = atTpl();
   $("#at-kdesc").textContent = JSON.stringify(atSteps) === JSON.stringify(tplSteps(t)) ? t[3] : `Your own steps, starting from ${t[1]}. They run in this order.`;
   addTaskInfo();
-}
-/** Classic Feature: build one of the project's existing plans, or plan first (the form before chains). */
-let planListFor = "";
-async function loadPlans(dir) {
-  if (planListFor === dir) return;
-  planListFor = dir;
-  let list = [];
-  try { list = await (await api(`/api/queue/plans?dir=${encodeURIComponent(dir)}`)).json(); } catch { /* none */ }
-  if (planListFor !== dir) return;
-  $("#at-plan").innerHTML = `<option value="">Plan first: the planner asks, you approve</option>` + (Array.isArray(list) ? list : []).map((p) => `<option value="${esc(p.dir)}">Build existing plan: ${esc(p.name)} (${p.tasks} tasks)</option>`).join("");
-}
-/** The classic kinds' half of addTaskInfo, as the form before chains had it. */
-function classicInfo(kind) {
-  const f = $("#atform"), dir = f.dir.value, prio = f.priority.value || "normal", q = nowd?.queue, judge = JUDGE_KINDS[kind];
-  $("#at-modelrow").hidden = (q?.models ?? []).length < 2 || !!judge;
-  $("#at-textlabel").textContent = judge ? "Your findings (optional)" : "What should happen?";
-  $("#at-text").placeholder = judge ? "What you saw while playing: what you did, what happened, what you expected. Fixed first, before the judge's findings." : "Describe the bug as you see it, or the change you want.";
-  $("#at-planrow").hidden = kind !== "feature" || !dir;
-  if (kind === "feature" && dir) loadPlans(dir);
-  for (const x of ["#at-fromrow", "#at-cloud"]) $(x).hidden = true;
-  $("#at-warn").innerHTML = "";
-  $("#at-title").textContent = dir ? `Add a task to ${dirName(dir)}` : "Add a task";
-  const rank = { high: 0, normal: 1, low: 2 };
-  const ahead = (q?.tasks ?? []).filter((t) => t.state === "queued" && rank[t.priority] <= rank[prio]).length;
-  const running = (q?.tasks ?? []).find((t) => t.state === "running");
-  let txt = `${ordinal(ahead + 1)} in the queue.`;
-  txt += running ? ` Starts after the current task (${running.title}) and the ones ahead.` : ahead ? " Starts after the tasks ahead of it." : " Starts when the stack has been idle for 1 minute.";
-  if (q?.paused) txt += " The queue is paused.";
-  if (kind === "feature") txt += f.plan?.value ? " It builds the chosen plan as it is, with no new planning." : " The planner asks its questions here first, then you approve the plan.";
-  if (judge) txt += ` The project is copied to ${dir ? dirName(dir) : "<project>"}.before-fix first, so the fix can be undone.`;
-  const mid = f.model?.value;
-  if (!$("#at-modelrow").hidden && mid && mid !== (q?.loaded ?? "default")) txt += ` The queue loads ${(q?.models ?? []).find((m) => m.id === mid)?.label ?? mid} first (about a minute), and the live coder again when the queue is empty.`;
-  $("#at-info").innerHTML = `${ic(ICON.info, 14)}<span>${esc(txt)}</span>`;
 }
 /** "Continues from": the project's outputs, newest first and preselected; the queue leaves out any whose file is gone. */
 async function atLoadOutputs(dir) {
@@ -2255,9 +2202,6 @@ async function atLoadOutputs(dir) {
   addTaskInfo();
 }
 function addTaskInfo() {
-  const ck = classicKind();
-  if (ck) return classicInfo(ck);
-  $("#at-planrow").hidden = true;
   const f = $("#atform"), dir = f.dir.value, prio = f.priority.value || "normal", q = nowd?.queue;
   // As the runner reads it: a chain that opens (after any Approval) with a review takes the text as your findings.
   const review = ["judge", "quick-review"].includes(atSteps.find((s) => s.agent !== "approval")?.agent);
@@ -2288,21 +2232,11 @@ function addTaskInfo() {
 }
 async function submitAddTask(e) {
   e.preventDefault();
-  const f = $("#atform"), ck = classicKind();
+  const f = $("#atform");
   const err = (m) => { $("#at-err").textContent = m; $("#at-err").hidden = false; $("#at-submit").disabled = false; };
-  let body;
-  if (ck) {
-    // Exactly the body the form before chains sent for this kind.
-    const auto = ck === "feature-auto", judge = JUDGE_KINDS[ck];
-    const f0 = { dir: f.dir.value, text: f.text.value, kind: auto ? "feature" : judge ? "judge-fix" : ck, priority: f.priority.value, model: judge ? "default" : f.model.value || "default", plan: ck === "feature" ? f.plan.value : "", images: atImages };
-    body = auto ? { ...f0, auto: true } : judge ? { ...f0, judge } : f0;
-    if (!body.dir) return err("Choose a project.");
-    if (!judge && body.text.trim().length < 5) return err("Describe the task.");
-  } else {
-    body = { dir: f.dir.value, text: f.text.value, kind: "chain", steps: atSteps, continuesFrom: f.from.value || undefined, priority: f.priority.value, model: $("#at-modelrow").hidden ? "default" : f.model.value || "default", images: atImages };
-    if (!body.dir) return err("Choose a project.");
-    if (!atSteps.length) return err("Add at least one step.");
-  }
+  const body = { dir: f.dir.value, text: f.text.value, kind: "chain", steps: atSteps, continuesFrom: f.from.value || undefined, priority: f.priority.value, model: $("#at-modelrow").hidden ? "default" : f.model.value || "default", images: atImages };
+  if (!body.dir) return err("Choose a project.");
+  if (!atSteps.length) return err("Add at least one step.");
   $("#at-submit").disabled = true;
   try {
     const r = await fetch("/api/queue/add", { method: "POST", headers: { "content-type": "application/json", "x-harness": "1" }, body: JSON.stringify(body) });
@@ -2518,16 +2452,12 @@ document.addEventListener("click", (e) => {
 $("#main").addEventListener("click", (e) => {
   const qt = e.target.closest("[data-qtask]");
   if (qt) { highlightTask = qt.dataset.qtask; if (view === "queue") refresh(); else go("queue"); return; }
-  const cx = e.target.closest("[data-cancel]");
-  if (cx) { const id = cx.dataset.cancel; askConfirm("Cancel this task? A running one is stopped.", "Cancel task", { danger: true, cancel: "Keep it" }).then((y) => { if (y) queueAction("cancel", { id }); }); return; }
   const st = e.target.closest("[data-stop]");
   if (st) { const id = st.dataset.stop; askConfirm("Stop this chain? Steps already finished keep their outputs.", "Stop", { danger: true, cancel: "Keep going" }).then((y) => { if (y) queueAction("cancel", { id }); }); return; }
   const ca = e.target.closest("[data-capprove]");
   if (ca) { const id = ca.dataset.capprove, note = (noteDraft[id] ?? "").trim(); queueAction("approve", note ? { id, note } : { id }).then((ok) => { if (ok) delete noteDraft[id]; }); return; }
   const rt = e.target.closest("[data-retry]");
   if (rt) { queueAction("retry", { id: rt.dataset.retry }); return; }
-  const ap = e.target.closest("[data-approve]");
-  if (ap) { const id = ap.dataset.approve; askConfirm("Build this plan with the full harness now? It starts when the stack is idle.", "Approve and build").then((y) => { if (y) queueAction("approve", { id }); }); return; }
   const sr = e.target.closest("[data-sel-run]");
   if (sr) { selected = sr.dataset.selRun; dtab = "overview"; mobileDetail = true; go("projects"); return; }
   const gr = e.target.closest("[data-goto-repo]");
@@ -2656,7 +2586,7 @@ $("#at-tpl").addEventListener("change", async () => {
   if (atSteps.length && JSON.stringify(atSteps) !== JSON.stringify(tplSteps(prev))) {
     const want = sel.value;
     sel.value = atTplPrev;   // until answered, the row still matches what is chosen
-    if (!(await askConfirm(want.startsWith("classic:") ? `Drop your edited steps for a ${tplName(want)} task?` : `Replace your edited steps with the ${tplName(want)} steps?`, want.startsWith("classic:") ? "Drop them" : "Replace", { cancel: "Keep mine" }))) return;
+    if (!(await askConfirm(`Replace your edited steps with the ${tplName(want)} steps?`, "Replace", { cancel: "Keep mine" }))) return;
     sel.value = want;
   }
   atTemplate();

@@ -1,5 +1,5 @@
 # One Plodder queue job: runs orchestrator\src\cli.ts with the arguments in queue\jobs\<job>.args.json (a JSON
-# array), runs a harness script when it holds { "script": "judge_fix", ... }, or loads a model when the file holds { "model": "<config path>" } ("" = the live coder), logs to
+# array), runs a chain when it holds { "script": "chain", "file": ... }, or loads a model when the file holds { "model": "<config path>" } ("" = the live coder), logs to
 # queue\jobs\<job>.log and writes queue\jobs\<job>.result.json ({ exit, finished }) when it ends. Started by the
 # dashboard as the scheduled task PlodderQueueJob (desktop session, outlives the dashboard), headless.
 param([Parameter(Mandatory)][string]$Job)
@@ -26,17 +26,12 @@ try {
         return
     }
     if ($spec -isnot [array] -and $null -ne $spec.script) {
-        # A harness script job (plan 2026-12-12-judge-fix-button): only the scripts named here; the script reads its
-        # own arguments from <job>.args.json. Its output is appended as UTF-8 so the log reads cleanly in Plodder.
-        if (@('judge_fix', 'chain') -notcontains $spec.script) { throw "unknown script '$($spec.script)'" }
+        # A harness script job: only the scripts named here (judge_fix left with the old task kinds, plan Task 8).
+        if (@('chain') -notcontains $spec.script) { throw "unknown script '$($spec.script)'" }
         Add-Content $log ("==== {0:yyyy-MM-dd HH:mm:ss} {1}" -f (Get-Date), $spec.script)
-        if ($spec.script -eq 'chain') {
-            # A chain (plan 2026-12-12-agent-chains): chain.ts runs <project>\.harness\chains\<id>\chain.json; the queue reads the outcome from the chain's state.json.
-            Set-Location $Harness
-            cmd /c "`"$Bun`" run orchestrator\src\chain.ts `"$($spec.file)`" >> `"$log`" 2>&1"
-        } else {
-            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Harness "dashboard\$($spec.script).ps1") -Job $Job 2>&1 | ForEach-Object { "$_" } | Add-Content $log -Encoding UTF8
-        }
+        # A chain (plan 2026-12-12-agent-chains): chain.ts runs <project>\.harness\chains\<id>\chain.json; the queue reads the outcome from the chain's state.json.
+        Set-Location $Harness
+        cmd /c "`"$Bun`" run orchestrator\src\chain.ts `"$($spec.file)`" >> `"$log`" 2>&1"
         $exit = $LASTEXITCODE
         Add-Content $log ("==== {0:yyyy-MM-dd HH:mm:ss} exit {1}" -f (Get-Date), $exit)
         @{ exit = $exit; finished = (Get-Date).ToString('o') } | ConvertTo-Json | Set-Content (Join-Path $Jobs "$Job.result.json") -Encoding UTF8

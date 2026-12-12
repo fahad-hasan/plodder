@@ -12,7 +12,7 @@
 // The fake OpenCode runs in this process; the queue (queuehost.ts) and the dashboard (server.ts) are child processes,
 // and the queue's jobs (chain.ts, then fakecli.ts and powershell.exe) are its children, all with the fake HOME.
 // `bun run env.ts serve` starts it with the dashboard for the UI check, prints one JSON line and stops on SIGTERM or
-// when stdin closes.
+// when stdin closes. DRYRUN_QUEUE_TASKS (JSON, optional) holds tasks the queue finds in its queue.json when it starts.
 
 import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -54,7 +54,7 @@ async function until<T>(what: string, f: () => T | undefined | Promise<T | undef
  *  million tokens, for messages that arrive with cost 0 (server.ts parseSteps prices them from tokens). */
 export const PRICES = { provider: { openrouter: { models: { "minimax-m4-low": { name: "MiniMax M4 (low)", cost: { input: 0.5, output: 2, cache_read: 0.125 } } } } } };
 
-export async function startDryRun(o: { dashboard?: boolean; failAt?: "queue" } = {}): Promise<DryRun> {
+export async function startDryRun(o: { dashboard?: boolean; failAt?: "queue"; queueTasks?: unknown[] } = {}): Promise<DryRun> {
   const tmp = realpathSync(mkdtempSync(join(tmpdir(), "plodder-dryrun-")));
   const home = join(tmp, "home"), harness = join(tmp, "harness"), code = join(tmp, "code"), calls = join(tmp, "calls"), fixtures = join(tmp, "fixtures"), bin = join(tmp, "bin"), logs = join(tmp, "logs");
   const decoy = join(home, ".config", "opencode", "opencode.json");
@@ -97,6 +97,10 @@ export async function startDryRun(o: { dashboard?: boolean; failAt?: "queue" } =
       PLODDER_QUEUE_LAUNCH: "spawn", BUN_OPTIONS: `--preload=${join(HERE, "tracer.ts")}`, DRYRUN_DIR: tmp,
     });
 
+    if (o.queueTasks) {
+      mkdirSync(join(harness, "queue"), { recursive: true });
+      writeFileSync(join(harness, "queue", "queue.json"), JSON.stringify({ paused: false, tasks: o.queueTasks, loaded: null, modelJob: null }));
+    }
     const qlog = join(logs, "queuehost.log");
     procs.push(Bun.spawn([BUN, "run", join(HERE, "queuehost.ts"), harness, code, oc.url, password], { env, cwd: harness, stdout: Bun.file(qlog), stderr: Bun.file(join(logs, "queuehost.err")) }));
     const queuePort = await until("the queue service", () => { const m = /\{"port":(\d+)\}/.exec(existsSync(qlog) ? readFileSync(qlog, "utf8") : ""); return m ? Number(m[1]) : undefined; });
@@ -136,7 +140,7 @@ export async function startDryRun(o: { dashboard?: boolean; failAt?: "queue" } =
 }
 
 if (import.meta.main && process.argv[2] === "serve") {
-  const d = await startDryRun({ dashboard: true });
+  const d = await startDryRun({ dashboard: true, ...(process.env.DRYRUN_QUEUE_TASKS ? { queueTasks: JSON.parse(process.env.DRYRUN_QUEUE_TASKS) } : {}) });
   console.log(JSON.stringify({ tmp: d.tmp, code: d.code, calls: d.calls, fixtures: d.fixtures, fake: d.fake.url, queue: d.queuePort, dash: d.dashPort }));
   const bye = async () => { await d.stop(); process.exit(0); };
   process.on("SIGTERM", bye);

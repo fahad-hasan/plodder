@@ -892,7 +892,7 @@ Bun.serve({
     }
     if (url.pathname === "/api/whoami") return json({ ...who(req), owner: owner ? owner.replace(/^(.).*(@.*)$/, "$1...$2") : "" });
     if (url.pathname === "/api/queue") return json({ ...queue.view(), canEdit: who(req).canEdit, now: Date.now() });
-    if (url.pathname === "/api/queue/plan" || url.pathname === "/api/queue/plans" || url.pathname === "/api/queue/log" || url.pathname === "/api/queue/outputs" || url.pathname === "/api/queue/chain" || url.pathname === "/api/queue/output") {
+    if (url.pathname === "/api/queue/plan" || url.pathname === "/api/queue/log" || url.pathname === "/api/queue/outputs" || url.pathname === "/api/queue/chain" || url.pathname === "/api/queue/output") {
       const r = await queueCall(`${url.pathname.slice("/api/queue".length)}${url.search}`);
       return json(r.data, r.status);
     }

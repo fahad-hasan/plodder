@@ -1,49 +1,41 @@
 // Plodder task queue: tasks added from the dashboard, started one at a time when the stack has been idle for a minute.
-// Kinds: "fix" (the fix agent) and "change" (the code agent) are one OpenCode session in the project folder; "feature" is the full
-// harness in three stages (questions, plan, build), each a job of orchestrator/src/cli.ts. The operator answers the
-// questions and approves the plan in the dashboard before anything is built.
-// State: D:\Code\_harness\queue\queue.json (tasks + pause switch). Harness jobs run through queue_job.ps1, started by
+// State: D:\Code\_harness\queue\queue.json (tasks + pause switch). Jobs run through queue_job.ps1, started by
 // the scheduled task PlodderQueueJob (desktop session) so they outlive dashboard restarts; each writes jobs\<id>-<stage>.result.json.
 // A task may name a model from queue\models.json (default: the live coder). The queue loads it before the task (a
 // model job: start_llm_remote.ps1 -ConfigPath ... -Restart) and loads the live coder again once nothing is queued.
-// A feature task may also name an existing plan folder: it then skips planning and builds that plan.
-// "chain" (plan 2026-12-12-agent-chains): a list of agent steps snapshotted at add() to
+// Every task is a "chain" (plan 2026-12-12-agent-chains): a list of agent steps snapshotted at add() to
 // <project>\.harness\chains\<id>\chain.json and run by orchestrator\src\chain.ts as one job per launch. The job
 // ends done, failed, stopped or waiting (questions or approval); the queue reads which from the chain's state.json,
 // writes the operator's answers, approval or stop into it, and launches the runner again. A waiting task holds its
 // project (later tasks there wait) but not the queue (chainq.ts).
+// The old kinds (fix, change, feature, judge-fix) were removed once chains replaced them (plan Task 8): their finished
+// tasks stay in queue.json as history, and one left unfinished is failed when the queue starts, never run.
 // PLODDER_QUEUE_LAUNCH=spawn (dry runs off the PC): jobs run as `bun run` children instead of the scheduled task.
 
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { ChainFile, ChainState } from "../orchestrator/src/chain";
 import { withAutoCoders, type Step } from "../orchestrator/src/chainlogic";
 import { chainTaskState, editChainState, nextTask, planLabel, queueOrder, readOutputs } from "./chainq";
 
-export type Kind = "fix" | "change" | "feature" | "judge-fix" | "chain";   // judge-fix: Plodder's Judge & Fix (plan 2026-12-12-judge-fix-button)
-// Kinds and agents lost their old names (plan 2026-12-09-agent-names): tasks saved before then are read as the new ones.
-const OLD_KIND: Record<string, Kind> = { bugfix: "fix", local: "change" };
-// Agent ids from opencode\agents.json (plan 2026-12-12-agent-chains): the fix and code agents are now the local Coder.
-const AGENT_OF: Record<Kind, string> = { fix: "coder-local", change: "coder-local", feature: "planner", "judge-fix": "coder-local", chain: "" };
+export type Kind = "chain";
+/** The removed kinds: only finished tasks of these are left, shown as history. */
+export type OldKind = "fix" | "change" | "feature" | "judge-fix";
 export type Priority = "low" | "normal" | "high";
 export type State = "queued" | "running" | "questions" | "plan_ready" | "done" | "failed" | "cancelled";
-type Stage = "ask" | "continue" | "build" | "run" | "chain";   // run: unattended, plan on the recommendations and build in one job; chain: one chain.ts launch
+const FINISHED: State[] = ["done", "failed", "cancelled"];
+type Stage = "chain";   // one chain.ts launch (old tasks keep their old stage names)
 
 export interface Task {
-  id: string; dir: string; title: string; text: string; kind: Kind; priority: Priority; state: State;
-  stage?: Stage;                    // feature: the stage that runs next (queued) or now (running)
+  id: string; dir: string; title: string; text: string; kind: Kind | OldKind; priority: Priority; state: State;
+  stage?: Stage;
   created: number; updated: number; started?: number; finished?: number; by?: string;
-  session?: string;                 // fix / change: the OpenCode session
-  pid?: number; job?: string;       // feature: the running job's process and name (<id>-<stage>)
-  planDir?: string; questions?: { id: string; question: string; why?: string; options: string[]; recommended: string }[];
-  answers?: Record<string, string>; runId?: string; result?: string; error?: string;
+  session?: string;                 // old fix / change tasks: their OpenCode session (the card links to it)
+  pid?: number; job?: string;       // the running job's process and name (<id>-<stage>)
+  questions?: { id: string; question: string; why?: string; options: string[]; recommended: string }[];
+  runId?: string;                   // old feature tasks: the harness run they built (the card links to it)
+  result?: string; error?: string;
   model?: string;                   // id in models.json; absent = the live coder
-  plan?: string;                    // feature: an existing plan folder to build (no planning)
-  auto?: boolean;                   // feature: unattended (benchmarks, operator away): one plan-and-run job on the
-                                    // planner's recommendations, v3 (continuous worker), no questions, no approval stop
-  compactions?: number;             // session tasks: times the queue compacted a full context and carried on
-  resumed?: number;                 // ... and when it last did (an idle time before this is the old turn)
-  judge?: "cloud" | "local" | "none"; // judge-fix: which judge reads the code first ("none": the operator's findings only)
   images?: string[];                // the operator's screenshots, saved in queue\jobs (only their paths in queue.json)
   chain?: Step[];                   // chain: the steps as added (also in the chain folder's chain.json)
   continuesFrom?: string;           // chain: the output it starts from (a path in the project's outputs.json)
@@ -62,10 +54,7 @@ export interface QueueDeps {
   kill?: (pid: number) => void;                         // ends a job and its children (default: taskkill /T /F)
 }
 
-// Feature jobs run the harness: planner, then worker with the harness tools, then the judge. The flag is the only mode
-// left (phased is retired, plan 2026-12-09-agent-names); it stays so the job command lines read the same.
-const V3 = ["--worker", "continuous"];
-const IDLE_MS = 60_000, TICK_MS = 5_000, SESSION_LIMIT_MS = 8 * 60 * 60_000;   // 90 min -> 8 h (operator 2026-12-12: no run deadline by default; a change task outgrew 90 min)
+const IDLE_MS = 60_000, TICK_MS = 5_000;
 const BUN = "C:\\Users\\USER\\.local\\bin\\bun.cmd";
 const AGENTS_FILE = join(import.meta.dir, "..", "opencode", "agents.json");   // the agent registry (keyless)
 const spawnLaunch = () => process.env.PLODDER_QUEUE_LAUNCH === "spawn";
@@ -76,12 +65,15 @@ export function createQueue(d: QueueDeps) {
   // loaded: the model the queue last loaded (null = the live coder). modelJob: a model load in progress.
   let db: { paused: boolean; tasks: Task[]; loaded: string | null; modelJob: { job: string; pid: number; target: string; started: number; forTask?: string } | null } = { paused: false, tasks: [], loaded: null, modelJob: null };
   try { db = { paused: false, tasks: [], loaded: null, modelJob: null, ...JSON.parse(readFileSync(file, "utf8")) }; } catch { /* first start */ }
-  for (const t of db.tasks) t.kind = OLD_KIND[t.kind] ?? t.kind;
+  // An old-kind task left unfinished (queue.json from before plan Task 8) is never run: it fails here, once.
+  const stale = db.tasks.filter((t) => t.kind !== "chain" && !FINISHED.includes(t.state));
+  for (const t of stale) Object.assign(t, { state: "failed", finished: Date.now(), updated: Date.now(), pid: undefined, error: "The old task kinds no longer run. Add this task again as a chain." });
   const modelsFile = join(qDir, "models.json");
   if (!existsSync(modelsFile)) writeFileSync(modelsFile, JSON.stringify([{ id: "default", label: "Live coder", config: null }], null, 2));
   const models = (): ModelChoice[] => { try { return JSON.parse(readFileSync(modelsFile, "utf8").replace(/^\uFEFF/, "")); } catch { return [{ id: "default", label: "Live coder", config: null }]; } };
   const modelOf = (id?: string | null) => models().find((m) => m.id === (id ?? "default")) ?? models()[0];
   const save = () => writeFileSync(file, JSON.stringify(db, null, 2));
+  if (stale.length) save();
   let idleSince: number | null = null, status = "starting", checking = false;
 
   const find = (id: string) => db.tasks.find((t) => t.id === id);
@@ -103,30 +95,8 @@ export function createQueue(d: QueueDeps) {
     return text ? JSON.parse(text) : null;
   }
 
-  /** The final text of a session's last turn. */
-  async function lastAnswer(id: string): Promise<string> {
-    const r = await oc("GET", `/api/session/${id}/message?order=desc&limit=100`);
-    for (const m of r?.data ?? []) {
-      if (m.type === "user") break;
-      if (m.type !== "assistant") continue;
-      const t = (m.content ?? []).filter((p: any) => p.type === "text").map((p: any) => p.text).join("\n").trim();
-      if (t) return t.slice(0, 20_000);
-    }
-    return "";
-  }
-
-  /** The error the session's last step ended with, when it did. */
-  async function lastError(id: string): Promise<{ type: string; message: string } | null> {
-    const r = await oc("GET", `/api/session/${id}/message?order=desc&limit=20`);
-    const m = (r?.data ?? []).find((x: any) => x.type === "assistant");
-    return m?.finish === "error" && m.error ? { type: String(m.error.type ?? ""), message: String(m.error.message ?? "") } : null;
-  }
-  /** Same test as the orchestrator's isOverflow (orchestrator/src/opencode.ts): the context window filled up. */
-  const overflowed = (e: { type: string; message: string } | null) => !!e && (/overflow/i.test(e.type) ||
-    (/invalid-request/i.test(e.type) && /context (size|length|window)|exceeds? .*context|too long|too many tokens|maximum context/i.test(e.message)));
-
   // ---- harness jobs ----
-  /** Starts queue_job.ps1 for a job name and spec (cli.ts arguments, or { model: config path or "" }); returns the pid. */
+  /** Starts queue_job.ps1 for a job name and spec ({ script: "chain", file }, or { model: config path or "" }); returns the pid. */
   function launch(job: string, spec: unknown): number {
     writeFileSync(join(jobsDir, `${job}.args.json`), JSON.stringify(spec));
     try { require("node:fs").rmSync(join(jobsDir, `${job}.result.json`)); } catch { /* none */ }
@@ -152,14 +122,13 @@ export function createQueue(d: QueueDeps) {
     if (!pid) throw new Error("the job did not start within 20 s (task PlodderQueueJob)");
     return pid;
   }
-  /** PLODDER_QUEUE_LAUNCH=spawn: the job as a `bun run` child of this process (cli.ts or chain.ts), logging and writing
+  /** PLODDER_QUEUE_LAUNCH=spawn: the job as a `bun run` child of this process (chain.ts), logging and writing
    *  its result as queue_job.ps1 does. No model loads and no PowerShell scripts on this path. */
   function spawnJob(job: string, spec: any): number {
     const log = join(jobsDir, `${job}.log`);
     const done = (exit: number) => writeFileSync(join(jobsDir, `${job}.result.json`), JSON.stringify({ exit, finished: new Date().toISOString() }));
-    if (spec && !Array.isArray(spec) && spec.model !== undefined) { appendFileSync(log, "spawn launch: no model load\n"); done(0); return process.pid; }
-    const src = join(d.harnessDir, "orchestrator", "src");
-    const argv = Array.isArray(spec) ? [join(src, "cli.ts"), ...spec.map(String)] : spec?.script === "chain" ? [join(src, "chain.ts"), String(spec.file)] : null;
+    if (spec?.model !== undefined) { appendFileSync(log, "spawn launch: no model load\n"); done(0); return process.pid; }
+    const argv = spec?.script === "chain" ? [join(d.harnessDir, "orchestrator", "src", "chain.ts"), String(spec.file)] : null;
     if (!argv) throw new Error(`the spawn launch cannot run ${JSON.stringify(spec).slice(0, 80)}`);
     appendFileSync(log, `==== ${new Date().toISOString()} ${argv.join(" ")}\n`);
     const fd = openSync(log, "a");
@@ -183,12 +152,6 @@ export function createQueue(d: QueueDeps) {
   function alive(pid?: number): boolean {
     if (!pid) return false;
     try { process.kill(pid, 0); return true; } catch { return false; }
-  }
-
-  function planQuestions(t: Task) {
-    const sc = JSON.parse(readFileSync(join(t.planDir!, "scope.json"), "utf8").replace(/^\uFEFF/, ""));
-    const answered = sc.answers ?? {};
-    return { all: sc.scope?.questions ?? [], open: (sc.scope?.questions ?? []).filter((q: any) => !(q.id in answered)) };
   }
 
   // ---- chains ----
@@ -249,86 +212,14 @@ export function createQueue(d: QueueDeps) {
     touch(t, { ...base, state: m.state, finished: Date.now(), result: m.state === "done" ? `chain done (${st.steps.length} steps)` : m.stage });
   }
 
-  /** A feature job ended: move the task to its next state. */
+  /** A chain job ended: its log's last lines go with a failure. */
   function jobDone(t: Task, exit: number) {
     const log = (() => { try { return readFileSync(join(jobsDir, `${t.job}.log`), "utf8"); } catch { return ""; } })();
-    const tail = log.trim().split(/\r?\n/).slice(-6).join("\n");
-    if (t.kind === "chain") return chainDone(t, exit, tail);
-    if (t.kind === "judge-fix") {
-      const report = (() => { try { return readFileSync(join(jobsDir, `${t.job}.report.md`), "utf8"); } catch { return ""; } })();
-      if (exit !== 0) return touch(t, { state: "failed", pid: undefined, finished: Date.now(), error: `Judge & Fix failed (exit ${exit})\n${tail}`, ...(report ? { result: report } : {}) });
-      return touch(t, { state: "done", pid: undefined, finished: Date.now(), result: report || tail });
-    }
-    if (exit !== 0) return touch(t, { state: "failed", pid: undefined, finished: Date.now(), error: `${t.stage} step failed (exit ${exit})\n${tail}` });
-    if (t.stage === "ask" || t.stage === "continue") {
-      if (t.stage === "continue" && existsSync(join(t.planDir!, "plan.json"))) return touch(t, { state: "plan_ready", pid: undefined, questions: undefined });
-      const q = planQuestions(t);
-      if (q.open.length) return touch(t, { state: "questions", pid: undefined, questions: q.open });
-      if (t.stage === "continue") return touch(t, { state: "failed", pid: undefined, finished: Date.now(), error: `planning ended without a plan\n${tail}` });
-      return touch(t, { state: "queued", stage: "continue", pid: undefined, answers: t.answers ?? {} });   // nothing to ask: plan now
-    }
-    // build finished: the newest run in the project is this one
-    const runs = join(t.dir, ".harness", "runs");
-    const ids = existsSync(runs) ? readdirSync(runs).sort().reverse() : [];
-    let outcome = "", runId = ids[0];
-    try { const st = JSON.parse(readFileSync(join(runs, runId, "state.json"), "utf8")); outcome = st.outcome ?? ""; } catch { /* no state */ }
-    touch(t, { state: outcome && outcome !== "done" && outcome !== "passed" ? "failed" : "done", pid: undefined, finished: Date.now(), runId, result: outcome ? `run ${runId}: ${outcome}` : tail });
+    chainDone(t, exit, log.trim().split(/\r?\n/).slice(-6).join("\n"));
   }
 
-  /** The spec of a project's last queue build (its request and plan), for the judge of a judge-fix task. */
-  function specsFor(dir: string): string[] {
-    const b = db.tasks.filter((x) => x.kind === "feature" && x.state === "done" && x.dir.toLowerCase() === dir.toLowerCase())
-      .sort((a, b) => (b.finished ?? 0) - (a.finished ?? 0))[0];
-    if (!b) return [];
-    return [join(jobsDir, `${b.id}.request.txt`), ...(b.planDir ? [join(b.planDir, "plan.md")] : [])].filter((f) => existsSync(f));
-  }
-
-  /** The task's text, plus where its screenshots are (session and feature tasks read them with their read tool). */
-  function withImages(t: Task): string {
-    if (!t.images?.length) return t.text;
-    return `${t.text}\n\nThe operator attached ${t.images.length === 1 ? "a screenshot" : `${t.images.length} screenshots`}; open ${t.images.length === 1 ? "it" : "them"} with your read tool:\n${t.images.map((f) => `- ${f}`).join("\n")}`;
-  }
-
-  function dispatch(t: Task) {
-    // A chain: chain.ts runs (or resumes) it from the chain.json written at add().
-    if (t.kind === "chain") return startJob(t, "chain", { script: "chain", file: join(chainDir(t), "chain.json") });
-    if (t.kind === "judge-fix") {
-      // One job: snapshot, pack, judge, merge with the operator's findings, fix (dashboard\judge_fix.ps1).
-      const notes = join(jobsDir, `${t.id}.notes.txt`);
-      writeFileSync(notes, t.text);
-      return startJob(t, "run", { script: "judge_fix", dir: t.dir, judge: t.judge ?? "cloud", notes: t.text ? notes : "", images: t.images ?? [], specs: specsFor(t.dir) });
-    }
-    if (t.kind === "feature") {
-      t.planDir ??= t.plan ?? join(t.dir, ".harness", "plans", `queue-${t.id}`);
-      mkdirSync(t.planDir, { recursive: true });
-      const stage = t.stage ?? "ask";
-      if (stage === "run") {
-        const req = join(jobsDir, `${t.id}.request.txt`);
-        writeFileSync(req, withImages(t));
-        return startJob(t, stage, ["plan-and-run", t.dir, "--request-file", req, "--accept-recommendations", ...V3]);
-      }
-      if (stage === "ask") {
-        const req = join(jobsDir, `${t.id}.request.txt`);
-        writeFileSync(req, withImages(t));
-        return startJob(t, stage, ["plan", t.dir, "--request-file", req, "--ask", "--out", t.planDir, ...V3]);
-      }
-      if (stage === "continue") {
-        const ans = join(jobsDir, `${t.id}.answers.json`);
-        writeFileSync(ans, JSON.stringify(t.answers ?? {}));
-        return startJob(t, stage, ["plan", t.dir, "--continue", t.planDir, "--answers", ans, ...V3]);
-      }
-      return startJob(t, "build", ["plan-and-run", t.dir, "--plan", t.planDir, ...V3]);
-    }
-    // fix / change: one OpenCode session; the turn runs inside OpenCode, so it survives dashboard restarts too
-    touch(t, { state: "running", started: Date.now() });
-    (async () => {
-      try {
-        const s = await oc("POST", "/api/session", { title: `queue: ${t.title}`, agent: AGENT_OF[t.kind], location: { directory: t.dir } });
-        touch(t, { session: s.data.id });
-        await oc("POST", `/api/session/${s.data.id}/prompt`, { text: withImages(t) });
-      } catch (e: any) { touch(t, { state: "failed", finished: Date.now(), error: String(e?.message ?? e) }); }
-    })();
-  }
+  /** chain.ts runs (or resumes) the chain from the chain.json written at add(). */
+  const dispatch = (t: Task) => startJob(t, "chain", { script: "chain", file: join(chainDir(t), "chain.json") });
 
   /** Harness activity the cheap checks cannot see: scheduled runs, benchmarks, cli.ts processes. Slow (~1 s), so
    *  it runs only when a task is about to start. Returns what is going on, or "" when nothing is. */
@@ -338,7 +229,7 @@ export function createQueue(d: QueueDeps) {
     const ps = `$t = Get-ScheduledTask -TaskName LocalHarnessRun,HarnessReplay,PlanBench -ErrorAction SilentlyContinue | Where-Object State -eq 'Running' | ForEach-Object TaskName; $p = Get-CimInstance Win32_Process -Filter "Name='bun.exe'" | Where-Object { $_.CommandLine -match 'cli\\.ts' -and $_.CommandLine -notmatch 'queue_job' } | Select-Object -First 1; (@($t) + @($(if ($p) { 'cli.ts process' }))) -join ', '`;
     const out = Bun.spawnSync(["powershell.exe", "-NoProfile", "-Command", ps], { stdout: "pipe" });
     const busy = out.stdout.toString().trim();
-    // our own feature job counts as queue work, not foreign harness activity
+    // our own job counts as queue work, not foreign harness activity
     return busy && !running() ? busy : "";
   }
 
@@ -364,31 +255,13 @@ export function createQueue(d: QueueDeps) {
         } else if (!alive(mj.pid) && now - mj.started > 30_000) { db.modelJob = null; save(); status = "model load stopped without a result"; }
         else { status = `loading model: ${modelOf(mj.target).label} (${Math.round((now - mj.started) / 1000)} s)`; return; }
       }
-      // follow the running task
+      // follow the running task (always a chain job: no other kind is ever started)
       const r = running();
-      if (r?.kind === "feature" || r?.kind === "judge-fix" || r?.kind === "chain") {
+      if (r) {
         const res = join(jobsDir, `${r.job}.result.json`);
         if (existsSync(res)) { const x = JSON.parse(readFileSync(res, "utf8").replace(/^\uFEFF/, "")); jobDone(r, Number(x.exit ?? 1)); }
         else if (!alive(r.pid) && now - (r.updated ?? 0) > 30_000) touch(r, { state: "failed", finished: now, pid: undefined, error: "the job stopped without a result (killed or the PC restarted)" });
-      } else if (r && r.session) {
-        const s = all.find((x) => x.id === r.session);
-        if (!s) { if (now - (r.started ?? now) > 60_000) touch(r, { state: "failed", finished: now, error: "the OpenCode session is gone" }); }
-        else if (!d.isBusy(s) && (s.time?.idle ?? 0) > Math.max(r.started ?? 0, r.resumed ?? 0)) {
-          // OpenCode's automatic compaction is off: a turn that filled the context is compacted here and carries on
-          // (at most twice), as the orchestrator does for harness turns.
-          const err = await lastError(r.session).catch(() => null);
-          if (overflowed(err) && (r.compactions ?? 0) < 2) {
-            await oc("POST", `/api/session/${r.session}/compact`, { delivery: "steer" });
-            await oc("POST", `/api/session/${r.session}/prompt`, { text: `Your context filled up, so the conversation so far has been summarized. Carry on from where you stopped and do not redo finished work. The task, for reference:\n\n${r.text}` });
-            touch(r, { compactions: (r.compactions ?? 0) + 1, resumed: now });
-            status = `running: ${r.title} (context compacted)`;
-            return;
-          }
-          if (err && !/aborted/i.test(err.type)) touch(r, { state: "failed", finished: now, error: `the session stopped with an error: ${err.message.slice(0, 200)}` });
-          else touch(r, { state: "done", finished: now, result: await lastAnswer(r.session).catch(() => "") });
-        }
-        else if (now - (r.started ?? now) > SESSION_LIMIT_MS) { await oc("POST", `/api/session/${r.session}/interrupt`, {}).catch(() => {}); touch(r, { state: "failed", finished: now, error: `stopped after ${SESSION_LIMIT_MS / 3_600_000} hours` }); }
-      } else if (r && now - (r.started ?? now) > 60_000) touch(r, { state: "failed", finished: now, error: "the session never started" });
+      }
 
       // idle rule: model not processing, no OpenCode session working, no queue task running, for a minute
       const why = running() ? `running: ${running()!.title}` : d.slotBusy() ? "waiting: the model is working" : all.some(d.isBusy) ? "waiting: an OpenCode session is working" : "";
@@ -433,27 +306,18 @@ export function createQueue(d: QueueDeps) {
       if (!dir) return "unknown project folder";
       if (typeof body?.text !== "string") return "describe the task (text must be a string)";
       const text = body.text.replace(/\r\n/g, "\n").trim().slice(0, 20_000);
-      const kind = (["fix", "change", "feature", "judge-fix", "chain"] as const).find((k) => k === (OLD_KIND[body?.kind] ?? body?.kind));
-      if (!kind) return "unknown kind";
-      if (text.length < 5 && kind !== "judge-fix" && kind !== "chain") return "describe the task";   // a chain only warns (the add form)
-      let chain: Step[] | undefined, continuesFrom: string | undefined;
-      if (kind === "chain") {
-        const steps = chainSteps(body?.steps, body?.autoCoders === true);
-        if (typeof steps === "string") return steps;
-        chain = steps;
-        // Always read (seed) the project's outputs first: once chain.ts writes outputs.json, its old plans are never listed.
-        const outs = readOutputs(dir);
-        if (body?.continuesFrom) {
-          const want = String(body.continuesFrom);
-          const o = outs.find((x) => x.id === want || resolve(x.path) === resolve(want));
-          if (!o) return "continues from an unknown output";
-          continuesFrom = o.path;
-        }
+      if (body?.kind !== "chain") return "unknown kind";   // the old kinds too (plan Task 8)
+      const chain = chainSteps(body?.steps, body?.autoCoders === true);
+      if (typeof chain === "string") return chain;
+      let continuesFrom: string | undefined;
+      // Always read (seed) the project's outputs first: once chain.ts writes outputs.json, its old plans are never listed.
+      const outs = readOutputs(dir);
+      if (body?.continuesFrom) {
+        const want = String(body.continuesFrom);
+        const o = outs.find((x) => x.id === want || resolve(x.path) === resolve(want));
+        if (!o) return "continues from an unknown output";
+        continuesFrom = o.path;
       }
-      // Judge & Fix: the judge to use, the operator's findings (optional unless there is no judge), screenshots.
-      const judge = kind === "judge-fix" ? (["cloud", "local", "none"] as const).find((j) => j === body?.judge) : undefined;
-      if (kind === "judge-fix" && !judge) return "pick a judge: cloud, local or none";
-      if (judge === "none" && !text) return "with no judge, write the findings to fix";
       const imgs: { ext: string; data: Buffer }[] = [];
       if (body?.images != null && !(Array.isArray(body.images) && !body.images.length)) {
         if (!Array.isArray(body.images) || body.images.length > 8) return "at most 8 images";
@@ -468,27 +332,16 @@ export function createQueue(d: QueueDeps) {
       const priority = (["low", "normal", "high"] as const).find((p) => p === body?.priority) ?? "normal";
       const model = body?.model && body.model !== "default" ? models().find((m) => m.id === body.model)?.id : undefined;
       if (body?.model && body.model !== "default" && !model) return "unknown model";
-      let plan: string | undefined;
-      if (body?.plan) {
-        if (kind !== "feature") return "an existing plan is built by a feature task";
-        const pd = resolve(String(body.plan));
-        if (resolve(dirname(pd)).toLowerCase() !== join(dir, ".harness", "plans").toLowerCase() || !existsSync(join(pd, "plan.json"))) return "no such plan in this project";
-        plan = pd;
-      }
-      const auto = kind === "feature" && body?.auto === true && !plan ? true : undefined;
-      const labels = () => { const ag = registry().agents; return chain!.map((s) => (s.agent === "approval" ? "Approval" : ag.find((a) => a.key === s.agent)!.label)).join(" > "); };
-      const first = kind === "judge-fix" ? `Judge & Fix (${judge}): ${text.split("\n")[0] || basename(dir)}` : kind === "chain" && !text ? `${labels()}: ${basename(dir)}` : text.split("\n")[0];
-      const t: Task = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), dir, text, kind, priority, state: "queued",
+      const labels = () => { const ag = registry().agents; return chain.map((s) => (s.agent === "approval" ? "Approval" : ag.find((a) => a.key === s.agent)!.label)).join(" > "); };
+      const first = text ? text.split("\n")[0] : `${labels()}: ${basename(dir)}`;
+      const t: Task = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), dir, text, kind: "chain", priority, state: "queued",
         title: first.length > 80 ? first.slice(0, 77) + "..." : first, created: Date.now(), updated: Date.now(), by,
-        ...(model && kind !== "judge-fix" ? { model } : {}), ...(judge ? { judge } : {}), ...(kind === "feature" ? { stage: (plan ? "build" : auto ? "run" : "ask") as Stage, ...(auto ? { auto } : {}), ...(plan ? { plan, planDir: plan } : {}) } : {}),
-        ...(chain ? { chain, ...(continuesFrom ? { continuesFrom } : {}) } : {}) };
+        ...(model ? { model } : {}), chain, ...(continuesFrom ? { continuesFrom } : {}) };
       if (imgs.length) t.images = imgs.map((im, i) => { const f = join(jobsDir, `${t.id}.img-${i + 1}.${im.ext}`); writeFileSync(f, im.data); return f; });
-      if (chain) {
-        // The snapshot chain.ts runs: editing a template later never changes this chain.
-        const cf: ChainFile = { task: t.id, dir, request: text, images: t.images ?? [], ...(continuesFrom ? { input: continuesFrom } : {}), steps: chain };
-        mkdirSync(chainDir(t), { recursive: true });
-        writeFileSync(join(chainDir(t), "chain.json"), JSON.stringify(cf, null, 1));
-      }
+      // The snapshot chain.ts runs: editing a template later never changes this chain.
+      const cf: ChainFile = { task: t.id, dir, request: text, images: t.images ?? [], ...(continuesFrom ? { input: continuesFrom } : {}), steps: chain };
+      mkdirSync(chainDir(t), { recursive: true });
+      writeFileSync(join(chainDir(t), "chain.json"), JSON.stringify(cf, null, 1));
       db.tasks.push(t); save(); return t;
     },
     async cancel(id: string): Promise<string | null> {
@@ -496,7 +349,6 @@ export function createQueue(d: QueueDeps) {
       if (!t) return "no such task";
       if (["done", "failed", "cancelled"].includes(t.state)) return "already finished";
       if (t.state === "running") {
-        if (t.session) await oc("POST", `/api/session/${t.session}/interrupt`, {}).catch(() => {});
         if (t.pid) {
           if (d.kill) d.kill(t.pid);
           else if (spawnLaunch()) { try { process.kill(t.pid); } catch { /* gone */ } }
@@ -508,42 +360,29 @@ export function createQueue(d: QueueDeps) {
       }
       // A chain is stopped in its state too, after the kill: a write while the runner lives could replace one of its
       // saves (losing its sessions) or be dropped by its next one.
-      if (t.kind === "chain") try { editChainState(join(chainDir(t), "state.json"), (s) => { s.stopped = true; s.result = "stopped"; }); } catch { /* unreadable: the task is cancelled anyway */ }
+      try { editChainState(join(chainDir(t), "state.json"), (s) => { s.stopped = true; s.result = "stopped"; }); } catch { /* unreadable: the task is cancelled anyway */ }
       touch(t, { state: "cancelled", finished: Date.now(), pid: undefined });
       return null;
     },
     answer(id: string, given: any): string | null {
       const t = find(id);
       if (!t || t.state !== "questions") return "the task is not waiting for answers";
-      if (t.kind === "chain") {
-        // One answers object per question round, on the step the chain waits at; unanswered ones take the recommendation.
-        const round: Record<string, string> = {};
-        for (const q of t.questions ?? []) round[q.id] = String(given?.[q.id] ?? "").trim().slice(0, 2000) || q.recommended;
-        const err = editChain(t, "questions", (s) => { (s.answers ??= []).push(round); });
-        if (err) return err;
-        touch(t, { state: "queued", questions: undefined });
-        return null;
-      }
-      const answers: Record<string, string> = { ...(t.answers ?? {}) };
-      for (const q of t.questions ?? []) {
-        const a = String(given?.[q.id] ?? "").trim().slice(0, 2000);
-        answers[q.id] = a || q.recommended;
-      }
-      touch(t, { state: "queued", stage: "continue", answers, questions: undefined });
+      // One answers object per question round, on the step the chain waits at; unanswered ones take the recommendation.
+      const round: Record<string, string> = {};
+      for (const q of t.questions ?? []) round[q.id] = String(given?.[q.id] ?? "").trim().slice(0, 2000) || q.recommended;
+      const err = editChain(t, "questions", (s) => { (s.answers ??= []).push(round); });
+      if (err) return err;
+      touch(t, { state: "queued", questions: undefined });
       return null;
     },
-    /** Approves a plan (feature) or the Approval step a chain waits at, with an optional note for the next step. */
+    /** Approves the Approval step a chain waits at, with an optional note for the next step. */
     approve(id: string, note?: unknown): string | null {
       const t = find(id);
       if (!t || t.state !== "plan_ready") return "the task has no plan waiting for approval";
-      if (t.kind === "chain") {
-        const n = typeof note === "string" ? note.replace(/\r\n/g, "\n").trim().slice(0, 2000) : "";
-        const err = editChain(t, "approval", (s) => { s.approved = true; if (n) s.note = n; });
-        if (err) return err;
-        touch(t, { state: "queued" });
-        return null;
-      }
-      touch(t, { state: "queued", stage: "build" });
+      const n = typeof note === "string" ? note.replace(/\r\n/g, "\n").trim().slice(0, 2000) : "";
+      const err = editChain(t, "approval", (s) => { s.approved = true; if (n) s.note = n; });
+      if (err) return err;
+      touch(t, { state: "queued" });
       return null;
     },
     /** A failed chain runs again: chain.ts resumes at the failed step from its state.json (finished steps never rerun). */
@@ -580,16 +419,13 @@ export function createQueue(d: QueueDeps) {
       return dir ? readOutputs(dir).filter((o) => existsSync(o.path)) : [];
     },
     plan(id: string): string | null {
+      // A chain waiting at an Approval: the output before it (the newest one so far), else the carried-forward input.
       const t = find(id);
-      if (t?.kind === "chain") {
-        // A chain waiting at an Approval: the output before it (the newest one so far), else the carried-forward input.
-        const st = chainState(t);
-        const out = st?.steps.slice(0, Math.max(0, st.step - 1)).map((s) => s?.output).filter((p): p is string => !!p && existsSync(p)).at(-1)
-          ?? (t.continuesFrom && existsSync(t.continuesFrom) ? t.continuesFrom : undefined);
-        return out ? readFileSync(out, "utf8") : null;
-      }
-      if (!t?.planDir || !existsSync(join(t.planDir, "plan.md"))) return null;
-      return readFileSync(join(t.planDir, "plan.md"), "utf8");
+      if (t?.kind !== "chain") return null;
+      const st = chainState(t);
+      const out = st?.steps.slice(0, Math.max(0, st.step - 1)).map((s) => s?.output).filter((p): p is string => !!p && existsSync(p)).at(-1)
+        ?? (t.continuesFrom && existsSync(t.continuesFrom) ? t.continuesFrom : undefined);
+      return out ? readFileSync(out, "utf8") : null;
     },
     log(id: string): string {
       const t = find(id);
@@ -597,18 +433,6 @@ export function createQueue(d: QueueDeps) {
       try { return readFileSync(join(jobsDir, `${t.job}.log`), "utf8").slice(-30_000); } catch { return ""; }
     },
     pause(on: boolean) { db.paused = on; save(); },
-    /** Plans in a project's .harness\plans that can be built (they have a plan.json). */
-    plans(dirIn: string) {
-      const dir = projectDir(dirIn);
-      if (!dir) return [];
-      const root = join(dir, ".harness", "plans");
-      if (!existsSync(root)) return [];
-      return readdirSync(root).map((n) => join(root, n)).filter((p) => existsSync(join(p, "plan.json"))).map((p) => {
-        let tasks = 0, summary = "";
-        try { const pl = JSON.parse(readFileSync(join(p, "plan.json"), "utf8").replace(/^\uFEFF/, "")); tasks = pl.tasks?.length ?? 0; summary = String(pl.summary ?? "").slice(0, 200); } catch { /* unreadable */ }
-        return { dir: p, name: basename(p), tasks, summary, modified: statSync(join(p, "plan.json")).mtimeMs };
-      }).sort((a, b) => b.modified - a.modified);
-    },
     tick,
   };
 }

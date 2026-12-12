@@ -2,6 +2,8 @@
 // dashboard (server.ts) against the dry-run queue, chain.ts and fake OpenCode (orchestrator/test/dryrun/env.ts serve).
 // Builds configs 2, 5 and 6 of the dry-run matrix by template, drag and model dropdowns, answers the Planner's two
 // question rounds and approves with a note in the card, then retries config 8 (a stalling Coder) once the fake behaves.
+// Plan Task 8: the queue starts with tasks of the removed kinds in its queue.json; the finished ones render as history,
+// the unfinished one is failed, the form offers only chains and the queue refuses an old kind.
 // Nothing touches the PC, OpenCode or a model; everything lives in one temp folder that env.ts removes at the end.
 //   node dashboard/test/dryrun-ui.cjs
 // Env (all optional): PLAYWRIGHT_CORE (playwright-core folder), CHROME_PATH (headless shell), DRYRUN_SHOTS (screenshot
@@ -27,9 +29,20 @@ const expect = (what, got, want) => {
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Tasks of the removed kinds, as the live queue.json holds them (Windows folders): two finished, one left queued.
+const HOUR = 3600_000, T0 = Date.now();
+const OLD_TASKS = [
+  { id: 'oldfeat', dir: 'D:\\Code\\old-game', title: 'Add a pause key', text: 'Add a pause key', kind: 'feature', priority: 'normal', state: 'done', stage: 'build',
+    created: T0 - 3 * HOUR, updated: T0 - 2 * HOUR, started: T0 - 3 * HOUR, finished: T0 - 2 * HOUR, job: 'oldfeat-build', runId: '20261211-120000', result: 'run 20261211-120000: done' },
+  { id: 'oldchange', dir: 'D:\\Code\\old-game', title: 'Make the title bold', text: 'Make the title bold', kind: 'change', priority: 'normal', state: 'done',
+    created: T0 - 2 * HOUR, updated: T0 - HOUR, started: T0 - 2 * HOUR, finished: T0 - HOUR, session: 'ses_old1', result: 'The title is bold now.' },
+  { id: 'oldjudge', dir: 'D:\\Code\\old-game', title: 'Judge & Fix (cloud): old-game', text: '', kind: 'judge-fix', priority: 'normal', state: 'queued', judge: 'cloud',
+    created: T0 - HOUR, updated: T0 - HOUR },
+];
+
 /** Starts env.ts serve and resolves with its JSON line (ports and folders). */
 function startEnv() {
-  const child = spawn(BUN, ['run', path.join(REPO, 'orchestrator', 'test', 'dryrun', 'env.ts'), 'serve'], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const child = spawn(BUN, ['run', path.join(REPO, 'orchestrator', 'test', 'dryrun', 'env.ts'), 'serve'], { stdio: ['pipe', 'pipe', 'inherit'], env: { ...process.env, DRYRUN_QUEUE_TASKS: JSON.stringify(OLD_TASKS) } });
   return new Promise((resolve, reject) => {
     let buf = '';
     const t = setTimeout(() => reject(new Error('env.ts serve did not start in 60 s')), 60_000);
@@ -208,61 +221,33 @@ function startEnv() {
     expect('ui8 card has no plan of record line (none in the project)', String(await p.locator(`#q-${t8.id} .cplan`).count()), '0');
     await shot('ui2-plan-of-record', p.locator(c2));
 
-    // Final fix wave item 5: the classic kinds, submitted exactly as the form before chains did.
-    const openClassic = async (proj, kind, text) => {
-      await p.locator('[data-addtask]').first().click(); await p.waitForTimeout(800);
-      const v = (await p.locator('#at-dir option').evaluateAll((os) => os.map((o) => o.value))).find((x) => x.replace(/\\/g, '/').endsWith(`/${proj}`));
-      await p.selectOption('#at-dir', v); await p.waitForTimeout(800);
-      await p.selectOption('#at-tpl', `classic:${kind}`); await p.waitForTimeout(500);
-      await p.fill('#at-text', text);
-      return v;
-    };
-    const model = async () => (await p.locator('#at-model').inputValue().catch(() => '')) || 'default';
-    let v = await openClassic('ui8', 'change', 'Make the title bold.');
-    expect('classic: the step row is hidden', String(await p.locator('#at-chain').isHidden()), 'true');
-    expect('classic: no Continues from', String(await p.locator('#at-fromrow').isHidden()), 'true');
-    expect('classic change description', await p.locator('#at-kdesc').textContent(), 'Classic task, not a chain: the code agent edits directly.');
-    await shot('classic-change-form', p.locator('#addtask'));
-    const m = await model();
-    const [req] = await Promise.all([p.waitForRequest((r) => r.url().endsWith('/api/queue/add') && r.method() === 'POST'), p.click('#at-submit')]);
-    expect('classic change submits the old body', req.postData(), JSON.stringify({ dir: v, text: 'Make the title bold.', kind: 'change', priority: 'normal', model: m, plan: '', images: [] }));
-    await p.waitForTimeout(1500);
-    expect('classic change dialog closed', String(await p.locator('#addtask').evaluate((d) => d.open)), 'false');
-    const tc = (await queueJson()).tasks.find((t) => t.kind === 'change' && t.text === 'Make the title bold.');
-    expect('classic change queued as kind change', tc?.kind ?? 'none', 'change');
-    // The queue starts it the old way: one coder-local session on the text. (It is not waited to the end: the dry run's
-    // queue host runs its clock a minute ahead to skip the idle wait, so the old path's "idle after it started" check
-    // never fires against the fake's real clock. A dry-run artefact; chains do not use that check.)
-    let cs;
-    await waitUntil('classic change started a coder-local session', async () => {
-      const f = await (await fetch(`${env.fake}/_fake/state`)).json();
-      cs = f.sessions.find((s) => s.agent === 'coder-local' && (s.prompts[0] ?? '').includes('Make the title bold.'));
-      return !!cs && (await queueJson()).tasks.find((t) => t.id === tc?.id)?.state === 'running';
-    }, 60_000);
-    expect('classic change runs as one coder-local session', String(!!cs), 'true');
-    await p.waitForTimeout(5500);
-    await shot('classic-change-card', p.locator(`#q-${tc.id}`));
-    await p.evaluate((id) => fetch('/api/queue/cancel', { method: 'POST', headers: { 'content-type': 'application/json', 'x-harness': '1' }, body: JSON.stringify({ id }) }), tc.id);
-    // The other classic kinds: the body only (answered here, not queued).
-    const bodies = [];
-    await p.route('**/api/queue/add', (r) => { bodies.push(r.request().postData()); r.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true,"task":{"id":"none"}}' }); });
-    v = await openClassic('ui5', 'feature-auto', 'Add a high score table.');
-    const m5 = await model();
-    expect('classic feature unattended: no plan row', String(await p.locator('#at-planrow').isHidden()), 'true');
-    await p.click('#at-submit'); await p.waitForTimeout(800);
-    expect('classic feature unattended body', bodies[0], JSON.stringify({ dir: v, text: 'Add a high score table.', kind: 'feature', priority: 'normal', model: m5, plan: '', images: [], auto: true }));
-    v = await openClassic('ui6', 'judge-cloud', '');
-    expect('classic judge: findings label', await p.locator('#at-textlabel').textContent(), 'Your findings (optional)');
-    await shot('classic-judge-form', p.locator('#addtask'));
-    await p.click('#at-submit'); await p.waitForTimeout(800);
-    expect('classic judge cloud body', bodies[1], JSON.stringify({ dir: v, text: '', kind: 'judge-fix', priority: 'normal', model: 'default', plan: '', images: [], judge: 'cloud' }));
-    v = await openClassic('ui2', 'feature', 'Add a pause key.');
-    expect('classic feature: plan row shown', String(await p.locator('#at-planrow').isVisible()), 'true');
-    expect('classic feature: plan first by default', await p.locator('#at-plan').inputValue(), '');
-    const m2 = await model();
-    await p.click('#at-submit'); await p.waitForTimeout(800);
-    expect('classic feature body', bodies[2], JSON.stringify({ dir: v, text: 'Add a pause key.', kind: 'feature', priority: 'normal', model: m2, plan: '', images: [] }));
-    await p.unroute('**/api/queue/add');
+    // Plan Task 8: the old kinds are gone. Their finished tasks still render as history (kind, state, result, links);
+    // the one left queued was failed when the queue started, never run; the form offers only chains; the queue refuses
+    // an old kind.
+    const card = (id) => p.locator(`#q-${id}`);
+    expect('old feature card: kind', (await card('oldfeat').locator('.kchip').first().textContent()).trim(), 'feature');
+    expect('old feature card: state', (await card('oldfeat').locator('.chip').first().textContent()).trim(), 'done');
+    expect('old feature card: result label', (await card('oldfeat').locator('details[data-key="res-oldfeat"] summary').textContent()).trim(), 'Result');
+    expect('old feature card: result text', (await card('oldfeat').locator('details[data-key="res-oldfeat"] pre').textContent()).trim(), 'run 20261211-120000: done');
+    expect('old feature card: log link', (await card('oldfeat').locator('details[data-log] summary').textContent()).trim(), 'Harness log');
+    expect('old feature card: run link', String(await card('oldfeat').locator('[data-sel-run]').count()), '1');
+    expect('old change card: kind and state', `${(await card('oldchange').locator('.kchip').first().textContent()).trim()} ${(await card('oldchange').locator('.chip').first().textContent()).trim()}`, 'change done');
+    expect('old change card: final answer', (await card('oldchange').locator('details[data-key="res-oldchange"] pre').textContent()).trim(), 'The title is bold now.');
+    expect('old change card: session link', String(await card('oldchange').locator('a[href*="ses_old1"]').count()), '1');
+    expect('old queued judge-fix card: failed', (await card('oldjudge').locator('.chip').first().textContent()).trim(), 'failed');
+    expect('old queued judge-fix card: error', (await card('oldjudge').locator('pre.err').textContent()).trim(), 'The old task kinds no longer run. Add this task again as a chain.');
+    expect('old queued judge-fix: no retry or stop', String(await card('oldjudge').locator('[data-retry], [data-stop]').count()), '0');
+    await shot('old-kinds-history', p.locator('.qpage'));
+    await p.locator('[data-addtask]').first().click(); await p.waitForTimeout(800);
+    expect('form: only chain templates', (await p.locator('#at-tpl option').evaluateAll((os) => os.map((o) => o.value))).join(','), 'feature,feature-auto,change,bugfix,judge,judge-fix,quick');
+    expect('form: no old-kind group or plan row', String(await p.locator('#at-tpl optgroup, #at-planrow').count()), '0');
+    await p.keyboard.press('Escape'); await p.waitForTimeout(300);
+    const ui8 = (await taskOf('ui8')).dir;
+    for (const kind of ['change', 'feature', 'judge-fix']) {
+      // From here, not the page: the browser would log the refusal as a console error.
+      const r = await fetch(`${DASH}/api/queue/add`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-harness': '1' }, body: JSON.stringify({ dir: ui8, text: 'Make the title bold.', kind, priority: 'normal', model: 'default', judge: 'cloud' }) });
+      expect(`queue refuses kind ${kind}`, `${r.status} ${(await r.json()).error}`, '400 unknown kind');
+    }
 
     // New project (plan 2026-12-12-new-project-button): name, a folder that follows it until edited, Create.
     await p.keyboard.press('Escape'); await p.waitForTimeout(300);

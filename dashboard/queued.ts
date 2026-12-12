@@ -58,7 +58,6 @@ export const handler = (queue: Queue) => async (req: Request): Promise<Response>
   if (req.method === "GET") {
     if (p === "/view") return json(queue.view());
     if (p === "/plan") { const md = queue.plan(q("id")); return md == null ? json({ error: "no plan" }, 404) : json({ markdown: md }); }
-    if (p === "/plans") return json(queue.plans(q("dir")));
     if (p === "/log") return json({ log: queue.log(q("id")) });
     if (p === "/outputs") return json(queue.outputs(q("dir")));
     if (p === "/output") { const o = queue.output(q("id"), q("step")); return "text" in o ? json(o) : json({ error: o.error }, o.status); }

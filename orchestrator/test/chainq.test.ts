@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { chainTaskState, nextTask, planLabel, readOutputs } from "../../dashboard/chainq";
@@ -325,5 +325,49 @@ describe("queue: chain tasks", () => {
     seed([{ state: "questions" }, { state: "queued" }]);
     const q = queue(); await q.tick();
     expect(q.view().status).toBe("held: proj waits for you");
+  });
+});
+
+// Plan Task 8: the old task kinds (fix, change, feature, judge-fix) are gone; chains replace them.
+describe("queue: old task kinds", () => {
+  let proj: string, harness: string;
+  beforeEach(() => {
+    proj = join(root, "code", "proj"); harness = join(root, "harness");
+    mkdirSync(proj, { recursive: true }); mkdirSync(join(harness, "queue"), { recursive: true });
+  });
+  const queue = () => createQueue({ harnessDir: harness, roots: [join(root, "code")], opencode: "http://127.0.0.1:1", authHeader: () => "",
+    sessions: async () => [], isBusy: () => false, slotBusy: () => false, timer: false });
+  const seed = (tasks: Partial<Task>[]) => writeFileSync(join(harness, "queue", "queue.json"), JSON.stringify({ paused: false, loaded: null, modelJob: null,
+    tasks: tasks.map((t, i) => ({ id: `t${i}`, dir: proj, title: "x", text: "x", priority: "normal", state: "queued", created: i, updated: i, ...t })) }));
+  const taskOf = (q: ReturnType<typeof queue>, id: string) => q.view().tasks.find((t: Task) => t.id === id)!;
+
+  test("add refuses an old kind as an unknown kind", () => {
+    const q = queue();
+    for (const kind of ["fix", "change", "feature", "judge-fix", "bugfix", "local"])
+      expect({ kind, got: q.add({ dir: proj, text: "Make the title bold.", kind, judge: "cloud", auto: true }, "me") }).toEqual({ kind, got: "unknown kind" });
+    expect(q.view().tasks).toEqual([]);
+  });
+
+  test("an old-kind task still queued or waiting at start fails with a plain error; finished ones stay as they were", async () => {
+    seed([
+      { kind: "change", state: "queued" },
+      { kind: "feature", state: "questions", stage: "continue" as any, questions: [{ id: "q1", question: "Q?", options: ["a"], recommended: "a" }] },
+      { kind: "feature", state: "plan_ready", stage: "build" as any },
+      { kind: "judge-fix", state: "running", job: "t3-run", stage: "run" as any, pid: 999_999 },
+      { kind: "feature", state: "done", finished: Date.now(), result: "run r1: done", runId: "r1", job: "t4-build" },
+    ]);
+    const q = queue();
+    for (const id of ["t0", "t1", "t2", "t3"]) {
+      const t = taskOf(q, id);
+      expect({ id, state: t.state }).toEqual({ id, state: "failed" });
+      expect(t.error).toBe("The old task kinds no longer run. Add this task again as a chain.");
+      expect(t.finished).toBeGreaterThan(0);
+    }
+    expect(taskOf(q, "t4")).toMatchObject({ kind: "feature", state: "done", result: "run r1: done", runId: "r1", job: "t4-build" });
+    expect(readJ(join(harness, "queue", "queue.json")).tasks.map((t: Task) => t.state)).toEqual(["failed", "failed", "failed", "failed", "done"]);
+    await q.tick();
+    expect(q.view().order).toEqual([]);
+    expect(q.view().status).toBe("idle: nothing queued");
+    expect(readdirSync(join(harness, "queue", "jobs")).filter((f) => f.endsWith(".args.json"))).toEqual([]);   // nothing was launched
   });
 });
