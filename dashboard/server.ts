@@ -12,6 +12,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { createResolver, strataSlot, strataTimings } from "./modelserver";
 import { chainCost, chainSessionIds, transpileTs } from "./chaincost";
+import { createProject } from "./newproject";
 
 const here = import.meta.dir;
 const startedAt = Date.now();
@@ -854,6 +855,18 @@ Bun.serve({
       try { body = await req.json(); } catch { return json({ error: "bad body" }, 400); }
       const err = rename(String(body?.project ?? ""), String(body?.name ?? ""));
       return err ? json({ error: err }, 400) : json({ ok: true });
+    }
+    if (url.pathname === "/api/names") return json(names());
+    if (url.pathname === "/api/projects/new") {
+      // A new empty project folder under the first root, with its display name (plan 2026-12-12-new-project-button).
+      // Same guard as the queue: the dashboard's own header, and the owner or this PC.
+      if (req.method !== "POST" || req.headers.get("x-harness") !== "1") return json({ error: "POST from the dashboard only" }, 403);
+      const w = who(req);
+      if (!w.canEdit) return json({ error: `only the PC's owner can create projects (you are ${w.login || "unknown"})` }, 403);
+      let body: any;
+      try { body = await req.json(); } catch { return json({ error: "bad body" }, 400); }
+      const r = createProject(cfg.roots[0], String(body?.folder ?? ""), String(body?.name ?? ""), namesFile);
+      return "error" in r ? json(r, 400) : json({ ok: true, path: r.path.replace(/\//g, "\\") });
     }
     if (url.pathname === "/api/agents") {
       // The agent registry (keyless by design: opencode.json holds the keys, this file never does).

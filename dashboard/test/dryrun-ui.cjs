@@ -60,7 +60,8 @@ function startEnv() {
     const p = await browser.newPage({ viewport: { width: 1400, height: 1000 } });
     const errs = [];
     p.on('pageerror', (e) => errs.push(e.message));
-    p.on('console', (m) => { if (m.type() === 'error') errs.push('console: ' + m.text()); });
+    // The new project checks are refused on purpose (400): the browser logs those, they are not page errors.
+    p.on('console', (m) => { if (m.type() === 'error' && !/\/api\/projects\/new$/.test(m.location()?.url ?? '')) errs.push('console: ' + m.text()); });
     await p.goto(`${DASH}/#queue`);
     await p.waitForTimeout(3000);
 
@@ -262,6 +263,35 @@ function startEnv() {
     await p.click('#at-submit'); await p.waitForTimeout(800);
     expect('classic feature body', bodies[2], JSON.stringify({ dir: v, text: 'Add a pause key.', kind: 'feature', priority: 'normal', model: m2, plan: '', images: [] }));
     await p.unroute('**/api/queue/add');
+
+    // New project (plan 2026-12-12-new-project-button): name, a folder that follows it until edited, Create.
+    await p.keyboard.press('Escape'); await p.waitForTimeout(300);
+    await p.locator('[data-addtask]').first().click(); await p.waitForTimeout(800);
+    expect('new project: panel hidden at first', String(await p.locator('#at-np').isVisible()), 'false');
+    await p.click('#at-newp'); await p.waitForTimeout(200);
+    await p.fill('#np-name', 'Café Racer 2!');
+    expect('new project: folder follows the name', await p.locator('#np-folder').inputValue(), 'cafe-racer-2');
+    await shot('new-project', p.locator('#addtask'));
+    expect('new project: path preview', (await p.locator('#np-path').textContent()).endsWith('cafe-racer-2'), true);
+    await p.fill('#np-folder', 'my-racer');
+    await p.fill('#np-name', 'Café Racer Two');
+    expect('new project: an edited folder stops following', await p.locator('#np-folder').inputValue(), 'my-racer');
+    await p.click('#np-create'); await p.waitForTimeout(1000);
+    expect('new project: selected in the form', (await p.locator('#at-dir').inputValue()).replace(/\\/g, '/').endsWith('/my-racer'), true);
+    expect('new project: listed by its name', (await p.locator('#at-dir option:checked').textContent()).startsWith('Café Racer Two'), true);
+    expect('new project: folder made', fs.existsSync(path.join(env.code, 'my-racer')), true);
+    expect('new project: panel closed', String(await p.locator('#at-np').isVisible()), 'false');
+    await p.click('#at-newp'); await p.fill('#np-name', 'Again'); await p.fill('#np-folder', 'my-racer');
+    await p.click('#np-create'); await p.waitForTimeout(800);
+    expect('new project: an existing folder is refused', await p.locator('#np-err').textContent(), 'a folder named my-racer already exists');
+    await p.fill('#np-folder', 'con'); await p.click('#np-create'); await p.waitForTimeout(800);
+    expect('new project: a reserved name is refused', await p.locator('#np-err').textContent(), 'con is a name Windows reserves');
+    await p.fill('#np-folder', ''); await p.fill('#np-name', 'Enter Test'); await p.press('#np-name', 'Enter'); await p.waitForTimeout(1000);
+    expect('new project: Enter creates, the form stays open', fs.existsSync(path.join(env.code, 'enter-test')) && await p.locator('#addtask').isVisible(), true);
+    await p.click('#at-newp'); await p.click('#np-cancel');
+    expect('new project: cancel hides the panel', String(await p.locator('#at-np').isVisible()), 'false');
+    await p.keyboard.press('Escape'); await p.waitForTimeout(300);
+
     const trace = path.join(env.calls, 'trace.jsonl');
     expect('nothing read opencode.json', fs.existsSync(trace) ? fs.readFileSync(trace, 'utf8').trim() : '', '');
     expect('page errors', errs.join(' | ') || 'none', 'none');

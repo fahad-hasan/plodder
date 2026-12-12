@@ -477,6 +477,12 @@
   .fromrow { display: flex; gap: 6px; align-items: center; }
   .fromrow select { flex: 1; min-width: 0; }
   .fromrow .btn2 { padding: 8px 12px; }
+  /* New project (plan 2026-12-12-new-project-button) */
+  .np { margin-top: 10px; padding: 4px 14px 14px; border: 1px solid var(--line); border-radius: 10px; }
+  .np .flabel { margin-top: 12px; }
+  #addtask .np input { width: 100%; font: 14px/1.5 var(--f-ui); color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  #addtask .np input:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
+  .np .row.end { margin-top: 12px; }
   /* Chain task card: one row per step */
   .csteps { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 4px; }
   .cstep { border: 1px solid var(--line-soft); border-radius: 8px; padding: 6px 10px; background: var(--bg); }
@@ -543,7 +549,15 @@
 <dialog id="addtask" aria-labelledby="at-title"><form id="atform" method="dialog">
   <h2 class="dtitle" id="at-title">Add a task</h2>
   <p class="muted small" style="margin:6px 0 0">It starts when the stack has been idle for 1 minute and nothing else is running.</p>
-  <label class="flabel" for="at-dir">Project</label><select id="at-dir" name="dir"></select>
+  <label class="flabel" for="at-dir">Project</label>
+  <div class="fromrow"><select id="at-dir" name="dir"></select><button type="button" class="btn2" id="at-newp">New project</button></div>
+  <div class="np" id="at-np" hidden role="group" aria-label="New project">
+    <label class="flabel" for="np-name">Name</label><input id="np-name" type="text" autocomplete="off" maxlength="60" placeholder="Capybara Cove">
+    <label class="flabel" for="np-folder">Folder</label><input id="np-folder" type="text" autocomplete="off" spellcheck="false" maxlength="60" placeholder="capybara-cove" aria-describedby="np-path">
+    <div class="muted small" id="np-path" style="margin-top:6px" aria-live="polite"></div>
+    <div class="problem" id="np-err" role="alert"></div>
+    <div class="row end"><button type="button" class="btn2" id="np-cancel">Cancel</button><button type="button" class="btnp" id="np-create">Create</button></div>
+  </div>
   <label class="flabel" for="at-text" id="at-textlabel">What should happen?</label>
   <textarea id="at-text" name="text" rows="5" placeholder="Describe the bug as you see it, or the change you want."></textarea>
   <label class="flabel" for="at-tpl">Steps</label>
@@ -2071,7 +2085,7 @@ const WARN_TEXT = {
   "Approval is first": "Approval is the first step, so there is nothing to approve yet.",
   "two Approvals in a row": "Two Approvals in a row: the second has nothing new to approve.",
 };
-let agentsReg = null, chainRules = null, folders = null;
+let agentsReg = null, chainRules = null, folders = null, pnames = null;
 async function loadChainBits() {
   if (!agentsReg) { try { const r = await api("/api/agents"); if (r.ok) agentsReg = await r.json(); } catch { /* next time */ } }
   if (!chainRules) { try { chainRules = await import("/chainlogic.js"); } catch { /* next time */ } }
@@ -2088,13 +2102,61 @@ function agentLabel(id) {
 const isCloud = (s) => s.agent !== "approval" && !!agentsReg?.models?.[s.model]?.cloud;
 let atSteps = [], atDrag = null, atOutputs = { dir: null, list: [] };
 
+/** Project folders (the roots' children) and display names, fetched once per page or again after a new project. */
+async function loadFolders(force) {
+  if (force || !folders) { try { folders = await (await api("/api/folders")).json(); } catch { folders = []; } }
+  if (force || !pnames) { try { pnames = await (await api("/api/names")).json(); } catch { pnames = {}; } }
+}
+function fillDirs(pre) {
+  const list = [...new Set([...(folders ?? []), ...repoTree().map((r) => r.path)])].sort((a, b) => a.localeCompare(b));
+  $("#at-dir").innerHTML = (pre ? "" : `<option value="">Choose a project</option>`) + list.map((p) => `<option value="${esc(p)}" ${normDir(p) === normDir(pre) ? "selected" : ""}>${esc(pnames?.[dirName(p)] || dirName(p))}  (${esc(p)})</option>`).join("");
+}
+
+// ---- New project (plan 2026-12-12-new-project-button): a name, a folder that follows it until edited, Create.
+// The server checks the folder; this only suggests one (the same rule as dashboard/newproject.ts slugify).
+const npSlug = (s) => String(s ?? "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60).replace(/-+$/, "");
+let npFollow = true;
+function npShow(on) {
+  $("#at-np").hidden = !on; $("#at-newp").hidden = on;
+  if (!on) return;
+  $("#np-name").value = ""; $("#np-folder").value = ""; $("#np-err").textContent = ""; npFollow = true; npPath();
+  $("#np-name").focus();
+}
+function npPath() {
+  const f = $("#np-folder").value.trim(), root = (folders?.[0] ?? "").replace(/[\\/][^\\/]+$/, "");
+  $("#np-path").textContent = f ? `Creates the empty folder ${root ? root + "\\" : ""}${f}` : "The folder fills in from the name; you can change it.";
+}
+async function npCreate() {
+  const btn = $("#np-create"), name = $("#np-name").value.trim(), folder = $("#np-folder").value.trim();
+  $("#np-err").textContent = "";
+  btn.disabled = true;
+  try {
+    const r = await fetch("/api/projects/new", { method: "POST", headers: { "content-type": "application/json", "x-harness": "1" }, body: JSON.stringify({ name, folder }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { $("#np-err").textContent = j.error ?? `could not create it (${r.status})`; return; }
+    await loadFolders(true);
+    fillDirs(j.path);
+    npShow(false);
+    $("#atform").dispatchEvent(new Event("change"));
+    $("#at-text").focus();
+  } catch { $("#np-err").textContent = "the PC did not answer"; }
+  finally { btn.disabled = false; }
+}
+$("#at-newp").addEventListener("click", () => npShow(true));
+$("#np-cancel").addEventListener("click", () => { npShow(false); $("#at-dir").focus(); });
+$("#np-create").addEventListener("click", npCreate);
+$("#np-name").addEventListener("input", () => { if (npFollow) { $("#np-folder").value = npSlug($("#np-name").value); npPath(); } });
+$("#np-folder").addEventListener("input", () => { npFollow = $("#np-folder").value === ""; npPath(); });
+// Enter in these boxes would submit the add form (method="dialog"): create instead.
+for (const id of ["#np-name", "#np-folder"]) $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); npCreate(); } });
+
 async function openAddTask(dir) {
   if (!nowd?.queue?.canEdit) return;
-  if (!folders) { try { folders = await (await api("/api/folders")).json(); } catch { folders = []; } }
+  await loadFolders(false);
   await loadChainBits();
-  const list = [...new Set([...(folders ?? []), ...repoTree().map((r) => r.path)])].sort((a, b) => a.localeCompare(b));
   const pre = dir || (selected?.startsWith("dir:") ? repoOf(selected.slice(4)).path : selected?.includes("|") ? repoOf(runs.find((r) => key(r) === selected)?.dir ?? "").path : "");
-  $("#at-dir").innerHTML = (pre ? "" : `<option value="">Choose a project</option>`) + list.map((p) => `<option value="${esc(p)}" ${normDir(p) === normDir(pre) ? "selected" : ""}>${esc(dirName(p))}  (${esc(p)})</option>`).join("");
+  fillDirs(pre);
+  npShow(false);
   $("#at-tpl").innerHTML = `<optgroup label="Chains of steps">${TEMPLATES.map(([k, name]) => `<option value="${k}" ${k === "change" ? "selected" : ""}>${esc(name)}</option>`).join("")}</optgroup>`
     + `<optgroup label="Classic (the old task kinds)">${CLASSIC.map(([k, name]) => `<option value="classic:${k}">Classic: ${esc(name)}</option>`).join("")}</optgroup>`;
   planListFor = "";
