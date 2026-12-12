@@ -4,7 +4,7 @@
 #     images: [<png/jpg paths>], specs: [<request / plan files from the queue's build of this project>] }
 # Steps: snapshot the project to <dir>.before-fix; pack it (spec, the builder's last answer, npm test, own source);
 # run the judge agent on the pack (skipped for "none"); merge the operator's findings (first) with the judge's; run a
-# fresh code-agent session on the findings, with the operator's images attached; write queue\jobs\<job>.report.md.
+# fresh coder-local session on the findings, with the operator's images attached; write queue\jobs\<job>.report.md.
 # Output goes to the job log. Exit 0 when the fix session ran (or there was nothing to fix), 1 on a failure.
 param([Parameter(Mandatory)][string]$Job)
 $ErrorActionPreference = 'Continue'   # not Stop: Windows PowerShell turns a native tool's stderr into errors
@@ -36,10 +36,10 @@ robocopy $Dir $snap /E /XD node_modules .git /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { Say "snapshot failed (robocopy $LASTEXITCODE)"; exit 1 }
 Say "snapshot: $snap"
 
-# 2. Judge (Cloud = cloud-judge on MiniMax M4, Local = local-judge on the live coder).
+# 2. Judge (Cloud = judge-minimax on MiniMax M4, Local = judge-local on the live coder).
 $judgeText = ''; $judgeLabel = ''
 if ($judge -ne 'none') {
-    $agent = if ($judge -eq 'cloud') { 'cloud-judge' } else { 'local-judge' }
+    $agent = if ($judge -eq 'cloud') { 'judge-minimax' } else { 'judge-local' }
     $judgeLabel = if ($judge -eq 'cloud') { 'Cloud judge (MiniMax M4)' } else { 'Local judge (live coder)' }
     $spec = @($a.specs | Where-Object { $_ -and (Test-Path $_) })
     if (-not $spec.Count) {
@@ -91,15 +91,15 @@ if (-not $parts.Count) {
     Utf8 (Join-Path $Jobs "$Job.report.md") $report.ToString(); exit 0
 }
 
-# 4. Fix: a fresh code-agent session. The findings go in an attached file (no quoting through the command line).
+# 4. Fix: a fresh coder-local session. The findings go in an attached file (no quoting through the command line).
 $findings = Join-Path $Jobs "$Job.findings.md"
 $req = "The problems below were found in this project. For each one: check it in the code; if it is real, fix it; if you cannot confirm it, leave the code alone. Keep the project's tests passing and run them at the end. End with one line per problem: fixed, not a bug (why), or not fixed (why)."
 if ($images.Count) { $req += " The attached images are the operator's screenshots of the problems." }
 Utf8 $findings ($req + "`n`n" + ($parts -join "`n`n") + "`n")
 $out = Join-Path $Jobs "$Job.fix.jsonl"
-Say "fix: code agent, findings in $(Split-Path $findings -Leaf)"
+Say "fix: coder-local, findings in $(Split-Path $findings -Leaf)"
 Push-Location $Dir
-try { & $OC run --agent code --format json --title "Judge & Fix: fix $name" -f $findings @imgArgs "Fix the problems listed in the attached findings file, as it says." *> $out } finally { Pop-Location }
+try { & $OC run --agent coder-local --format json --title "Judge & Fix: fix $name" -f $findings @imgArgs "Fix the problems listed in the attached findings file, as it says." *> $out } finally { Pop-Location }
 $code = $LASTEXITCODE
 $sid = SessionOf $out
 $fixText = ''

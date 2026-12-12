@@ -60,6 +60,8 @@ export const handler = (queue: Queue) => async (req: Request): Promise<Response>
     if (p === "/plan") { const md = queue.plan(q("id")); return md == null ? json({ error: "no plan" }, 404) : json({ markdown: md }); }
     if (p === "/plans") return json(queue.plans(q("dir")));
     if (p === "/log") return json({ log: queue.log(q("id")) });
+    if (p === "/outputs") return json(queue.outputs(q("dir")));
+    if (p === "/chain") { const c = queue.chain(q("id")); return c ? json(c) : json({ error: "no such chain" }, 404); }
     return json({ error: "not found" }, 404);
   }
   if (req.method !== "POST") return json({ error: "method" }, 405);
@@ -69,7 +71,8 @@ export const handler = (queue: Queue) => async (req: Request): Promise<Response>
   if (p === "/add") { const t = queue.add(body?.task, String(body?.by ?? "")); if (typeof t === "string") err = t; else { queue.tick(); return json({ ok: true, task: t }); } }
   else if (p === "/cancel") err = await queue.cancel(String(body?.id ?? ""));
   else if (p === "/answer") err = queue.answer(String(body?.id ?? ""), body?.answers ?? {});
-  else if (p === "/approve") err = queue.approve(String(body?.id ?? ""));
+  else if (p === "/approve") err = queue.approve(String(body?.id ?? ""), body?.note);
+  else if (p === "/retry") err = queue.retry(String(body?.id ?? ""));
   else if (p === "/pause") queue.pause(!!body?.paused);
   else return json({ error: "unknown action" }, 404);
   return err ? json({ error: err }, 400) : json({ ok: true });

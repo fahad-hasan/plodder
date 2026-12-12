@@ -7,17 +7,27 @@
 // A task may name a model from queue\models.json (default: the live coder). The queue loads it before the task (a
 // model job: start_llm_remote.ps1 -ConfigPath ... -Restart) and loads the live coder again once nothing is queued.
 // A feature task may also name an existing plan folder: it then skips planning and builds that plan.
+// "chain" (plan 2026-12-12-agent-chains): a list of agent steps snapshotted at add() to
+// <project>\.harness\chains\<id>\chain.json and run by orchestrator\src\chain.ts as one job per launch. The job
+// ends done, failed, stopped or waiting (questions or approval); the queue reads which from the chain's state.json,
+// writes the operator's answers, approval or stop into it, and launches the runner again. A waiting task holds its
+// project (later tasks there wait) but not the queue (chainq.ts).
+// PLODDER_QUEUE_LAUNCH=spawn (dry runs off the PC): jobs run as `bun run` children instead of the scheduled task.
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
+import type { ChainFile, ChainState } from "../orchestrator/src/chain";
+import { withAutoCoders, type Step } from "../orchestrator/src/chainlogic";
+import { chainTaskState, editChainState, nextTask, queueOrder, readOutputs } from "./chainq";
 
-export type Kind = "fix" | "change" | "feature" | "judge-fix";   // judge-fix: Plodder's Judge & Fix (plan 2026-12-12-judge-fix-button)
+export type Kind = "fix" | "change" | "feature" | "judge-fix" | "chain";   // judge-fix: Plodder's Judge & Fix (plan 2026-12-12-judge-fix-button)
 // Kinds and agents lost their old names (plan 2026-12-09-agent-names): tasks saved before then are read as the new ones.
 const OLD_KIND: Record<string, Kind> = { bugfix: "fix", local: "change" };
-const AGENT_OF: Record<Kind, string> = { fix: "fix", change: "code", feature: "planner", "judge-fix": "code" };
+// Agent ids from opencode\agents.json (plan 2026-12-12-agent-chains): the fix and code agents are now the local Coder.
+const AGENT_OF: Record<Kind, string> = { fix: "coder-local", change: "coder-local", feature: "planner", "judge-fix": "coder-local", chain: "" };
 export type Priority = "low" | "normal" | "high";
 export type State = "queued" | "running" | "questions" | "plan_ready" | "done" | "failed" | "cancelled";
-type Stage = "ask" | "continue" | "build" | "run";   // run: unattended, plan on the recommendations and build in one job
+type Stage = "ask" | "continue" | "build" | "run" | "chain";   // run: unattended, plan on the recommendations and build in one job; chain: one chain.ts launch
 
 export interface Task {
   id: string; dir: string; title: string; text: string; kind: Kind; priority: Priority; state: State;
@@ -35,6 +45,10 @@ export interface Task {
   resumed?: number;                 // ... and when it last did (an idle time before this is the old turn)
   judge?: "cloud" | "local" | "none"; // judge-fix: which judge reads the code first ("none": the operator's findings only)
   images?: string[];                // the operator's screenshots, saved in queue\jobs (only their paths in queue.json)
+  chain?: Step[];                   // chain: the steps as added (also in the chain folder's chain.json)
+  continuesFrom?: string;           // chain: the output it starts from (a path in the project's outputs.json)
+  step?: number;                    // chain: the step it waits at or ended at (1-based)
+  sessions?: string[];              // chain: every step's OpenCode sessions, as of the last launch (for cost)
 }
 export interface ModelChoice { id: string; label: string; config: string | null }
 
@@ -44,6 +58,7 @@ export interface QueueDeps {
   opencode: string; authHeader: () => string;
   sessions: () => Promise<any[]>; isBusy: (s: any) => boolean;
   slotBusy: () => boolean;                              // the model is processing a request now
+  timer?: boolean;                                      // false: no tick timer (tests call tick() themselves)
 }
 
 // Feature jobs run the harness: planner, then worker with the harness tools, then the judge. The flag is the only mode
@@ -51,6 +66,8 @@ export interface QueueDeps {
 const V3 = ["--worker", "continuous"];
 const IDLE_MS = 60_000, TICK_MS = 5_000, SESSION_LIMIT_MS = 8 * 60 * 60_000;   // 90 min -> 8 h (operator 2026-12-12: no run deadline by default; a change task outgrew 90 min)
 const BUN = "C:\\Users\\USER\\.local\\bin\\bun.cmd";
+const AGENTS_FILE = join(import.meta.dir, "..", "opencode", "agents.json");   // the agent registry (keyless)
+const spawnLaunch = () => process.env.PLODDER_QUEUE_LAUNCH === "spawn";
 
 export function createQueue(d: QueueDeps) {
   const qDir = join(d.harnessDir, "queue"), jobsDir = join(qDir, "jobs"), file = join(qDir, "queue.json");
@@ -68,8 +85,7 @@ export function createQueue(d: QueueDeps) {
 
   const find = (id: string) => db.tasks.find((t) => t.id === id);
   const touch = (t: Task, patch: Partial<Task>) => { Object.assign(t, patch, { updated: Date.now() }); save(); };
-  const prio = { high: 0, normal: 1, low: 2 } as const;
-  const next = () => db.tasks.filter((t) => t.state === "queued").sort((a, b) => prio[a.priority] - prio[b.priority] || a.created - b.created)[0];
+  const next = () => nextTask(db.tasks);
   const running = () => db.tasks.find((t) => t.state === "running");
 
   /** The project folder, only if it is an existing direct child of a root (no other paths are accepted). */
@@ -113,6 +129,7 @@ export function createQueue(d: QueueDeps) {
   function launch(job: string, spec: unknown): number {
     writeFileSync(join(jobsDir, `${job}.args.json`), JSON.stringify(spec));
     try { require("node:fs").rmSync(join(jobsDir, `${job}.result.json`)); } catch { /* none */ }
+    if (spawnLaunch()) return spawnJob(job, spec);
     const script = join(d.harnessDir, "dashboard", "queue_job.ps1"), pidFile = join(jobsDir, `${job}.pid`);
     try { require("node:fs").rmSync(pidFile); } catch { /* none */ }
     // A scheduled task in the operator's desktop session (as the harness runs are started), not WMI: a WMI child
@@ -133,6 +150,22 @@ export function createQueue(d: QueueDeps) {
     for (let i = 0; i < 80 && !pid; i++) { Bun.sleepSync(250); try { pid = Number(readFileSync(pidFile, "utf8").trim()); } catch { /* not yet */ } }
     if (!pid) throw new Error("the job did not start within 20 s (task PlodderQueueJob)");
     return pid;
+  }
+  /** PLODDER_QUEUE_LAUNCH=spawn: the job as a `bun run` child of this process (cli.ts or chain.ts), logging and writing
+   *  its result as queue_job.ps1 does. No model loads and no PowerShell scripts on this path. */
+  function spawnJob(job: string, spec: any): number {
+    const log = join(jobsDir, `${job}.log`);
+    const done = (exit: number) => writeFileSync(join(jobsDir, `${job}.result.json`), JSON.stringify({ exit, finished: new Date().toISOString() }));
+    if (spec && !Array.isArray(spec) && spec.model !== undefined) { appendFileSync(log, "spawn launch: no model load\n"); done(0); return process.pid; }
+    const src = join(d.harnessDir, "orchestrator", "src");
+    const argv = Array.isArray(spec) ? [join(src, "cli.ts"), ...spec.map(String)] : spec?.script === "chain" ? [join(src, "chain.ts"), String(spec.file)] : null;
+    if (!argv) throw new Error(`the spawn launch cannot run ${JSON.stringify(spec).slice(0, 80)}`);
+    appendFileSync(log, `==== ${new Date().toISOString()} ${argv.join(" ")}\n`);
+    const fd = openSync(log, "a");
+    const p = Bun.spawn([process.execPath, "run", ...argv], { cwd: d.harnessDir, stdout: fd, stderr: fd });
+    closeSync(fd);
+    p.exited.then((code) => { appendFileSync(log, `==== exit ${code}\n`); done(code ?? 1); });
+    return p.pid;
   }
   function startJob(t: Task, stage: Stage, args: unknown) {
     const job = `${t.id}-${stage}`;
@@ -157,10 +190,69 @@ export function createQueue(d: QueueDeps) {
     return { all: sc.scope?.questions ?? [], open: (sc.scope?.questions ?? []).filter((q: any) => !(q.id in answered)) };
   }
 
+  // ---- chains ----
+  const chainDir = (t: Task) => join(t.dir, ".harness", "chains", t.id);
+  const chainState = (t: Task): ChainState | null => { try { return JSON.parse(readFileSync(join(chainDir(t), "state.json"), "utf8").replace(/^\uFEFF/, "")); } catch { return null; } };
+  const registry = (): { agents: { key: string; label: string; models?: Record<string, unknown> }[] } => JSON.parse(readFileSync(AGENTS_FILE, "utf8").replace(/^\uFEFF/, ""));
+
+  /** The steps of a new chain, checked against agents.json; the auto-added Coders only when the request asks for them. */
+  function chainSteps(raw: unknown, autoCoders: boolean): Step[] | string {
+    if (!Array.isArray(raw) || !raw.length) return "a chain needs at least one step";
+    if (raw.length > 20) return "at most 20 steps";
+    const agents = registry().agents, steps: Step[] = [];
+    for (const [i, s] of raw.entries()) {
+      if (s?.agent === "approval") { steps.push({ agent: "approval" }); continue; }
+      const a = agents.find((x) => x.key === s?.agent);
+      if (!a) return `step ${i + 1}: unknown agent ${String(s?.agent)}`;
+      if (typeof s?.model !== "string" || !Object.hasOwn(a.models ?? {}, s.model)) return `step ${i + 1}: ${a.label} has no ${String(s?.model)} model`;
+      steps.push({ agent: a.key, model: s.model } as Step);
+    }
+    return autoCoders ? withAutoCoders(steps) : steps;
+  }
+
+  /** The Planner's open questions at a chain's step: the ones its scope.json has no answer for yet. */
+  function chainQuestions(t: Task, step: number): NonNullable<Task["questions"]> {
+    try {
+      const sc = JSON.parse(readFileSync(join(chainDir(t), `${step}-planner`, "scope.json"), "utf8").replace(/^\uFEFF/, ""));
+      const all = sc.scope?.questions ?? [], open = all.filter((q: any) => !(q.id in (sc.answers ?? {})));
+      return open.length ? open : all;
+    } catch { return []; }
+  }
+
+  /** Edits the step a chain waits at in its state.json; returns an error for the operator, or null. */
+  function editChain(t: Task, edit: (s: ChainState["steps"][number]) => void): string | null {
+    try {
+      const st = editChainState(join(chainDir(t), "state.json"), (s) => {
+        const cur = s.steps?.[s.step - 1];
+        if (!cur) throw new Error(`the chain has no step ${s.step}`);
+        edit(cur);
+      });
+      return st ? null : "the chain has no state yet";
+    } catch (e: any) { return `could not update the chain: ${String(e?.message ?? e).slice(0, 200)}`; }
+  }
+
+  /** A chain job ended: the chain's state.json says how (chain.ts exits 0 unless the chain failed or crashed). */
+  function chainDone(t: Task, exit: number, tail: string) {
+    const st = chainState(t);
+    const sessions = st?.steps?.flatMap((s) => s?.sessions ?? []) ?? [];
+    const base = { pid: undefined, sessions, ...(st ? { step: st.step } : {}) };
+    if (!st || (exit !== 0 && st.result !== "failed")) return touch(t, { ...base, state: "failed", finished: Date.now(), error: `the chain runner ended without a result (exit ${exit})\n${tail}` });
+    const m = chainTaskState(st);
+    if (m.state === "questions") {
+      const questions = chainQuestions(t, st.step);
+      if (!questions.length) return touch(t, { ...base, state: "failed", finished: Date.now(), error: `${m.stage}, but its scope.json has no questions` });
+      return touch(t, { ...base, state: "questions", questions, result: m.stage });
+    }
+    if (m.state === "plan_ready") return touch(t, { ...base, state: "plan_ready", result: m.stage });
+    if (m.state === "failed") return touch(t, { ...base, state: "failed", finished: Date.now(), error: `${m.stage}\n${tail}` });
+    touch(t, { ...base, state: m.state, finished: Date.now(), result: m.state === "done" ? `chain done (${st.steps.length} steps)` : m.stage });
+  }
+
   /** A feature job ended: move the task to its next state. */
   function jobDone(t: Task, exit: number) {
     const log = (() => { try { return readFileSync(join(jobsDir, `${t.job}.log`), "utf8"); } catch { return ""; } })();
     const tail = log.trim().split(/\r?\n/).slice(-6).join("\n");
+    if (t.kind === "chain") return chainDone(t, exit, tail);
     if (t.kind === "judge-fix") {
       const report = (() => { try { return readFileSync(join(jobsDir, `${t.job}.report.md`), "utf8"); } catch { return ""; } })();
       if (exit !== 0) return touch(t, { state: "failed", pid: undefined, finished: Date.now(), error: `Judge & Fix failed (exit ${exit})\n${tail}`, ...(report ? { result: report } : {}) });
@@ -197,6 +289,8 @@ export function createQueue(d: QueueDeps) {
   }
 
   function dispatch(t: Task) {
+    // A chain: chain.ts runs (or resumes) it from the chain.json written at add().
+    if (t.kind === "chain") return startJob(t, "chain", { script: "chain", file: join(chainDir(t), "chain.json") });
     if (t.kind === "judge-fix") {
       // One job: snapshot, pack, judge, merge with the operator's findings, fix (dashboard\judge_fix.ps1).
       const notes = join(jobsDir, `${t.id}.notes.txt`);
@@ -238,6 +332,7 @@ export function createQueue(d: QueueDeps) {
   /** Harness activity the cheap checks cannot see: scheduled runs, benchmarks, cli.ts processes. Slow (~1 s), so
    *  it runs only when a task is about to start. Returns what is going on, or "" when nothing is. */
   function harnessActivity(): string {
+    if (spawnLaunch()) return "";   // a dry run off the PC: no scheduled tasks to look at
     if (existsSync("D:\\Code\\_utils\\logs\\bench-current.txt")) return "a benchmark config is loaded";
     const ps = `$t = Get-ScheduledTask -TaskName LocalHarnessRun,HarnessReplay,PlanBench -ErrorAction SilentlyContinue | Where-Object State -eq 'Running' | ForEach-Object TaskName; $p = Get-CimInstance Win32_Process -Filter "Name='bun.exe'" | Where-Object { $_.CommandLine -match 'cli\\.ts' -and $_.CommandLine -notmatch 'queue_job' } | Select-Object -First 1; (@($t) + @($(if ($p) { 'cli.ts process' }))) -join ', '`;
     const out = Bun.spawnSync(["powershell.exe", "-NoProfile", "-Command", ps], { stdout: "pipe" });
@@ -270,7 +365,7 @@ export function createQueue(d: QueueDeps) {
       }
       // follow the running task
       const r = running();
-      if (r?.kind === "feature" || r?.kind === "judge-fix") {
+      if (r?.kind === "feature" || r?.kind === "judge-fix" || r?.kind === "chain") {
         const res = join(jobsDir, `${r.job}.result.json`);
         if (existsSync(res)) { const x = JSON.parse(readFileSync(res, "utf8").replace(/^\uFEFF/, "")); jobDone(r, Number(x.exit ?? 1)); }
         else if (!alive(r.pid) && now - (r.updated ?? 0) > 30_000) touch(r, { state: "failed", finished: now, pid: undefined, error: "the job stopped without a result (killed or the PC restarted)" });
@@ -321,11 +416,11 @@ export function createQueue(d: QueueDeps) {
       status = `queue error: ${String(e?.message ?? e).slice(0, 160)}`;
     } finally { checking = false; }
   }
-  setInterval(tick, TICK_MS);
+  if (d.timer !== false) setInterval(tick, TICK_MS);
 
   return {
     view() {
-      const order = db.tasks.filter((t) => t.state === "queued").sort((a, b) => prio[a.priority] - prio[b.priority] || a.created - b.created).map((t) => t.id);
+      const order = queueOrder(db.tasks).map((t) => t.id);   // held tasks (an earlier task in the project waits) last
       const recent = Date.now() - 7 * 86400_000;
       return { paused: db.paused, status, idleSince, order, models: models().map(({ id, label }) => ({ id, label })), loaded: db.loaded ?? "default", loading: db.modelJob?.target ?? null, tasks: db.tasks.filter((t) => !["done", "failed", "cancelled"].includes(t.state) || (t.finished ?? t.updated) > recent).sort((a, b) => b.created - a.created) };
     },
@@ -334,9 +429,21 @@ export function createQueue(d: QueueDeps) {
       if (!dir) return "unknown project folder";
       if (typeof body?.text !== "string") return "describe the task (text must be a string)";
       const text = body.text.replace(/\r\n/g, "\n").trim().slice(0, 20_000);
-      const kind = (["fix", "change", "feature", "judge-fix"] as const).find((k) => k === (OLD_KIND[body?.kind] ?? body?.kind));
+      const kind = (["fix", "change", "feature", "judge-fix", "chain"] as const).find((k) => k === (OLD_KIND[body?.kind] ?? body?.kind));
       if (!kind) return "unknown kind";
-      if (text.length < 5 && kind !== "judge-fix") return "describe the task";
+      if (text.length < 5 && kind !== "judge-fix" && kind !== "chain") return "describe the task";   // a chain only warns (the add form)
+      let chain: Step[] | undefined, continuesFrom: string | undefined;
+      if (kind === "chain") {
+        const steps = chainSteps(body?.steps, body?.autoCoders === true);
+        if (typeof steps === "string") return steps;
+        chain = steps;
+        if (body?.continuesFrom) {
+          const want = String(body.continuesFrom);
+          const o = readOutputs(dir).find((x) => x.id === want || resolve(x.path) === resolve(want));
+          if (!o) return "continues from an unknown output";
+          continuesFrom = o.path;
+        }
+      }
       // Judge & Fix: the judge to use, the operator's findings (optional unless there is no judge), screenshots.
       const judge = kind === "judge-fix" ? (["cloud", "local", "none"] as const).find((j) => j === body?.judge) : undefined;
       if (kind === "judge-fix" && !judge) return "pick a judge: cloud, local or none";
@@ -363,21 +470,32 @@ export function createQueue(d: QueueDeps) {
         plan = pd;
       }
       const auto = kind === "feature" && body?.auto === true && !plan ? true : undefined;
-      const first = kind === "judge-fix" ? `Judge & Fix (${judge}): ${text.split("\n")[0] || basename(dir)}` : text.split("\n")[0];
+      const labels = () => { const ag = registry().agents; return chain!.map((s) => (s.agent === "approval" ? "Approval" : ag.find((a) => a.key === s.agent)!.label)).join(" > "); };
+      const first = kind === "judge-fix" ? `Judge & Fix (${judge}): ${text.split("\n")[0] || basename(dir)}` : kind === "chain" && !text ? `${labels()}: ${basename(dir)}` : text.split("\n")[0];
       const t: Task = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), dir, text, kind, priority, state: "queued",
         title: first.length > 80 ? first.slice(0, 77) + "..." : first, created: Date.now(), updated: Date.now(), by,
-        ...(model && kind !== "judge-fix" ? { model } : {}), ...(judge ? { judge } : {}), ...(kind === "feature" ? { stage: (plan ? "build" : auto ? "run" : "ask") as Stage, ...(auto ? { auto } : {}), ...(plan ? { plan, planDir: plan } : {}) } : {}) };
+        ...(model && kind !== "judge-fix" ? { model } : {}), ...(judge ? { judge } : {}), ...(kind === "feature" ? { stage: (plan ? "build" : auto ? "run" : "ask") as Stage, ...(auto ? { auto } : {}), ...(plan ? { plan, planDir: plan } : {}) } : {}),
+        ...(chain ? { chain, ...(continuesFrom ? { continuesFrom } : {}) } : {}) };
       if (imgs.length) t.images = imgs.map((im, i) => { const f = join(jobsDir, `${t.id}.img-${i + 1}.${im.ext}`); writeFileSync(f, im.data); return f; });
+      if (chain) {
+        // The snapshot chain.ts runs: editing a template later never changes this chain.
+        const cf: ChainFile = { task: t.id, dir, request: text, images: t.images ?? [], ...(continuesFrom ? { input: continuesFrom } : {}), steps: chain };
+        mkdirSync(chainDir(t), { recursive: true });
+        writeFileSync(join(chainDir(t), "chain.json"), JSON.stringify(cf, null, 1));
+      }
       db.tasks.push(t); save(); return t;
     },
     async cancel(id: string): Promise<string | null> {
       const t = find(id);
       if (!t) return "no such task";
       if (["done", "failed", "cancelled"].includes(t.state)) return "already finished";
+      // A chain is stopped in its state too, so the runner (still running, or relaunched) ends it "stopped".
+      if (t.kind === "chain") try { editChainState(join(chainDir(t), "state.json"), (s) => { s.stopped = true; }); } catch { /* unreadable: the kill below still ends it */ }
       if (t.state === "running") {
         if (t.session) await oc("POST", `/api/session/${t.session}/interrupt`, {}).catch(() => {});
         if (t.pid) {
-          Bun.spawnSync(["taskkill", "/PID", String(t.pid), "/T", "/F"]);
+          if (spawnLaunch()) { try { process.kill(t.pid); } catch { /* gone */ } }
+          else Bun.spawnSync(["taskkill", "/PID", String(t.pid), "/T", "/F"]);
           // the harness's own sessions in that folder keep generating unless interrupted
           for (const s of (await d.sessions()).filter((s) => d.isBusy(s) && (s.location?.directory ?? s.directory ?? "").toLowerCase() === t.dir.toLowerCase()))
             await oc("POST", `/api/session/${s.id}/interrupt`, {}).catch(() => {});
@@ -389,6 +507,15 @@ export function createQueue(d: QueueDeps) {
     answer(id: string, given: any): string | null {
       const t = find(id);
       if (!t || t.state !== "questions") return "the task is not waiting for answers";
+      if (t.kind === "chain") {
+        // One answers object per question round, on the step the chain waits at; unanswered ones take the recommendation.
+        const round: Record<string, string> = {};
+        for (const q of t.questions ?? []) round[q.id] = String(given?.[q.id] ?? "").trim().slice(0, 2000) || q.recommended;
+        const err = editChain(t, (s) => { (s.answers ??= []).push(round); });
+        if (err) return err;
+        touch(t, { state: "queued", questions: undefined });
+        return null;
+      }
       const answers: Record<string, string> = { ...(t.answers ?? {}) };
       for (const q of t.questions ?? []) {
         const a = String(given?.[q.id] ?? "").trim().slice(0, 2000);
@@ -397,14 +524,48 @@ export function createQueue(d: QueueDeps) {
       touch(t, { state: "queued", stage: "continue", answers, questions: undefined });
       return null;
     },
-    approve(id: string): string | null {
+    /** Approves a plan (feature) or the Approval step a chain waits at, with an optional note for the next step. */
+    approve(id: string, note?: unknown): string | null {
       const t = find(id);
       if (!t || t.state !== "plan_ready") return "the task has no plan waiting for approval";
+      if (t.kind === "chain") {
+        const n = typeof note === "string" ? note.replace(/\r\n/g, "\n").trim().slice(0, 2000) : "";
+        const err = editChain(t, (s) => { s.approved = true; if (n) s.note = n; });
+        if (err) return err;
+        touch(t, { state: "queued" });
+        return null;
+      }
       touch(t, { state: "queued", stage: "build" });
       return null;
     },
+    /** A failed chain runs again: chain.ts resumes at the failed step from its state.json (finished steps never rerun). */
+    retry(id: string): string | null {
+      const t = find(id);
+      if (!t || t.kind !== "chain" || t.state !== "failed") return "only a failed chain can be retried";
+      touch(t, { state: "queued", error: undefined, finished: undefined, pid: undefined });
+      return null;
+    },
+    /** A chain task's snapshot and state (null state before its first launch). */
+    chain(id: string): { chain: ChainFile | null; state: ChainState | null } | null {
+      const t = find(id);
+      if (!t || t.kind !== "chain") return null;
+      let chain: ChainFile | null = null;
+      try { chain = JSON.parse(readFileSync(join(chainDir(t), "chain.json"), "utf8")); } catch { /* none */ }
+      return { chain, state: chainState(t) };
+    },
+    /** A project's outputs, newest first (seeded from its plans the first time). */
+    outputs(dirIn: string) {
+      const dir = projectDir(dirIn);
+      return dir ? readOutputs(dir) : [];
+    },
     plan(id: string): string | null {
       const t = find(id);
+      if (t?.kind === "chain") {
+        // A chain waiting at an Approval: the output before it (the newest one so far).
+        const st = chainState(t);
+        const out = st?.steps.slice(0, Math.max(0, st.step - 1)).map((s) => s?.output).filter((p): p is string => !!p && existsSync(p)).at(-1);
+        return out ? readFileSync(out, "utf8") : null;
+      }
       if (!t?.planDir || !existsSync(join(t.planDir, "plan.md"))) return null;
       return readFileSync(join(t.planDir, "plan.md"), "utf8");
     },

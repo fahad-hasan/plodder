@@ -1,0 +1,173 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { chainTaskState, nextTask, readOutputs } from "../../dashboard/chainq";
+import { createQueue, type Task } from "../../dashboard/queue";
+import type { ChainState } from "../src/chain";
+import type { Step } from "../src/chainlogic";
+
+const task = (id: string, dir: string, state: Task["state"], created: number): Task =>
+  ({ id, dir, title: id, text: id, kind: "chain", priority: "normal", state, created, updated: created });
+
+describe("nextTask", () => {
+  test("waiting chain holds its project", () => {
+    const A = task("A", "/p/X", "questions", 1), B = task("B", "/p/X", "queued", 2), C = task("C", "/p/Y", "queued", 3);
+    expect(nextTask([A, B, C])?.id).toBe("C");
+  });
+  test("priority, then oldest; a later waiting task does not hold an earlier one", () => {
+    const A = task("A", "/p/X", "queued", 1), B = task("B", "/p/X", "plan_ready", 2), C = { ...task("C", "/p/Y", "queued", 3), priority: "high" as const };
+    expect(nextTask([A, B, C])?.id).toBe("C");
+    expect(nextTask([A, B])?.id).toBe("A");
+  });
+});
+
+describe("chainTaskState", () => {
+  const st = (result: ChainState["result"], wait?: "questions" | "approval"): ChainState =>
+    ({ step: 2, result, steps: [{ status: "done", sessions: [] }, { status: result === "waiting" ? "waiting" : result === "failed" ? "failed" : "done", sessions: [], wait, error: result === "failed" ? "stuck" : undefined }] });
+  test.each([
+    ["done", undefined, "done"],
+    ["failed", undefined, "failed"],
+    ["stopped", undefined, "cancelled"],
+    ["waiting", "questions", "questions"],
+    ["waiting", "approval", "plan_ready"],
+  ] as const)("%s %s -> %s", (result, wait, want) => {
+    expect(chainTaskState(st(result, wait)).state).toBe(want);
+  });
+  test("the stage names the step", () => {
+    expect(chainTaskState(st("failed")).stage).toBe("failed at step 2: stuck");
+    expect(chainTaskState(st("waiting", "approval")).stage).toBe("approval at step 2");
+  });
+});
+
+let root: string;
+beforeEach(() => { root = mkdtempSync(join(tmpdir(), "chainq-")); });
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+const put = (p: string, s: string) => { mkdirSync(dirname(join(root, p)), { recursive: true }); writeFileSync(join(root, p), s); };
+const readJ = (p: string) => JSON.parse(readFileSync(p, "utf8"));
+
+describe("readOutputs", () => {
+  test("seeds the project's plans as Plan (<date>), newest first", () => {
+    for (const [n, d] of [["queue-a", "2026-12-11"], ["queue-b", "2026-12-12"]]) {
+      put(`.harness/plans/${n}/plan.md`, "# Plan");
+      put(`.harness/plans/${n}/plan.json`, "{}");
+      const t = new Date(`${d}T12:00:00`);
+      utimesSync(join(root, `.harness/plans/${n}/plan.json`), t, t);
+    }
+    put(".harness/plans/no-json/plan.md", "# Plan");
+    const out = readOutputs(root);
+    expect(out.map((o) => o.label)).toEqual(["Plan (2026-12-12)", "Plan (2026-12-11)"]);
+    expect(out[0]).toMatchObject({ kind: "plan", path: join(root, ".harness/plans/queue-b/plan.md") });
+    expect(readJ(join(root, ".harness/outputs.json")).length).toBe(2);   // seeded once, so the runner appends to it
+  });
+  test("an existing list is read as is, newest first", () => {
+    put(".harness/plans/old/plan.md", "# Plan");
+    put(".harness/plans/old/plan.json", "{}");
+    put(".harness/outputs.json", JSON.stringify([{ id: "t-1", label: "Coder changes", at: "2026-12-12T10:00:00Z" }, { id: "t-2", label: "Judge findings", at: "2026-12-12T11:00:00Z" }]));
+    expect(readOutputs(root).map((o) => o.id)).toEqual(["t-2", "t-1"]);
+  });
+  test("no plans and no list: empty, nothing written", () => {
+    expect(readOutputs(root)).toEqual([]);
+    expect(existsSync(join(root, ".harness/outputs.json"))).toBe(false);
+  });
+});
+
+describe("queue: chain tasks", () => {
+  let proj: string, harness: string;
+  beforeEach(() => {
+    proj = join(root, "code", "proj"); harness = join(root, "harness");
+    mkdirSync(proj, { recursive: true }); mkdirSync(join(harness, "queue"), { recursive: true });
+  });
+  const queue = () => createQueue({ harnessDir: harness, roots: [join(root, "code")], opencode: "http://127.0.0.1:1", authHeader: () => "",
+    sessions: async () => [], isBusy: () => false, slotBusy: () => false, timer: false });
+  const seed = (tasks: Partial<Task>[]) => writeFileSync(join(harness, "queue", "queue.json"), JSON.stringify({ paused: false, loaded: null, modelJob: null,
+    tasks: tasks.map((t, i) => ({ id: `t${i}`, dir: proj, title: "x", text: "x", kind: "chain", priority: "normal", state: "queued", created: i, updated: i, ...t })) }));
+  const stateF = (id: string) => join(proj, ".harness", "chains", id, "state.json");
+  const putState = (id: string, s: ChainState) => { mkdirSync(dirname(stateF(id)), { recursive: true }); writeFileSync(stateF(id), JSON.stringify(s)); };
+  const taskOf = (q: ReturnType<typeof queue>, id: string) => q.view().tasks.find((t: Task) => t.id === id)!;
+
+  test("add rejects an unknown agent and a model the agent lacks", () => {
+    const q = queue();
+    expect(q.add({ dir: proj, text: "Build it.", kind: "chain", steps: [{ agent: "wizard", model: "local" }] }, "me")).toBe("step 1: unknown agent wizard");
+    expect(q.add({ dir: proj, text: "Build it.", kind: "chain", steps: [{ agent: "coder", model: "minimax" }] }, "me")).toBe("step 1: Coder has no minimax model");
+    expect(q.add({ dir: proj, text: "Build it.", kind: "chain", steps: [] }, "me")).toBe("a chain needs at least one step");
+  });
+
+  test("add snapshots exactly the steps submitted; auto Coders only when asked", () => {
+    const q = queue();
+    const steps: Step[] = [{ agent: "planner", model: "minimax" }, { agent: "approval" }, { agent: "judge", model: "minimax" }];
+    const t = q.add({ dir: proj, text: "Build a counter.", kind: "chain", steps }, "me") as Task;
+    expect(typeof t).toBe("object");
+    expect(t.chain).toEqual(steps);
+    const cf = readJ(join(proj, ".harness", "chains", t.id, "chain.json"));
+    expect(cf).toMatchObject({ task: t.id, dir: proj, request: "Build a counter.", images: [], steps });
+    const t2 = q.add({ dir: proj, text: "Judge it.", kind: "chain", steps: [{ agent: "judge", model: "minimax" }], autoCoders: true }, "me") as Task;
+    expect(t2.chain).toEqual([{ agent: "judge", model: "minimax" }, { agent: "coder", model: "local" }]);
+  });
+
+  test("add takes continuesFrom from the project's outputs only", () => {
+    put("code/proj/.harness/chains/old/1-judge.md", "NOTES\n- [major] x");
+    const path = join(proj, ".harness/chains/old/1-judge.md");
+    put("code/proj/.harness/outputs.json", JSON.stringify([{ id: "old-1", label: "Judge findings", kind: "findings", task: "old", step: 1, agent: "judge", model: "minimax", at: "x", path }]));
+    const q = queue();
+    const t = q.add({ dir: proj, text: "", kind: "chain", steps: [{ agent: "coder", model: "local" }], continuesFrom: "old-1" }, "me") as Task;
+    expect(t.continuesFrom).toBe(path);
+    expect(readJ(join(proj, ".harness", "chains", t.id, "chain.json")).input).toBe(path);
+    expect(q.add({ dir: proj, text: "x", kind: "chain", steps: [{ agent: "coder", model: "local" }], continuesFrom: "/etc/passwd" }, "me")).toBe("continues from an unknown output");
+  });
+
+  test("a finished job reads the chain state: questions from the planner's scope.json", async () => {
+    seed([{ state: "running", job: "t0-chain", stage: "chain" as any, pid: 1 }]);
+    put("harness/queue/jobs/t0-chain.result.json", JSON.stringify({ exit: 0 }));
+    putState("t0", { step: 1, result: "waiting", steps: [{ status: "waiting", sessions: ["s1"], wait: "questions" }, { status: "pending", sessions: [] }] });
+    put("code/proj/.harness/chains/t0/1-planner/scope.json", JSON.stringify({ scope: { questions: [{ id: "q1", question: "Q1?", options: ["a"], recommended: "a" }, { id: "q2", question: "Q2?", options: ["b"], recommended: "b" }] }, answers: { q1: "a" }, round: 2 }));
+    const q = queue();
+    await q.tick();
+    const t = taskOf(q, "t0");
+    expect(t.state).toBe("questions");
+    expect(t.questions!.map((x) => x.id)).toEqual(["q2"]);
+    expect(t.sessions).toEqual(["s1"]);
+  });
+
+  test("answer pushes one answers round onto the waiting step and requeues", () => {
+    seed([{ state: "questions", step: 1, questions: [{ id: "q1", question: "Q1?", options: ["a", "b"], recommended: "a" }, { id: "q2", question: "Q2?", options: ["c"], recommended: "c" }] }]);
+    putState("t0", { step: 1, result: "waiting", steps: [{ status: "waiting", sessions: [], wait: "questions", answers: [{ q0: "x" }] }] });
+    const q = queue();
+    expect(q.answer("t0", { q1: "b" })).toBeNull();
+    expect(readJ(stateF("t0")).steps[0].answers).toEqual([{ q0: "x" }, { q1: "b", q2: "c" }]);
+    expect(taskOf(q, "t0").state).toBe("queued");
+    expect(q.answer("t0", { q1: "b" })).toBe("the task is not waiting for answers");
+  });
+
+  test("approve sets approved and the note on the waiting step and requeues", () => {
+    seed([{ state: "plan_ready", step: 2 }]);
+    putState("t0", { step: 2, result: "waiting", steps: [{ status: "done", sessions: [] }, { status: "waiting", sessions: [], wait: "approval" }] });
+    const q = queue();
+    expect(q.approve("t0", "skip finding 3")).toBeNull();
+    const s = readJ(stateF("t0"));
+    expect(s.steps[1]).toMatchObject({ approved: true, note: "skip finding 3" });
+    expect(s.steps[0].approved).toBeUndefined();
+    expect(taskOf(q, "t0").state).toBe("queued");
+  });
+
+  test("cancel stops a waiting chain in its state", async () => {
+    seed([{ state: "plan_ready", step: 2 }]);
+    putState("t0", { step: 2, result: "waiting", steps: [{ status: "done", sessions: [] }, { status: "waiting", sessions: [], wait: "approval" }] });
+    const q = queue();
+    expect(await q.cancel("t0")).toBeNull();
+    expect(readJ(stateF("t0")).stopped).toBe(true);
+    expect(taskOf(q, "t0").state).toBe("cancelled");
+  });
+
+  test("retry requeues a failed chain and leaves its state alone", () => {
+    seed([{ state: "failed", error: "failed at step 2: stuck", finished: 5 }, { kind: "change", state: "failed" }]);
+    const s: ChainState = { step: 2, result: "failed", steps: [{ status: "done", sessions: ["a"] }, { status: "failed", sessions: ["b"], error: "stuck" }] };
+    putState("t0", s);
+    const q = queue();
+    expect(q.retry("t0")).toBeNull();
+    expect(taskOf(q, "t0")).toMatchObject({ state: "queued", error: undefined, finished: undefined });
+    expect(readJ(stateF("t0"))).toEqual(s);
+    expect(q.retry("t0")).toBe("only a failed chain can be retried");
+    expect(q.retry("t1")).toBe("only a failed chain can be retried");
+  });
+});
