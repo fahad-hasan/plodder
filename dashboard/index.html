@@ -1951,10 +1951,13 @@ const mins = (m) => m == null ? "" : m < 1 ? "under 1 min" : `${Math.round(m)} m
 /** One row per step: agent, model, status, minutes, findings, cost (cloud steps), output, note, error, its session. */
 function chainRows(t) {
   const c = chainCache[t.id], st = c?.state, costOf = new Map((costCache[t.id]?.sessions ?? []).map((x) => [x.id, x.cost]));
+  // Stop marks the chain, not its step: a step left waiting or running on a stopped chain shows as stopped.
+  const stopped = !!(st?.stopped || st?.result === "stopped") || t.state === "cancelled";
   const rows = chainSteps(t).map((s, i) => {
     const ss = st?.steps?.[i] ?? { status: "pending", sessions: [] }, sess = ss.sessions ?? [];
     let [cls, word] = SSTAT[ss.status] ?? ["s-idle", ss.status];
     if (s.agent === "approval" && (ss.status === "done" || ss.approved)) [cls, word] = ["s-done", "approved"];
+    else if (stopped && ["waiting", "running"].includes(ss.status)) [cls, word] = ["s-idle", "stopped"];
     // Answered or approved but not yet picked up again: the step waits for the queue now, not for you.
     else if (ss.status === "waiting" && !["questions", "plan_ready"].includes(t.state)) [cls, word] = ["s-pending", "resumes next"];
     else if (ss.status === "failed" && t.state === "queued") [cls, word] = ["s-pending", "retries next"];
@@ -1963,7 +1966,7 @@ function chainRows(t) {
     // A running step's minutes are live: chain.ts records when it started (less the minutes earlier launches ran).
     const minutes = ss.status === "running" && ss.started ? Math.max(0, ((nowd?.now ?? Date.now()) - ss.started) / 60_000) : ss.minutes;
     const meta = [mins(minutes), ss.findings != null ? `${ss.findings} finding${ss.findings === 1 ? "" : "s"}` : "", money].filter(Boolean).join(" · ");
-    const now = st && st.step === i + 1 && ["running", "waiting", "failed"].includes(ss.status);
+    const now = !stopped && st && st.step === i + 1 && ["running", "waiting", "failed"].includes(ss.status);
     return `<li class="cstep${now ? " now" : ""}"><div class="row"><span class="sn">${i + 1}</span><b>${esc(stepName(s))}</b>${s.agent === "approval" ? "" : `<span class="kchip">${esc(modelName(s.model))}${isCloud(s) ? " (cloud)" : ""}</span>`}<span class="grow"></span>${meta ? `<span class="small muted">${esc(meta)}</span>` : ""}${pill(cls, word)}${sess.length ? openBtn(sess.at(-1), "Open") : ""}</div>
       ${ss.status === "skipped" ? `<div class="sout">Nothing to fix, so this step was skipped.</div>` : ""}${ss.output ? outDetails(t, i + 1, ss.output) : ""}${s.agent === "approval" && ss.note ? `<div class="sout">Your note: ${esc(ss.note)}</div>` : ""}${ss.error ? `<div class="serr">${esc(ss.error)}</div>` : ""}</li>`;
   }).join("");

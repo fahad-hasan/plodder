@@ -62,7 +62,7 @@ function startEnv() {
   let browser;
   try {
     // Projects (made before the page lists folders) and the Planner's questions for config 2.
-    for (const n of ['ui2', 'ui5', 'ui6', 'ui8']) {
+    for (const n of ['ui2', 'ui5', 'ui6', 'ui8', 'ui9']) {
       fs.mkdirSync(path.join(env.code, n, 'src'), { recursive: true });
       fs.writeFileSync(path.join(env.code, n, 'src', 'app.js'), "console.log('hi')\n");
     }
@@ -248,6 +248,19 @@ function startEnv() {
       const r = await fetch(`${DASH}/api/queue/add`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-harness': '1' }, body: JSON.stringify({ dir: ui8, text: 'Make the title bold.', kind, priority: 'normal', model: 'default', judge: 'cloud' }) });
       expect(`queue refuses kind ${kind}`, `${r.status} ${(await r.json()).error}`, '400 unknown kind');
     }
+
+    // Stop at an Approval: the stopped step reads "stopped", not "resumes next", and loses the current-step mark.
+    await p.keyboard.press('Escape'); await p.waitForTimeout(300);
+    const r9 = await (await fetch(`${DASH}/api/queue/add`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-harness': '1' },
+      body: JSON.stringify({ kind: 'chain', dir: path.join(env.code, 'ui9'), text: 'Plan a tiny thing.', steps: [{ agent: 'planner', model: 'local' }, { agent: 'approval' }] }) })).json();
+    const c9 = `#q-${r9.task.id}`;
+    await waitUntil('ui9 waits at the approval', async () => (await p.locator(`${c9} [data-capprove]`).count()) > 0, 90_000);
+    await p.locator(`${c9} [data-stop]`).first().click(); await p.waitForTimeout(300);
+    await p.locator('#ask button', { hasText: 'Stop' }).click();
+    await waitUntil('ui9 cancelled', async () => (await taskOf('ui9'))?.state === 'cancelled');
+    await waitUntil('ui9 card repainted', async () => (await p.locator(`${c9} .cstep`).count()) === 2 && !(await rows(r9.task.id)).includes('waits'));
+    expect('stopped chain rows', await rows(r9.task.id), 'Planner:done Approval:stopped');
+    expect('stopped chain: no current step mark', String(await p.locator(`${c9} .cstep.now`).count()), '0');
 
     // New project (plan 2026-12-12-new-project-button): name, a folder that follows it until edited, Create.
     await p.keyboard.press('Escape'); await p.waitForTimeout(300);
