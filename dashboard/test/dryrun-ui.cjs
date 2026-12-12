@@ -249,6 +249,19 @@ function startEnv() {
       expect(`queue refuses kind ${kind}`, `${r.status} ${(await r.json()).error}`, '400 unknown kind');
     }
 
+    // The 5 s repaint keeps the scroll position of boxes inside the page (a long prompt, a log), not only the page's.
+    const kept = await p.evaluate(async () => {
+      const box = (n) => `<div class="card"><pre class="scrolltest" style="max-height:80px;overflow:auto">${Array.from({ length: 60 }, (_, i) => `line ${n} ${i}`).join('\n')}</pre></div>`;
+      paint(box(1) + box(2));
+      const [a, b] = document.querySelectorAll('.scrolltest');
+      a.scrollTop = 300; b.scrollTop = 0;
+      paint(box(1) + box(2));
+      const [a2, b2] = document.querySelectorAll('.scrolltest');
+      return `${a2.scrollTop > 250} ${b2.scrollTop}`;
+    });
+    expect('repaint keeps inner scroll', kept, 'true 0');
+    await p.goto(`${DASH}/#queue`); await p.waitForTimeout(2500);
+
     // Stop at an Approval: the stopped step reads "stopped", not "resumes next", and loses the current-step mark.
     await p.keyboard.press('Escape'); await p.waitForTimeout(300);
     const r9 = await (await fetch(`${DASH}/api/queue/add`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-harness': '1' },

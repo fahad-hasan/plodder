@@ -1651,7 +1651,15 @@ function paint(h) {
   const keyOf = (x) => x.dataset.key ?? x.closest(".step")?.querySelector("time")?.textContent + x.closest(".card")?.querySelector(".tid")?.textContent;
   const openDetails = new Set([...document.querySelectorAll("details[open]")].map(keyOf));
   const y = window.scrollY, sy = $(".side")?.scrollTop ?? 0;
-  $("#main").innerHTML = h;
+  // Boxes scrolled inside the page (a long prompt, a log) keep their place: found again by their position in the tree.
+  const main = $("#main"), pathOf = (el) => { const p = []; for (let x = el; x !== main; x = x.parentElement) p.unshift([...x.parentElement.children].indexOf(x)); return p; };
+  const scrolled = [...main.querySelectorAll("*")].filter((x) => x.scrollTop || x.scrollLeft).map((x) => ({ path: pathOf(x), tag: x.tagName, top: x.scrollTop, left: x.scrollLeft }));
+  main.innerHTML = h;
+  for (const s of scrolled) {
+    let el = main;
+    for (const i of s.path) { el = el?.children[i]; if (!el) break; }
+    if (el && el.tagName === s.tag) { el.scrollTop = s.top; el.scrollLeft = s.left; }
+  }
   if ($(".side")) $(".side").scrollTop = sy;
   document.querySelectorAll("details").forEach((x) => { if (openDetails.has(keyOf(x))) x.open = true; });
   window.scrollTo(0, y);
