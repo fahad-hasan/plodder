@@ -23,6 +23,7 @@ export interface Reply {
   write?: Record<string, string>;      // files written into the session's directory (relative paths)
   delayMs?: number;                    // when the turn ends (default 20 ms)
   hang?: boolean;                      // never ends until interrupted
+  cost?: number;                       // cost per assistant message (default COST[model]); 0 = left for the price file
 }
 export interface PromptCall { session: string; title: string; agent: string; key: string; model: string; dir: string; text: string; turn: number; first: string }
 export type Script = (c: PromptCall, fake: FakeOC) => Reply | undefined;
@@ -171,7 +172,7 @@ export class FakeOC {
       const t = this.now(), last = k === n - 1;
       const content = last ? (r.text ? [{ type: "text", text: r.text }] : []) : [{ type: "tool", name: "read", state: { status: "completed", input: { filePath: join(s.dir, "src", "app.js") }, content: "..." }, time: { created: t } }];
       s.messages.push({ id: this.id("msg"), type: "assistant", finish: last ? "stop" : "tool-calls", model: { providerID: s.providerID, id: s.modelID },
-        tokens: { input: 1000, output: 100, reasoning: 20, cache: { read: 500, write: 0 } }, cost: COST[s.model] ?? 0,
+        tokens: { input: 1000, output: 100, reasoning: 20, cache: { read: 500, write: 0 } }, cost: r.cost ?? COST[s.model] ?? 0,
         time: { created: t, firstToken: t, streamed: t, completed: t }, content });
     }
     this.settle(s);

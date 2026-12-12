@@ -7,10 +7,11 @@
 //   cd orchestrator && bun test test/dryrun.test.ts
 
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, readFileSync, rmSync, statSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaultReply } from "./fakeoc";
-import { REPO, startDryRun, type DryRun } from "./dryrun/env";
+import { PRICES, REPO, startDryRun, type DryRun } from "./dryrun/env";
 
 let d: DryRun;
 beforeAll(async () => { d = await startDryRun({ dashboard: true }); }, 60_000);
@@ -41,6 +42,11 @@ async function add(project: string, steps: unknown[], text: string, extra: Recor
   return r.task;
 }
 async function act(path: string, body: unknown) { const r = await d.q(path, body); if (!r.ok) throw new Error(`${path}: ${r.error}`); }
+/** Runs `f` with the queue paused and always unpauses it, so a failure here never leaves the shared queue paused. */
+async function paused<T>(f: () => Promise<T>): Promise<T> {
+  await act("/pause", { paused: true });
+  try { return await f(); } finally { await act("/pause", { paused: false }); }
+}
 const chain = async (id: string): Promise<{ chain: any; state: any }> => d.q(`/chain?id=${id}`);
 const ses = (id: string) => d.fake.sessions.get(id)!;
 const outputs = (project: string): any[] => JSON.parse(readFileSync(join(d.code, project, ".harness", "outputs.json"), "utf8"));
@@ -70,6 +76,7 @@ async function expectOwnSessions(ids: string[], project: string) {
 /** Nothing read opencode.json; every OpenCode call carried the fake service.json's password; every agent id exists. */
 function expectClean() {
   expect(d.jsonl("trace")).toEqual([]);
+  expect(d.jsonl("tracer-errors")).toEqual([]);   // every tracer hook (node:fs and Bun.file) was installed
   expect(statSync(d.decoy).mode & 0o777).toBe(0);
   expect(d.fake.calls.filter((c) => !c.authorized)).toEqual([]);
   expect([...d.fake.sessions.values()].filter((s) => !s.known).map((s) => s.agent)).toEqual([]);
@@ -340,13 +347,13 @@ test("10. Kill chain.ts mid-turn and relaunch [no second prompt for the in-fligh
 test("11. Two tasks in one project, the first waiting at Approval, plus one in another project", async () => {
   d.project("c11a");
   d.project("c11b");
-  await act("/pause", { paused: true });
-  const a = await add("c11a", [S("coder"), APPROVAL, S("coder")], "First change in A.");
-  await Bun.sleep(10);
-  const b = await add("c11a", [S("coder")], "Second change in A.");
-  await Bun.sleep(10);
-  const c = await add("c11b", [S("coder")], "A change in B.");
-  await act("/pause", { paused: false });
+  const [a, b, c] = await paused(async () => {
+    const a = await add("c11a", [S("coder"), APPROVAL, S("coder")], "First change in A.");
+    await Bun.sleep(10);
+    const b = await add("c11a", [S("coder")], "Second change in A.");
+    await Bun.sleep(10);
+    return [a, b, await add("c11b", [S("coder")], "A change in B.")];
+  });
   expect((await waitTask(a.id, isState("plan_ready", "failed", "done"), "A's approval")).state).toBe("plan_ready");
   expect((await waitTask(c.id, isState("done", "failed"), "C done")).state).toBe("done");
   // B is held behind A's approval: still queued, nothing ran in it
@@ -398,11 +405,12 @@ test("13. The carried-forward input file is deleted before the run [step 1 faile
   mkdirSync(pd, { recursive: true });
   writeFileSync(join(pd, "plan.json"), JSON.stringify({ summary: "Old", requirements: [], tasks: [] }));
   writeFileSync(join(pd, "plan.md"), "# Old\n");
-  await act("/pause", { paused: true });
-  const t = await add("c13", [S("coder")], "Build on the old plan.", { continuesFrom: "plan-p1" });
+  const t = await paused(async () => {
+    const t = await add("c13", [S("coder")], "Build on the old plan.", { continuesFrom: "plan-p1" });
+    rmSync(join(pd, "plan.md"));
+    return t;
+  });
   expect(t.continuesFrom).toBe(join(pd, "plan.md"));
-  rmSync(join(pd, "plan.md"));
-  await act("/pause", { paused: false });
   const f = await waitTask(t.id, isState("failed", "done"), "the failure");
   expect(f.state).toBe("failed");
   expect(f.error).toContain(`failed at step 1: input file not found: ${join(pd, "plan.md")}`);
@@ -460,6 +468,74 @@ test("15. Cloud steps [model per session from the agent id; /api/chain-cost sums
   }
   expectClean();
 }, T);
+
+test("16. A cloud session whose messages cost 0 [/api/chain-cost prices its tokens from the dashboard's price file]", async () => {
+  // OpenRouter messages can arrive with cost 0; server.ts parseSteps then prices tokens x the model's cost from its
+  // configured opencode.json. Here that is the dry run's prices-oc.json (PRICES), never the real file.
+  const dir = d.project("c16");
+  d.fake.script = (c, f) => (c.dir === dir && c.agent === "research-minimax" ? { ...defaultReply(c, f), cost: 0 } : undefined);
+  try {
+    const t = await add("c16", [S("research", "minimax")], "What does the scoring do?");
+    const end = await waitTask(t.id, isState("done", "failed"), "done");
+    expect(end.state).toBe("done");
+    await expectAgents(t.id, "c16", ["research-minimax"]);
+    const id = end.sessions[0], s = ses(id);
+    expect(`${s.providerID}/${s.modelID}`).toBe("openrouter/minimax-m4-low");
+    expect(d.fake.costOf(id)).toBe(0);
+    // tokens x price per message (USD per million), as parseSteps: input, cache read, cache write, output + reasoning
+    const p = PRICES.provider.openrouter.models["minimax-m4-low"].cost;
+    const msgs = s.messages.filter((m: any) => m.type === "assistant") as any[];
+    const want = msgs.reduce((a, m) => a + (m.tokens.input * p.input + m.tokens.cache.read * p.cache_read + m.tokens.cache.write * p.input + (m.tokens.output + m.tokens.reasoning) * p.output) / 1e6, 0);
+    expect(msgs.length).toBe(2);
+    expect(want).toBeGreaterThan(0);
+    const base = `http://127.0.0.1:${d.dashPort}`;
+    let cost: any;
+    const until = Date.now() + 40_000;
+    while (Date.now() < until) {
+      const r = await fetch(`${base}/api/chain-cost?id=${t.id}`);
+      if (r.ok) { cost = await r.json(); if (cost.cost > 0) break; }
+      await Bun.sleep(500);
+    }
+    expect(cost?.cost).toBeCloseTo(want, 12);
+    expect(cost.sessions).toHaveLength(1);
+    const page: any = await (await fetch(`${base}/api/session?id=${id}`)).json();
+    expect(page.cloud?.cost).toBeCloseTo(want, 12);
+  } finally { d.fake.script = undefined; }
+  expectClean();
+}, T);
+
+test("no product source names opencode.json, outside comments (except server.ts's configured price file)", () => {
+  // The tracer sees node:fs and Bun.file at run time; this check covers any read path at all, run or not. The one
+  // allowed mention is server.ts's default `opencodeJson` (prices for cloud cost, a dashboard.json setting): in the
+  // dry run it points at <tmp>/prices-oc.json, so the real file is never read there either.
+  const ALLOWED = 'opencodeJson: join(homedir(), ".config", "opencode", "opencode.json")';
+  const files = [...new Bun.Glob("orchestrator/src/**/*.ts").scanSync(REPO), ...new Bun.Glob("dashboard/*.ts").scanSync(REPO)];
+  expect(files.length).toBeGreaterThan(20);
+  const found: string[] = [];
+  for (const f of files) {
+    // Line comments first (a `//` at a line start or after a space, so URLs stay), then block comments (blanked, so
+    // line numbers hold); the other order would let `plan/*.md` in a line comment open a "block comment".
+    const code = readFileSync(join(REPO, f), "utf8").split("\n").map((l) => l.replace(/(^|\s)\/\/.*$/, "$1")).join("\n")
+      .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
+    code.split("\n").forEach((bare, i) => {
+      if (!/opencode\.json/i.test(bare)) return;
+      if (f === "dashboard/server.ts" && bare.includes(ALLOWED)) return;
+      found.push(`${f}:${i + 1}: ${bare.trim()}`);
+    });
+  }
+  expect(found).toEqual([]);
+});
+
+test("a setup that fails partway stops what it started and removes its temp folder", async () => {
+  const before = new Set(readdirSync(tmpdir()).filter((n) => n.startsWith("plodder-dryrun-")));
+  let msg = "";
+  try { await startDryRun({ failAt: "queue" }); } catch (e: any) { msg = String(e?.message); }
+  const tmp = /\((\/[^)]+)\)/.exec(msg)?.[1] ?? "";
+  expect(msg).toContain("setup failed on purpose");
+  expect(existsSync(tmp)).toBe(false);
+  expect(readdirSync(tmpdir()).filter((n) => n.startsWith("plodder-dryrun-") && !before.has(n))).toEqual([]);
+  expect(Bun.spawnSync(["pgrep", "-f", tmp], { stdout: "pipe" }).stdout.toString().trim()).toBe("");
+}, 30_000);
 
 test("the dry run touched nothing outside its temp folder", () => {
   expect(existsSync(join(REPO, "dashboard", "dashboard.json"))).toBe(false);

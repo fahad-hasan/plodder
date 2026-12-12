@@ -30,7 +30,7 @@ export interface DryRun {
   q(path: string, body?: unknown): Promise<any>;
   project(name: string, files?: Record<string, string>): string;
   fixture(project: string, fx: unknown): void;
-  jsonl(name: "cli" | "ps" | "trace"): any[];
+  jsonl(name: "cli" | "ps" | "trace" | "tracer-errors"): any[];
   stop(): Promise<void>;
 }
 
@@ -50,74 +50,88 @@ async function until<T>(what: string, f: () => T | undefined | Promise<T | undef
   throw new Error(`timed out waiting for ${what}`);
 }
 
-export async function startDryRun(o: { dashboard?: boolean } = {}): Promise<DryRun> {
+/** The dashboard's price file in the dry run (its `opencodeJson`; the real opencode.json is never used): USD per
+ *  million tokens, for messages that arrive with cost 0 (server.ts parseSteps prices them from tokens). */
+export const PRICES = { provider: { openrouter: { models: { "minimax-m4-low": { name: "MiniMax M4 (low)", cost: { input: 0.5, output: 2, cache_read: 0.125 } } } } } };
+
+export async function startDryRun(o: { dashboard?: boolean; failAt?: "queue" } = {}): Promise<DryRun> {
   const tmp = realpathSync(mkdtempSync(join(tmpdir(), "plodder-dryrun-")));
   const home = join(tmp, "home"), harness = join(tmp, "harness"), code = join(tmp, "code"), calls = join(tmp, "calls"), fixtures = join(tmp, "fixtures"), bin = join(tmp, "bin"), logs = join(tmp, "logs");
-  for (const d of [join(home, ".config", "opencode"), harness, code, calls, fixtures, bin, logs]) mkdirSync(d, { recursive: true });
-  const password = `dryrun-${Math.random().toString(36).slice(2)}`;
-  writeFileSync(join(home, ".config", "opencode", "service.json"), JSON.stringify({ password }));
-  // The decoy: what a real opencode.json looks like, unreadable. Any open of it throws EACCES.
   const decoy = join(home, ".config", "opencode", "opencode.json");
-  writeFileSync(decoy, JSON.stringify({ provider: { openrouter: { options: { apiKey: "sk-or-DECOY-never-read" } } } }));
-  chmodSync(decoy, 0o000);
-  writeFileSync(join(bin, "powershell.exe"), `#!/bin/sh\ncase " $* " in *" -File "*) exit 0;; esac\nexec "${BUN}" run "${join(HERE, "fakeps.ts")}" "$@"\n`);
-  writeFileSync(join(bin, "tailscale"), "#!/bin/sh\nexit 1\n");
-  chmodSync(join(bin, "powershell.exe"), 0o755);
-  chmodSync(join(bin, "tailscale"), 0o755);
-  symlinkSync(join(REPO, "orchestrator"), join(harness, "orchestrator"));
-  symlinkSync(join(REPO, "opencode"), join(harness, "opencode"));
-
-  const fake = startFakeOC({ password });
-  const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/^(OPENCODE_|HARNESS_|PLODDER_|BUN_OPTIONS$)/.test(k)) env[k] = v;
-  Object.assign(env, {
-    HOME: home, PATH: `${bin}:${process.env.PATH ?? ""}`, OPENCODE_URL: fake.url, HARNESS_CHAIN_CLI: join(HERE, "fakecli.ts"),
-    PLODDER_QUEUE_LAUNCH: "spawn", BUN_OPTIONS: `--preload=${join(HERE, "tracer.ts")}`, DRYRUN_DIR: tmp,
-  });
-
+  const password = `dryrun-${Math.random().toString(36).slice(2)}`;
   const procs: ReturnType<typeof Bun.spawn>[] = [];
-  const qlog = join(logs, "queuehost.log");
-  procs.push(Bun.spawn([BUN, "run", join(HERE, "queuehost.ts"), harness, code, fake.url, password], { env, cwd: harness, stdout: Bun.file(qlog), stderr: Bun.file(join(logs, "queuehost.err")) }));
-  const queuePort = await until("the queue service", () => { const m = /\{"port":(\d+)\}/.exec(existsSync(qlog) ? readFileSync(qlog, "utf8") : ""); return m ? Number(m[1]) : undefined; });
+  let fake: FakeOC | undefined, stopping: Promise<void> | undefined;
+  const stop = () => (stopping ??= stopAll());
 
-  let dashPort: number | undefined;
-  if (o.dashboard) {
-    const dash = join(harness, "dashboard");
-    cpSync(join(REPO, "dashboard"), dash, { recursive: true, filter: (src) => !/[\\/](cache|test|dashboard\.json)$/.test(src) });
-    dashPort = await freePort();
-    writeFileSync(join(dash, "dashboard.json"), JSON.stringify({ port: dashPort, roots: [code], opencode: fake.url, modelServer: "http://127.0.0.1:1", queuePort,
-      keyDir: join(tmp, "nokeys"), stackJson: join(tmp, "none.json"), serverLog: join(tmp, "none.log"), opencodeJson: join(tmp, "none-oc.json"), openrouterKey: join(tmp, "none.key") }));
-    procs.push(Bun.spawn([BUN, "run", join(dash, "server.ts")], { env, cwd: dash, stdout: Bun.file(join(logs, "server.log")), stderr: Bun.file(join(logs, "server.err")) }));
-    await until("the dashboard", async () => (await fetch(`http://127.0.0.1:${dashPort}/api/agents`)).ok || undefined);
-  }
-
-  const q = async (path: string, body?: unknown) => {
-    const r = await fetch(`http://127.0.0.1:${queuePort}${path}`, body === undefined ? {} : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-    return r.json();
-  };
-  let stopping: Promise<void> | undefined;
-  return {
-    tmp, home, harness, code, calls, fixtures, decoy, fake, password, queuePort, dashPort, env, q,
-    project(name, files = { "src/app.js": "console.log('hi')\n", "README.md": "# app\n" }) {
-      const d = join(code, name);
-      for (const [rel, text] of Object.entries(files)) { mkdirSync(join(d, rel, ".."), { recursive: true }); writeFileSync(join(d, rel), text); }
-      mkdirSync(d, { recursive: true });
-      return d;
-    },
-    fixture(project, fx) { writeFileSync(join(fixtures, `${project}.json`), JSON.stringify(fx)); },
-    jsonl(name) { const f = join(calls, `${name}.jsonl`); return existsSync(f) ? readFileSync(f, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []; },
-    stop() { return (stopping ??= stopAll()); },
-  };
   async function stopAll() {
     for (const p of procs) p.kill();
     await Promise.all(procs.map((p) => p.exited));
     // Jobs the queue started (chain.ts, fakecli.ts, powershell.exe) carry the temp folder in their command line.
     const out = Bun.spawnSync(["pgrep", "-f", tmp], { stdout: "pipe" }).stdout.toString().trim().split("\n").map(Number).filter((n) => n && n !== process.pid);
     for (const pid of out) { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } }
-    fake.stop();
-    chmodSync(decoy, 0o600);
+    fake?.stop();
+    if (existsSync(decoy)) chmodSync(decoy, 0o600);
     if (!process.env.DRYRUN_KEEP) rmSync(tmp, { recursive: true, force: true });
     else appendFileSync(join(logs, "kept.txt"), `kept ${new Date().toISOString()}\n`);
+  }
+
+  // A setup that fails partway stops what it started and removes the temp folder, so beforeAll fails cleanly.
+  try {
+    for (const d of [join(home, ".config", "opencode"), harness, code, calls, fixtures, bin, logs]) mkdirSync(d, { recursive: true });
+    writeFileSync(join(home, ".config", "opencode", "service.json"), JSON.stringify({ password }));
+    // The decoy: what a real opencode.json looks like, unreadable. Any open of it throws EACCES.
+    writeFileSync(decoy, JSON.stringify({ provider: { openrouter: { options: { apiKey: "sk-or-DECOY-never-read" } } } }));
+    chmodSync(decoy, 0o000);
+    writeFileSync(join(bin, "powershell.exe"), `#!/bin/sh\ncase " $* " in *" -File "*) exit 0;; esac\nexec "${BUN}" run "${join(HERE, "fakeps.ts")}" "$@"\n`);
+    writeFileSync(join(bin, "tailscale"), "#!/bin/sh\nexit 1\n");
+    chmodSync(join(bin, "powershell.exe"), 0o755);
+    chmodSync(join(bin, "tailscale"), 0o755);
+    symlinkSync(join(REPO, "orchestrator"), join(harness, "orchestrator"));
+    symlinkSync(join(REPO, "opencode"), join(harness, "opencode"));
+
+    const oc = (fake = startFakeOC({ password }));
+    const env: Record<string, string> = {};
+    for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/^(OPENCODE_|HARNESS_|PLODDER_|BUN_OPTIONS$)/.test(k)) env[k] = v;
+    Object.assign(env, {
+      HOME: home, PATH: `${bin}:${process.env.PATH ?? ""}`, OPENCODE_URL: oc.url, HARNESS_CHAIN_CLI: join(HERE, "fakecli.ts"),
+      PLODDER_QUEUE_LAUNCH: "spawn", BUN_OPTIONS: `--preload=${join(HERE, "tracer.ts")}`, DRYRUN_DIR: tmp,
+    });
+
+    const qlog = join(logs, "queuehost.log");
+    procs.push(Bun.spawn([BUN, "run", join(HERE, "queuehost.ts"), harness, code, oc.url, password], { env, cwd: harness, stdout: Bun.file(qlog), stderr: Bun.file(join(logs, "queuehost.err")) }));
+    const queuePort = await until("the queue service", () => { const m = /\{"port":(\d+)\}/.exec(existsSync(qlog) ? readFileSync(qlog, "utf8") : ""); return m ? Number(m[1]) : undefined; });
+    if (o.failAt === "queue") throw new Error(`setup failed on purpose after the queue started (${tmp})`);
+
+    let dashPort: number | undefined;
+    if (o.dashboard) {
+      const dash = join(harness, "dashboard");
+      writeFileSync(join(tmp, "prices-oc.json"), JSON.stringify(PRICES));
+      cpSync(join(REPO, "dashboard"), dash, { recursive: true, filter: (src) => !/[\\/](cache|test|dashboard\.json)$/.test(src) });
+      dashPort = await freePort();
+      writeFileSync(join(dash, "dashboard.json"), JSON.stringify({ port: dashPort, roots: [code], opencode: oc.url, modelServer: "http://127.0.0.1:1", queuePort,
+        keyDir: join(tmp, "nokeys"), stackJson: join(tmp, "none.json"), serverLog: join(tmp, "none.log"), opencodeJson: join(tmp, "prices-oc.json"), openrouterKey: join(tmp, "none.key") }));
+      procs.push(Bun.spawn([BUN, "run", join(dash, "server.ts")], { env, cwd: dash, stdout: Bun.file(join(logs, "server.log")), stderr: Bun.file(join(logs, "server.err")) }));
+      await until("the dashboard", async () => (await fetch(`http://127.0.0.1:${dashPort}/api/agents`)).ok || undefined);
+    }
+
+    const q = async (path: string, body?: unknown) => {
+      const r = await fetch(`http://127.0.0.1:${queuePort}${path}`, body === undefined ? {} : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      return r.json();
+    };
+    return {
+      tmp, home, harness, code, calls, fixtures, decoy, fake: oc, password, queuePort, dashPort, env, q, stop,
+      project(name, files = { "src/app.js": "console.log('hi')\n", "README.md": "# app\n" }) {
+        const d = join(code, name);
+        for (const [rel, text] of Object.entries(files)) { mkdirSync(join(d, rel, ".."), { recursive: true }); writeFileSync(join(d, rel), text); }
+        mkdirSync(d, { recursive: true });
+        return d;
+      },
+      fixture(project, fx) { writeFileSync(join(fixtures, `${project}.json`), JSON.stringify(fx)); },
+      jsonl(name) { const f = join(calls, `${name}.jsonl`); return existsSync(f) ? readFileSync(f, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []; },
+    };
+  } catch (e) {
+    await stop();
+    throw e;
   }
 }
 
