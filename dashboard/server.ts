@@ -11,6 +11,7 @@ import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createResolver, strataSlot, strataTimings } from "./modelserver";
+import { chainCost, transpileTs } from "./chaincost";
 
 const here = import.meta.dir;
 const startedAt = Date.now();
@@ -854,9 +855,28 @@ Bun.serve({
       const err = rename(String(body?.project ?? ""), String(body?.name ?? ""));
       return err ? json({ error: err }, 400) : json({ ok: true });
     }
+    if (url.pathname === "/api/agents") {
+      // The agent registry (keyless by design: opencode.json holds the keys, this file never does).
+      const f = join(here, "..", "opencode", "agents.json");
+      if (!existsSync(f)) return json({ error: "agents.json missing" }, 404);
+      return new Response(Bun.file(f), { headers: { "content-type": "application/json", "cache-control": "no-cache" } });
+    }
+    if (url.pathname === "/chainlogic.js") {
+      // The chain rules are one pure TypeScript file shared with the orchestrator; the page imports it as an ES module.
+      const f = join(here, "..", "orchestrator", "src", "chainlogic.ts");
+      if (!existsSync(f)) return new Response("not found", { status: 404 });
+      return new Response(transpileTs(readFileSync(f, "utf8")), { headers: { "content-type": "text/javascript", "cache-control": "no-cache" } });
+    }
+    if (url.pathname === "/api/chain-cost") {
+      const t = (queueView?.tasks ?? []).find((x: any) => x.id === url.searchParams.get("id"));
+      if (!t) return json({ error: "no such task" }, 404);
+      const all = await sessions();
+      const byId = new Map(all.map((s) => [s.id, s]));
+      return json(chainCost(t.sessions ?? [], (id) => { const s = byId.get(id); return s ? sumOf(s) : sums[id] ?? null; }));
+    }
     if (url.pathname === "/api/whoami") return json({ ...who(req), owner: owner ? owner.replace(/^(.).*(@.*)$/, "$1...$2") : "" });
     if (url.pathname === "/api/queue") return json({ ...queue.view(), canEdit: who(req).canEdit, now: Date.now() });
-    if (url.pathname === "/api/queue/plan" || url.pathname === "/api/queue/plans" || url.pathname === "/api/queue/log") {
+    if (url.pathname === "/api/queue/plan" || url.pathname === "/api/queue/plans" || url.pathname === "/api/queue/log" || url.pathname === "/api/queue/outputs" || url.pathname === "/api/queue/chain") {
       const r = await queueCall(`${url.pathname.slice("/api/queue".length)}${url.search}`);
       return json(r.data, r.status);
     }
@@ -869,7 +889,7 @@ Bun.serve({
       let body: any;
       try { body = await req.json(); } catch { return json({ error: "bad body" }, 400); }
       const action = url.pathname.slice("/api/queue/".length);
-      if (!["add", "cancel", "answer", "approve", "pause"].includes(action)) return json({ error: "unknown action" }, 404);
+      if (!["add", "cancel", "answer", "approve", "pause", "retry"].includes(action)) return json({ error: "unknown action" }, 404);
       const r = await queueCall(`/${action}`, action === "add" ? { task: body, by: w.login } : body);
       await pollQueue();
       return json(r.data, r.status);
