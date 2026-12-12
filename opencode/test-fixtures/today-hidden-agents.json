@@ -1,0 +1,497 @@
+{
+    "_comment":  "Today\u0027s worker, reviewer, reviewer-quick and judge entries from the live opencode.json agents block, pinned 2026-12-12 (Task 1) so test-agents.ps1 can check the harness-* agents keep their permissions, steps and prompt after the live config moves on. Agent entries only; no provider block, no keys.",
+    "worker":  {
+                   "description":  "Harness: builds the plan milestone by milestone in one session, with the harness checks as tools",
+                   "mode":  "all",
+                   "hidden":  true,
+                   "system":  "{file:D:/Code/_harness/opencode/agents/worker.md}",
+                   "steps":  60,
+                   "permissions":  [
+                                       {
+                                           "action":  "*",
+                                           "resource":  "*",
+                                           "effect":  "deny"
+                                       },
+                                       {
+                                           "action":  "shell",
+                                           "resource":  "*",
+                                           "effect":  "allow"
+                                       },
+                                       {
+                                           "action":  "read",
+                                           "resource":  "*",
+                                           "effect":  "allow"
+                                       },
+                                       {
+                                           "action":  "edit",
+                                           "resource":  "*",
+                                           "effect":  "allow"
+                                       },
+                                       {
+                                           "action":  "glob",
+                                           "resource":  "*",
+                                           "effect":  "allow"
+                                       },
+                                       {
+                                           "action":  "grep",
+                                           "resource":  "*",
+                                           "effect":  "allow"
+                                       },
+                                       {
+                                           "action":  "list",
+                                           "resource":  "*",
+                                           "effect":  "allow"
+                                       },
+                                       {
+                                           "action":  "external_directory",
+                                           "resource":  "D:/Code/_harness/opencode/guides",
+                                           "effect":  "allow"
+                                       },
+                                       {
+                                           "action":  "external_directory",
+                                           "resource":  "D:/Code/_harness/opencode/guides/*",
+                                           "effect":  "allow"
+                                       },
+                                       {
+                                           "action":  "external_directory",
+                                           "resource":  "D:\\Code\\_harness\\opencode\\guides",
+                                           "effect":  "allow"
+                                       },
+                                       {
+                                           "action":  "external_directory",
+                                           "resource":  "D:\\Code\\_harness\\opencode\\guides\\*",
+                                           "effect":  "allow"
+                                       }
+                                   ],
+                   "model":  "strata/qwen4-35b-a3b-ud-q5_k_xl-effort-high-think6144"
+               },
+    "reviewer":  {
+                     "description":  "Harness: the final review of the whole change against its plan (read-only)",
+                     "mode":  "all",
+                     "hidden":  true,
+                     "system":  "{file:D:/Code/_harness/opencode/agents/reviewer.md}",
+                     "steps":  8,
+                     "permissions":  [
+                                         {
+                                             "action":  "*",
+                                             "resource":  "*",
+                                             "effect":  "deny"
+                                         },
+                                         {
+                                             "action":  "read",
+                                             "resource":  "*",
+                                             "effect":  "allow"
+                                         },
+                                         {
+                                             "action":  "glob",
+                                             "resource":  "*",
+                                             "effect":  "allow"
+                                         },
+                                         {
+                                             "action":  "grep",
+                                             "resource":  "*",
+                                             "effect":  "allow"
+                                         },
+                                         {
+                                             "action":  "list",
+                                             "resource":  "*",
+                                             "effect":  "allow"
+                                         }
+                                     ],
+                     "model":  "strata/qwen4-35b-a3b-ud-q5_k_xl-effort-xhigh"
+                 },
+    "reviewer-quick":  {
+                           "description":  "Harness: a quick review of one milestone while the build goes on (read-only)",
+                           "mode":  "all",
+                           "hidden":  true,
+                           "system":  "{file:D:/Code/_harness/opencode/agents/reviewer.md}",
+                           "steps":  8,
+                           "permissions":  [
+                                               {
+                                                   "action":  "*",
+                                                   "resource":  "*",
+                                                   "effect":  "deny"
+                                               },
+                                               {
+                                                   "action":  "read",
+                                                   "resource":  "*",
+                                                   "effect":  "allow"
+                                               },
+                                               {
+                                                   "action":  "glob",
+                                                   "resource":  "*",
+                                                   "effect":  "allow"
+                                               },
+                                               {
+                                                   "action":  "grep",
+                                                   "resource":  "*",
+                                                   "effect":  "allow"
+                                               },
+                                               {
+                                                   "action":  "list",
+                                                   "resource":  "*",
+                                                   "effect":  "allow"
+                                               }
+                                           ],
+                           "model":  "strata/qwen4-35b-a3b-ud-q5_k_xl-effort-low-think6144"
+                       },
+    "judge":  {
+                  "description":  "Judge: uses a built product as its user would (its own shell and browser scripts) and reads its code; reports critical and major bugs (read-only). Runs at the end of each build; you can also call it by hand.",
+                  "mode":  "all",
+                  "hidden":  false,
+                  "system":  "{file:D:/Code/_harness/opencode/agents/judge.md}",
+                  "permissions":  [
+                                      {
+                                          "action":  "*",
+                                          "resource":  "*",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "read",
+                                          "resource":  "*",
+                                          "effect":  "allow"
+                                      },
+                                      {
+                                          "action":  "glob",
+                                          "resource":  "*",
+                                          "effect":  "allow"
+                                      },
+                                      {
+                                          "action":  "grep",
+                                          "resource":  "*",
+                                          "effect":  "allow"
+                                      },
+                                      {
+                                          "action":  "list",
+                                          "resource":  "*",
+                                          "effect":  "allow"
+                                      },
+                                      {
+                                          "action":  "shell",
+                                          "resource":  "*",
+                                          "effect":  "allow"
+                                      },
+                                      {
+                                          "action":  "external_directory",
+                                          "resource":  "C:\\Users\\USER\\AppData\\Local\\Temp\\judge",
+                                          "effect":  "allow"
+                                      },
+                                      {
+                                          "action":  "external_directory",
+                                          "resource":  "C:\\Users\\USER\\AppData\\Local\\Temp\\judge\\*",
+                                          "effect":  "allow"
+                                      },
+                                      {
+                                          "action":  "external_directory",
+                                          "resource":  "C:/Users/USER/AppData/Local/Temp/judge",
+                                          "effect":  "allow"
+                                      },
+                                      {
+                                          "action":  "external_directory",
+                                          "resource":  "C:/Users/USER/AppData/Local/Temp/judge/*",
+                                          "effect":  "allow"
+                                      },
+                                      {
+                                          "action":  "external_directory",
+                                          "resource":  "D:/Code/_harness/opencode/guides",
+                                          "effect":  "allow"
+                                      },
+                                      {
+                                          "action":  "external_directory",
+                                          "resource":  "D:/Code/_harness/opencode/guides/*",
+                                          "effect":  "allow"
+                                      },
+                                      {
+                                          "action":  "external_directory",
+                                          "resource":  "D:\\Code\\_harness\\opencode\\guides",
+                                          "effect":  "allow"
+                                      },
+                                      {
+                                          "action":  "external_directory",
+                                          "resource":  "D:\\Code\\_harness\\opencode\\guides\\*",
+                                          "effect":  "allow"
+                                      },
+                                      {
+                                          "action":  "read",
+                                          "resource":  "vendor",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "read",
+                                          "resource":  "*/vendor",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "read",
+                                          "resource":  "*\\vendor",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "read",
+                                          "resource":  "vendor/*",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "read",
+                                          "resource":  "*/vendor/*",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "read",
+                                          "resource":  "vendor\\*",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "read",
+                                          "resource":  "*\\vendor\\*",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "read",
+                                          "resource":  "node_modules",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "read",
+                                          "resource":  "*/node_modules",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "read",
+                                          "resource":  "*\\node_modules",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "read",
+                                          "resource":  "node_modules/*",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "read",
+                                          "resource":  "*/node_modules/*",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "read",
+                                          "resource":  "node_modules\\*",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "read",
+                                          "resource":  "*\\node_modules\\*",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "glob",
+                                          "resource":  "vendor",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "glob",
+                                          "resource":  "*/vendor",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "glob",
+                                          "resource":  "*\\vendor",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "glob",
+                                          "resource":  "vendor/*",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "glob",
+                                          "resource":  "*/vendor/*",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "glob",
+                                          "resource":  "vendor\\*",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "glob",
+                                          "resource":  "*\\vendor\\*",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "glob",
+                                          "resource":  "node_modules",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "glob",
+                                          "resource":  "*/node_modules",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "glob",
+                                          "resource":  "*\\node_modules",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "glob",
+                                          "resource":  "node_modules/*",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "glob",
+                                          "resource":  "*/node_modules/*",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "glob",
+                                          "resource":  "node_modules\\*",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "glob",
+                                          "resource":  "*\\node_modules\\*",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "grep",
+                                          "resource":  "vendor",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "grep",
+                                          "resource":  "*/vendor",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "grep",
+                                          "resource":  "*\\vendor",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "grep",
+                                          "resource":  "vendor/*",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "grep",
+                                          "resource":  "*/vendor/*",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "grep",
+                                          "resource":  "vendor\\*",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "grep",
+                                          "resource":  "*\\vendor\\*",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "grep",
+                                          "resource":  "node_modules",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "grep",
+                                          "resource":  "*/node_modules",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "grep",
+                                          "resource":  "*\\node_modules",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "grep",
+                                          "resource":  "node_modules/*",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "grep",
+                                          "resource":  "*/node_modules/*",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "grep",
+                                          "resource":  "node_modules\\*",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "grep",
+                                          "resource":  "*\\node_modules\\*",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "list",
+                                          "resource":  "vendor",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "list",
+                                          "resource":  "*/vendor",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "list",
+                                          "resource":  "*\\vendor",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "list",
+                                          "resource":  "vendor/*",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "list",
+                                          "resource":  "*/vendor/*",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "list",
+                                          "resource":  "vendor\\*",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "list",
+                                          "resource":  "*\\vendor\\*",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "list",
+                                          "resource":  "node_modules",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "list",
+                                          "resource":  "*/node_modules",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "list",
+                                          "resource":  "*\\node_modules",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "list",
+                                          "resource":  "node_modules/*",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "list",
+                                          "resource":  "*/node_modules/*",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "list",
+                                          "resource":  "node_modules\\*",
+                                          "effect":  "deny"
+                                      },
+                                      {
+                                          "action":  "list",
+                                          "resource":  "*\\node_modules\\*",
+                                          "effect":  "deny"
+                                      }
+                                  ],
+                  "model":  "strata/qwen4-35b-a3b-ud-q5_k_xl-effort-xhigh"
+              }
+}

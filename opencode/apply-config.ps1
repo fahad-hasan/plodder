@@ -36,6 +36,17 @@ $ErrorActionPreference = 'Stop'
 if ($args.Count) { throw "unknown arguments: $($args -join ' ')" }
 $Here = $PSScriptRoot -replace '\\', '/'
 if ($InFile -and -not $OutFile) { throw '-InFile needs -OutFile (this script never writes a copy over the live config)' }
+# Test mode (-InFile or -OutFile given) never writes a live config: an empty -OutFile would fall through to the live
+# write, and an -OutFile naming the live file would skip its backup. Full paths, case-insensitive; both the default
+# live file and -OpencodeJson count.
+if ($PSBoundParameters.ContainsKey('InFile') -or $PSBoundParameters.ContainsKey('OutFile')) {
+    if ([string]::IsNullOrWhiteSpace($OutFile)) { throw '-OutFile is empty (test mode writes only to -OutFile)' }
+    $full = { param($p) [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($p)) }
+    $outFull = & $full $OutFile
+    foreach ($l in (Join-Path $env:USERPROFILE '.config\opencode\opencode.json'), $OpencodeJson) {
+        if ($outFull -ieq (& $full $l)) { throw "-OutFile is the live config ($l): test mode never writes it" }
+    }
+}
 $source = if ($InFile) { $InFile } else { $OpencodeJson }
 $promptDir = if ($OutFile) { "$OutFile.prompts" } else { Join-Path $PSScriptRoot 'generated' }
 

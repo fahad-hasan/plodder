@@ -2,15 +2,17 @@
 # Checks the agents apply-config.ps1 generates from agents.json and roles.json, without touching the live config:
 # it copies the live opencode.json to a temp file, runs apply-config.ps1 -InFile <copy> -OutFile <temp>, asserts on
 # the parsed output, and checks the live file's SHA-256 is the same before and after. It never prints the config
-# (it holds API keys): only agent ids, model ids and PASS/FAIL lines.
+# (it holds API keys): only agent ids, model ids and PASS/FAIL lines. The temp folder (copies with keys) is removed on
+# every way out, errors included.
+# The harness-* agents are compared with today's entries pinned in test-fixtures\today-hidden-agents.json (agent
+# entries only, no keys), not with the live file, whose old ids go at the switch-over.
 # Run: powershell -NoProfile -ExecutionPolicy Bypass -File test-agents.ps1
 
 param([string]$LiveJson = (Join-Path $env:USERPROFILE '.config\opencode\opencode.json'))
 $ErrorActionPreference = 'Stop'
 $apply = Join-Path $PSScriptRoot 'apply-config.ps1'
+$fixture = Join-Path $PSScriptRoot 'test-fixtures\today-hidden-agents.json'
 $work = Join-Path $env:TEMP 'oc-test-agents'
-if (Test-Path $work) { Remove-Item $work -Recurse -Force }
-New-Item -ItemType Directory $work | Out-Null
 $inFile = Join-Path $work 'in.json'
 $outFile = Join-Path $work 'oc-test.json'
 
@@ -26,97 +28,139 @@ if (-not ($params -and $params.ContainsKey('InFile') -and $params.ContainsKey('O
     exit 1
 }
 
+# Runs apply-config in a child PowerShell with the given argument text (so an empty string reaches it as one) and
+# returns its exit code and the message it failed with. Only the failure message is kept, never other output.
+function Run-Apply([string]$argText) {
+    $ErrorActionPreference = 'Continue'
+    $cmd = "try { & '$apply' $argText | Out-Null; exit 0 } catch { Write-Output ('ERR: ' + `$_.Exception.Message); exit 1 }"
+    $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
+    $text = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand $enc 2>&1 | Out-String)
+    @{ code = $LASTEXITCODE; text = $text }
+}
+
 $backup = "$LiveJson.bak-harness-$(Get-Date -Format yyyyMMdd)"
 $backupBefore = Test-Path $backup
 $hashBefore = (Get-FileHash $LiveJson -Algorithm SHA256).Hash
-Copy-Item $LiveJson $inFile
-# The copies hold API keys: the work folder is deleted on every way out (Finish).
-function Finish {
-    Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
-    if ($script:fails) { Write-Host "$script:fails check(s) failed"; exit 1 }
-    Write-Host 'all checks passed'; exit 0
-}
+try {
+    if (Test-Path $work) { Remove-Item $work -Recurse -Force }
+    New-Item -ItemType Directory $work | Out-Null
+    Copy-Item $LiveJson $inFile
 
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $apply -InFile $inFile -OutFile $outFile
-$code = $LASTEXITCODE
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $apply -InFile $inFile -OutFile $outFile
+    $code = $LASTEXITCODE
+    Check 'apply-config exit code 0' ($code -eq 0)
+    Check 'output file written' (Test-Path $outFile)
+
+    if ($code -eq 0 -and (Test-Path $outFile)) {
+        $out = Get-Content $outFile -Raw | ConvertFrom-Json
+        $agents = $out.agents
+        $ids = @($agents.PSObject.Properties.Name)
+
+        $generated = 'planner-local', 'planner-opus', 'planner-minimax', 'coder-local', 'task-coder-local', 'judge-local',
+                     'judge-opus', 'judge-minimax', 'quick-review-local', 'research-local', 'research-minimax', 'general-local'
+        $hidden = 'harness-worker', 'harness-reviewer', 'harness-reviewer-quick', 'harness-judge'
+        $expected = @($generated + $hidden)
+        Check "16 agent ids exactly (got: $($ids -join ', '))" (($ids.Count -eq 16) -and -not (Compare-Object ($ids | Sort-Object) ($expected | Sort-Object)))
+
+        function Allowed($id, $action) {
+            $a = $agents.$id
+            if (-not $a) { return $false }
+            $last = $null
+            foreach ($r in @($a.permissions)) { if (($r.action -eq $action -or $r.action -eq '*') -and $r.resource -eq '*') { $last = $r.effect } }
+            return ($last -eq 'allow')
+        }
+
+        Check "planner-minimax.model is not minimax-m4-medium (got: $($agents.'planner-minimax'.model))" ($agents.'planner-minimax'.model -ne 'openrouter/minimax-m4-medium')
+        Check 'planner-minimax.model -eq openrouter/minimax-m4-low' ($agents.'planner-minimax'.model -eq 'openrouter/minimax-m4-low')
+        Check "judge-minimax.model -eq openrouter/minimax-m4-medium (got: $($agents.'judge-minimax'.model))" ($agents.'judge-minimax'.model -eq 'openrouter/minimax-m4-medium')
+        Check 'planner-opus.model -eq anthropic/claude-opus-5-5' ($agents.'planner-opus'.model -eq 'anthropic/claude-opus-5-5')
+        foreach ($id in $ids | Where-Object { $_ -like '*-opus' -or $_ -like '*-minimax' }) {
+            foreach ($t in 'webfetch', 'websearch', 'shell') { Check "$id does not allow $t" (-not (Allowed $id $t)) }
+        }
+        Check 'planner-local allows webfetch' (Allowed 'planner-local' 'webfetch')
+        Check 'planner-local allows websearch' (Allowed 'planner-local' 'websearch')
+        Check 'planner-local allows harness_verify_plan' (Allowed 'planner-local' 'harness_verify_plan')
+        Check 'planner-minimax allows harness_verify_plan' (Allowed 'planner-minimax' 'harness_verify_plan')
+        Check 'research-local allows webfetch' (Allowed 'research-local' 'webfetch')
+        Check 'judge-local allows shell' (Allowed 'judge-local' 'shell')
+        Check 'coder-local allows edit and shell' ((Allowed 'coder-local' 'edit') -and (Allowed 'coder-local' 'shell'))
+        Check "default_agent -eq coder-local (got: $($out.default_agent))" ($out.default_agent -eq 'coder-local')
+        # The coders run on the plain default model, as the old code agent did: no model key, so no effort or thinking.
+        foreach ($id in 'coder-local', 'task-coder-local') { Check "$id has no model key (default model, no effort/thinking)" (-not $agents.$id.PSObject.Properties['model']) }
+        Check "judge-local runs on the effort-xhigh variant (got: $($agents.'judge-local'.model))" ([string]$agents.'judge-local'.model -match '-effort-xhigh$')
+
+        # Every system file exists; only the local planner and research prompts carry the web part.
+        $webLine = (Get-Content (Join-Path $PSScriptRoot 'agents\parts\web.md') -TotalCount 1)
+        foreach ($id in $ids) {
+            $sys = [string]$agents.$id.system
+            $path = if ($sys -match '^\{file:(.+)\}$') { $Matches[1] } else { $null }
+            $exists = [bool]($path -and (Test-Path $path))
+            Check "$id system file exists" $exists
+            if ($exists) {
+                $hasWeb = (Get-Content $path -Raw).Contains($webLine)
+                $wantWeb = $id -in 'planner-local', 'research-local'
+                Check "$id web part $(if ($wantWeb) { 'present' } else { 'absent' })" ($hasWeb -eq $wantWeb)
+            }
+        }
+
+        # The hidden agents are today's worker, reviewer, reviewer-quick and judge (the pinned fixture) under new ids:
+        # same permissions, steps and prompt file, after mapping the opencode folder and %TEMP% each side points at.
+        $today = Get-Content $fixture -Raw | ConvertFrom-Json
+        function Root($sys) { if ([string]$sys -match '^\{file:(.+)/agents/[^/]+\}$') { $Matches[1] } else { $null } }
+        function Norm([string]$json, [string]$root, [string]$temp) {
+            foreach ($p in @(@($root, '<root>'), @($temp, '<temp>'))) {
+                if (-not $p[0]) { continue }
+                $fwd = $p[0] -replace '\\', '/'; $esc = ($p[0] -replace '/', '\') -replace '\\', '\\'
+                $json = $json.Replace($fwd, $p[1]).Replace($esc, $p[1])
+            }
+            $json
+        }
+        $oldRoot = Root $today.worker.system; $newRoot = Root $agents.'harness-worker'.system
+        $oldTemp = if ([string]($today.judge.permissions | Where-Object { $_.resource -like '*\judge' } | Select-Object -First 1).resource -match '^(.+)\\judge$') { $Matches[1] } else { $null }
+        Check 'fixture roots found' ([bool]($oldRoot -and $newRoot -and $oldTemp))
+        foreach ($pair in @(@('worker', 'harness-worker'), @('reviewer', 'harness-reviewer'), @('reviewer-quick', 'harness-reviewer-quick'), @('judge', 'harness-judge'))) {
+            $old = $today.($pair[0]); $new = $agents.($pair[1])
+            if (-not $old) { Check "fixture has today's $($pair[0])" $false; continue }
+            $oldPerm = Norm ($old.permissions | ConvertTo-Json -Depth 10 -Compress) $oldRoot $oldTemp
+            $newPerm = Norm ($new.permissions | ConvertTo-Json -Depth 10 -Compress) $newRoot $env:TEMP
+            Check "$($pair[1]) permissions identical to today's $($pair[0]) ($(@($old.permissions).Count) rules)" ($oldPerm -eq $newPerm)
+            Check "$($pair[1]) steps identical to today's $($pair[0])" ([string]$old.steps -eq [string]$new.steps)
+            Check "$($pair[1]) prompt file identical to today's $($pair[0])" ((Split-Path ([string]$old.system) -Leaf) -eq (Split-Path ([string]$new.system) -Leaf))
+        }
+    }
+
+    # Test mode never writes a live config. Each case points -OpencodeJson at a decoy and, where -InFile is given, at
+    # a file that is not JSON: even if the guard were missing, the run would fail reading before any write.
+    $bad = Join-Path $work 'not-json.json'; $decoy = Join-Path $work 'decoy.json'
+    [IO.File]::WriteAllText($bad, 'not json'); [IO.File]::WriteAllText($decoy, 'not json')
+    $decoyHash = (Get-FileHash $decoy -Algorithm SHA256).Hash
+    $liveDotted = Join-Path $env:USERPROFILE '.config\opencode\..\opencode\opencode.json'
+    $cases = @(
+        @('-OutFile empty', "-OpencodeJson '$decoy' -OutFile ''", '-OutFile is empty'),
+        @('-OutFile = live config', "-OpencodeJson '$decoy' -InFile '$bad' -OutFile '$LiveJson'", '-OutFile is the live config'),
+        @('-OutFile = live config, upper case', "-OpencodeJson '$decoy' -InFile '$bad' -OutFile '$($LiveJson.ToUpper())'", '-OutFile is the live config'),
+        @('-OutFile = live config via ..', "-OpencodeJson '$decoy' -InFile '$bad' -OutFile '$liveDotted'", '-OutFile is the live config'),
+        @('-OutFile = -OpencodeJson', "-OpencodeJson '$decoy' -InFile '$bad' -OutFile '$decoy'", '-OutFile is the live config'),
+        @('-InFile without -OutFile', "-OpencodeJson '$decoy' -InFile '$bad'", '-InFile needs -OutFile')
+    )
+    foreach ($c in $cases) {
+        $r = Run-Apply $c[1]
+        Check "refused: $($c[0]) (exit $($r.code))" (($r.code -ne 0) -and $r.text.Contains("ERR: $($c[2])"))
+    }
+    Check 'decoy config untouched by the refused runs' ((Get-FileHash $decoy -Algorithm SHA256).Hash -eq $decoyHash)
+} catch {
+    # The message is not printed: it could quote the config.
+    Check "test ran without an error (line $($_.InvocationInfo.ScriptLineNumber), $($_.Exception.GetType().Name))" $false
+} finally {
+    Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
+}
 
 $hashAfter = (Get-FileHash $LiveJson -Algorithm SHA256).Hash
 Write-Host "live opencode.json SHA-256 before: $hashBefore"
 Write-Host "live opencode.json SHA-256 after:  $hashAfter"
 Check 'live opencode.json unchanged' ($hashBefore -eq $hashAfter)
 Check 'no new backup of the live file' ((Test-Path $backup) -eq $backupBefore)
-Check 'apply-config exit code 0' ($code -eq 0)
-Check 'output file written' (Test-Path $outFile)
-if ($code -ne 0 -or -not (Test-Path $outFile)) { Finish }
-
-$out = Get-Content $outFile -Raw | ConvertFrom-Json
-$live = Get-Content $inFile -Raw | ConvertFrom-Json
-$agents = $out.agents
-$ids = @($agents.PSObject.Properties.Name)
-
-$generated = 'planner-local', 'planner-opus', 'planner-minimax', 'coder-local', 'task-coder-local', 'judge-local',
-             'judge-opus', 'judge-minimax', 'quick-review-local', 'research-local', 'research-minimax', 'general-local'
-$hidden = 'harness-worker', 'harness-reviewer', 'harness-reviewer-quick', 'harness-judge'
-$expected = @($generated + $hidden)
-Check "16 agent ids exactly (got: $($ids -join ', '))" (($ids.Count -eq 16) -and -not (Compare-Object ($ids | Sort-Object) ($expected | Sort-Object)))
-
-function Allowed($id, $action) {
-    $a = $agents.$id
-    if (-not $a) { return $false }
-    $last = $null
-    foreach ($r in @($a.permissions)) { if (($r.action -eq $action -or $r.action -eq '*') -and $r.resource -eq '*') { $last = $r.effect } }
-    return ($last -eq 'allow')
-}
-
-Check "planner-minimax.model is not minimax-m4-medium (got: $($agents.'planner-minimax'.model))" ($agents.'planner-minimax'.model -ne 'openrouter/minimax-m4-medium')
-Check 'planner-minimax.model -eq openrouter/minimax-m4-low' ($agents.'planner-minimax'.model -eq 'openrouter/minimax-m4-low')
-Check "judge-minimax.model -eq openrouter/minimax-m4-medium (got: $($agents.'judge-minimax'.model))" ($agents.'judge-minimax'.model -eq 'openrouter/minimax-m4-medium')
-Check 'planner-opus.model -eq anthropic/claude-opus-5-5' ($agents.'planner-opus'.model -eq 'anthropic/claude-opus-5-5')
-foreach ($id in $ids | Where-Object { $_ -like '*-opus' -or $_ -like '*-minimax' }) {
-    foreach ($t in 'webfetch', 'websearch', 'shell') { Check "$id does not allow $t" (-not (Allowed $id $t)) }
-}
-Check 'planner-local allows webfetch' (Allowed 'planner-local' 'webfetch')
-Check 'planner-local allows websearch' (Allowed 'planner-local' 'websearch')
-Check 'planner-local allows harness_verify_plan' (Allowed 'planner-local' 'harness_verify_plan')
-Check 'planner-minimax allows harness_verify_plan' (Allowed 'planner-minimax' 'harness_verify_plan')
-Check 'research-local allows webfetch' (Allowed 'research-local' 'webfetch')
-Check 'judge-local allows shell' (Allowed 'judge-local' 'shell')
-Check 'coder-local allows edit and shell' ((Allowed 'coder-local' 'edit') -and (Allowed 'coder-local' 'shell'))
-Check "default_agent -eq coder-local (got: $($out.default_agent))" ($out.default_agent -eq 'coder-local')
-Check "coder-local runs on the effort-high think6144 variant (got: $($agents.'coder-local'.model))" ([string]$agents.'coder-local'.model -match '-effort-high-think6144$')
-Check "judge-local runs on the effort-xhigh variant (got: $($agents.'judge-local'.model))" ([string]$agents.'judge-local'.model -match '-effort-xhigh$')
-
-# Every system file exists; only the local planner and research prompts carry the web part.
-$webLine = (Get-Content (Join-Path $PSScriptRoot 'agents\parts\web.md') -TotalCount 1)
-foreach ($id in $ids) {
-    $sys = [string]$agents.$id.system
-    $path = if ($sys -match '^\{file:(.+)\}$') { $Matches[1] } else { $null }
-    $exists = [bool]($path -and (Test-Path $path))
-    Check "$id system file exists" $exists
-    if ($exists) {
-        $hasWeb = (Get-Content $path -Raw).Contains($webLine)
-        $wantWeb = $id -in 'planner-local', 'research-local'
-        Check "$id web part $(if ($wantWeb) { 'present' } else { 'absent' })" ($hasWeb -eq $wantWeb)
-    }
-}
-
-# The hidden agents are today's worker, reviewer, reviewer-quick and judge under new ids: same permissions (after
-# mapping the opencode folder each config points at), steps and prompt file.
-function Root($sys) { if ([string]$sys -match '^\{file:(.+)/agents/[^/]+\}$') { $Matches[1] } else { $null } }
-$newRoot = Root $agents.'harness-worker'.system
-$oldRoot = Root $live.agents.worker.system
-foreach ($pair in @(@('worker', 'harness-worker'), @('reviewer', 'harness-reviewer'), @('reviewer-quick', 'harness-reviewer-quick'), @('judge', 'harness-judge'))) {
-    $old = $live.agents.($pair[0]); $new = $agents.($pair[1])
-    if (-not $old) { Check "today's $($pair[0]) is in the live config" $false; continue }
-    $oldPerm = ($old.permissions | ConvertTo-Json -Depth 10 -Compress)
-    $newPerm = ($new.permissions | ConvertTo-Json -Depth 10 -Compress)
-    if ($oldRoot -and $newRoot) {
-        $oldPerm = $oldPerm.Replace($oldRoot, '<root>').Replace(($oldRoot -replace '/', '\\'), '<root>')
-        $newPerm = $newPerm.Replace($newRoot, '<root>').Replace(($newRoot -replace '/', '\\'), '<root>')
-    }
-    Check "$($pair[1]) permissions identical to today's $($pair[0])" ($oldPerm -eq $newPerm)
-    Check "$($pair[1]) steps identical to today's $($pair[0])" ([string]$old.steps -eq [string]$new.steps)
-    Check "$($pair[1]) prompt file identical to today's $($pair[0])" ((Split-Path ([string]$old.system) -Leaf) -eq (Split-Path ([string]$new.system) -Leaf))
-}
-
-Finish
+Check 'temp folder with the config copies removed' (-not (Test-Path $work))
+if ($fails) { Write-Host "$fails check(s) failed"; exit 1 }
+Write-Host 'all checks passed'
+exit 0
