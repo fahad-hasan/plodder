@@ -59,6 +59,7 @@ export interface QueueDeps {
   sessions: () => Promise<any[]>; isBusy: (s: any) => boolean;
   slotBusy: () => boolean;                              // the model is processing a request now
   timer?: boolean;                                      // false: no tick timer (tests call tick() themselves)
+  kill?: (pid: number) => void;                         // ends a job and its children (default: taskkill /T /F)
 }
 
 // Feature jobs run the harness: planner, then worker with the harness tools, then the judge. The flag is the only mode
@@ -198,7 +199,6 @@ export function createQueue(d: QueueDeps) {
   /** The steps of a new chain, checked against agents.json; the auto-added Coders only when the request asks for them. */
   function chainSteps(raw: unknown, autoCoders: boolean): Step[] | string {
     if (!Array.isArray(raw) || !raw.length) return "a chain needs at least one step";
-    if (raw.length > 20) return "at most 20 steps";
     const agents = registry().agents, steps: Step[] = [];
     for (const [i, s] of raw.entries()) {
       if (s?.agent === "approval") { steps.push({ agent: "approval" }); continue; }
@@ -219,15 +219,16 @@ export function createQueue(d: QueueDeps) {
     } catch { return []; }
   }
 
-  /** Edits the step a chain waits at in its state.json; returns an error for the operator, or null. */
-  function editChain(t: Task, edit: (s: ChainState["steps"][number]) => void): string | null {
+  /** Edits the step a chain waits at in its state.json, if it waits for `want`; returns an error for the operator, or null. */
+  function editChain(t: Task, want: "questions" | "approval", edit: (s: ChainState["steps"][number]) => void): string | null {
+    const now = chainState(t);
+    if (!now) return "the chain has no state yet";
+    const cur = now.steps?.[now.step - 1];
+    if (now.result !== "waiting" || cur?.status !== "waiting" || cur.wait !== want)
+      return `step ${now.step} of the chain is not waiting for ${want === "questions" ? "answers" : "an approval"}`;
     try {
-      const st = editChainState(join(chainDir(t), "state.json"), (s) => {
-        const cur = s.steps?.[s.step - 1];
-        if (!cur) throw new Error(`the chain has no step ${s.step}`);
-        edit(cur);
-      });
-      return st ? null : "the chain has no state yet";
+      editChainState(join(chainDir(t), "state.json"), (s) => edit(s.steps[s.step - 1]));
+      return null;
     } catch (e: any) { return `could not update the chain: ${String(e?.message ?? e).slice(0, 200)}`; }
   }
 
@@ -402,7 +403,9 @@ export function createQueue(d: QueueDeps) {
           if (harnessActivity()) { idleSince = now; status = "idle"; return; }
           loadModel("default"); status = "loading model: the live coder"; return;
         }
-        status = "idle: nothing queued"; return;
+        // Queued tasks that wait behind a task the operator has to answer or approve in the same project.
+        const held = [...new Set(db.tasks.filter((x) => x.state === "queued").map((x) => basename(x.dir)))];
+        status = held.length ? `held: ${held.join(", ")} ${held.length === 1 ? "waits" : "wait"} for you` : "idle: nothing queued"; return;
       }
       if (db.paused) { status = "paused"; return; }
       if (left > 0) { status = `waiting: starts after ${Math.ceil(left / 1000)} s more idle`; return; }
@@ -437,9 +440,11 @@ export function createQueue(d: QueueDeps) {
         const steps = chainSteps(body?.steps, body?.autoCoders === true);
         if (typeof steps === "string") return steps;
         chain = steps;
+        // Always read (seed) the project's outputs first: once chain.ts writes outputs.json, its old plans are never listed.
+        const outs = readOutputs(dir);
         if (body?.continuesFrom) {
           const want = String(body.continuesFrom);
-          const o = readOutputs(dir).find((x) => x.id === want || resolve(x.path) === resolve(want));
+          const o = outs.find((x) => x.id === want || resolve(x.path) === resolve(want));
           if (!o) return "continues from an unknown output";
           continuesFrom = o.path;
         }
@@ -489,18 +494,20 @@ export function createQueue(d: QueueDeps) {
       const t = find(id);
       if (!t) return "no such task";
       if (["done", "failed", "cancelled"].includes(t.state)) return "already finished";
-      // A chain is stopped in its state too, so the runner (still running, or relaunched) ends it "stopped".
-      if (t.kind === "chain") try { editChainState(join(chainDir(t), "state.json"), (s) => { s.stopped = true; }); } catch { /* unreadable: the kill below still ends it */ }
       if (t.state === "running") {
         if (t.session) await oc("POST", `/api/session/${t.session}/interrupt`, {}).catch(() => {});
         if (t.pid) {
-          if (spawnLaunch()) { try { process.kill(t.pid); } catch { /* gone */ } }
+          if (d.kill) d.kill(t.pid);
+          else if (spawnLaunch()) { try { process.kill(t.pid); } catch { /* gone */ } }
           else Bun.spawnSync(["taskkill", "/PID", String(t.pid), "/T", "/F"]);
           // the harness's own sessions in that folder keep generating unless interrupted
           for (const s of (await d.sessions()).filter((s) => d.isBusy(s) && (s.location?.directory ?? s.directory ?? "").toLowerCase() === t.dir.toLowerCase()))
             await oc("POST", `/api/session/${s.id}/interrupt`, {}).catch(() => {});
         }
       }
+      // A chain is stopped in its state too, after the kill: a write while the runner lives could replace one of its
+      // saves (losing its sessions) or be dropped by its next one.
+      if (t.kind === "chain") try { editChainState(join(chainDir(t), "state.json"), (s) => { s.stopped = true; s.result = "stopped"; }); } catch { /* unreadable: the task is cancelled anyway */ }
       touch(t, { state: "cancelled", finished: Date.now(), pid: undefined });
       return null;
     },
@@ -511,7 +518,7 @@ export function createQueue(d: QueueDeps) {
         // One answers object per question round, on the step the chain waits at; unanswered ones take the recommendation.
         const round: Record<string, string> = {};
         for (const q of t.questions ?? []) round[q.id] = String(given?.[q.id] ?? "").trim().slice(0, 2000) || q.recommended;
-        const err = editChain(t, (s) => { (s.answers ??= []).push(round); });
+        const err = editChain(t, "questions", (s) => { (s.answers ??= []).push(round); });
         if (err) return err;
         touch(t, { state: "queued", questions: undefined });
         return null;
@@ -530,7 +537,7 @@ export function createQueue(d: QueueDeps) {
       if (!t || t.state !== "plan_ready") return "the task has no plan waiting for approval";
       if (t.kind === "chain") {
         const n = typeof note === "string" ? note.replace(/\r\n/g, "\n").trim().slice(0, 2000) : "";
-        const err = editChain(t, (s) => { s.approved = true; if (n) s.note = n; });
+        const err = editChain(t, "approval", (s) => { s.approved = true; if (n) s.note = n; });
         if (err) return err;
         touch(t, { state: "queued" });
         return null;
@@ -561,9 +568,10 @@ export function createQueue(d: QueueDeps) {
     plan(id: string): string | null {
       const t = find(id);
       if (t?.kind === "chain") {
-        // A chain waiting at an Approval: the output before it (the newest one so far).
+        // A chain waiting at an Approval: the output before it (the newest one so far), else the carried-forward input.
         const st = chainState(t);
-        const out = st?.steps.slice(0, Math.max(0, st.step - 1)).map((s) => s?.output).filter((p): p is string => !!p && existsSync(p)).at(-1);
+        const out = st?.steps.slice(0, Math.max(0, st.step - 1)).map((s) => s?.output).filter((p): p is string => !!p && existsSync(p)).at(-1)
+          ?? (t.continuesFrom && existsSync(t.continuesFrom) ? t.continuesFrom : undefined);
         return out ? readFileSync(out, "utf8") : null;
       }
       if (!t?.planDir || !existsSync(join(t.planDir, "plan.md"))) return null;
