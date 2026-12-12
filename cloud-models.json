@@ -11,8 +11,9 @@
     "  maxOutput = cap on output tokens per call (default 32768); cost = USD per million tokens. For OpenRouter models",
     "  cost, context and limits are read from OpenRouter's public model list when you run the script; for other",
     "  providers set cost yourself (the dashboard's per-session spend uses it).",
-    "Use a model for a harness role in D:\\Code\\_harness\\roles.json, e.g. \"planner\": \"openrouter/minimax-m4-low\",",
-    "  then run apply-config.ps1. Pick one by hand in OpenCode's model list.",
+    "Use a model for an agent in D:\\Code\\_harness\\opencode\\agents.json: add it to the agent's models, e.g. for the Planner",
+    "  \"minimax\": { \"id\": \"openrouter/minimax-m4-low\" }, or change models.<key>.id for every agent on that model; then run",
+    "  apply-config.ps1. roles.json sets thinking for local agents only and refuses models. Pick one by hand in OpenCode's model list.",
     "Claude models go through the Anthropic API only (operator 2026-12-11), not OpenRouter."
   ],
   "providers": {
