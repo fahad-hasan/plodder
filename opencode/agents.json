@@ -1,0 +1,64 @@
+{
+  "_comment": "The agent registry (plan 2026-12-12-agent-chains): apply-config.ps1 generates one OpenCode agent per (agent, model) pair, id <key>-<model>, and chain.ts, the queue and the dashboard read ids, labels, step caps and models from here, never from opencode.json (it holds API keys). Keep this file keyless. models: label, cloud, and a default provider/model id (local has none: the live model, with the effort and thinking from roles.json). An agent: key, label, description, prompt (relative to opencode\\), steps (null = no cap), tools (OpenCode permission actions, after a deny-all), extras (guides, judge-temp, no-vendor: extra permission rules), web (true = webfetch + websearch, or a list of web tools; local models only, and their prompt gets agents/parts/web.md), and models: the models it may run on, each {} or an override of id, prompt, steps, tools or extras. No cloud model gets web or shell tools. hidden: the harness's own agents, defined in apply-config.ps1 with today's prompts and tools.",
+  "models": {
+    "local": { "label": "local", "cloud": false },
+    "opus": { "label": "Opus", "cloud": true, "id": "anthropic/claude-opus-5-5" },
+    "minimax": { "label": "MiniMax", "cloud": true }
+  },
+  "agents": [
+    {
+      "key": "planner", "label": "Planner",
+      "description": "Writes a project plan, a feature plan or a revision; asks its questions when the chain pauses after it (read-only)",
+      "prompt": "agents/planner.md", "web": true, "steps": 25,
+      "tools": ["read", "glob", "grep", "list", "harness_verify_plan"],
+      "models": { "local": {}, "opus": {}, "minimax": { "id": "openrouter/minimax-m4-low" } }
+    },
+    {
+      "key": "coder", "label": "Coder",
+      "description": "Builds, changes or fixes, from the request, a plan or findings",
+      "prompt": "agents/coder.md", "steps": 180,
+      "tools": ["shell", "read", "edit", "glob", "grep", "list"], "extras": ["guides"],
+      "models": { "local": {} }
+    },
+    {
+      "key": "task-coder", "label": "Task Coder",
+      "description": "The Coder working through a plan one task at a time",
+      "prompt": "agents/task-coder.md", "steps": 180,
+      "tools": ["shell", "read", "edit", "glob", "grep", "list"], "extras": ["guides"],
+      "models": { "local": {} }
+    },
+    {
+      "key": "judge", "label": "Judge",
+      "description": "Reports critical and major bugs against the plan (read-only)",
+      "prompt": "agents/judge-cloud.md", "steps": 20,
+      "tools": ["read", "glob", "grep", "list"],
+      "models": {
+        "local": { "prompt": "agents/judge-local.md", "steps": null, "tools": ["read", "glob", "grep", "list", "shell"], "extras": ["judge-temp", "guides", "no-vendor"] },
+        "opus": {},
+        "minimax": { "id": "openrouter/minimax-m4-medium" }
+      }
+    },
+    {
+      "key": "quick-review", "label": "Quick Review",
+      "description": "Plan requirements not met, plus critical and major bugs; runs the tests and the build (no edits)",
+      "prompt": "agents/quick-review.md", "steps": 40,
+      "tools": ["read", "glob", "grep", "list", "shell"],
+      "models": { "local": {} }
+    },
+    {
+      "key": "research", "label": "Research",
+      "description": "Answers questions from code and the web, with sources (no edits)",
+      "prompt": "modes/research.md", "web": ["webfetch"], "steps": 30,
+      "tools": ["read", "glob", "grep", "list"],
+      "models": { "local": {}, "minimax": { "id": "openrouter/minimax-m4-low" } }
+    },
+    {
+      "key": "general", "label": "General",
+      "description": "Everyday questions and writing, not code (no edits, no commands)",
+      "prompt": "modes/general.md", "steps": 15,
+      "tools": ["webfetch"],
+      "models": { "local": {} }
+    }
+  ],
+  "hidden": ["harness-worker", "harness-reviewer", "harness-reviewer-quick", "harness-judge"]
+}

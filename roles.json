@@ -1,25 +1,29 @@
 {
-  "_comment": "One place for each harness role and mode: its model and how hard it thinks. A value is a model, or an object { \"model\": ..., \"thinking\": N, \"effort\": \"low|high|xhigh\" }. \"default\" (or no model) = the model OpenCode is set to (the local coder, set by start_llm_remote.ps1); anything else is a provider/model id from opencode.json. thinking caps the thinking tokens of every request; effort asks Strata's Qwen4 for a thinking level (high is its default); a role with both gets both (one entry, <model>-effort-<level>-think<N>). Apply with opencode\\apply-config.ps1, then restart OpenCode (start_llm_remote.ps1 -Restart).",
-  "_history": "2026-12-08: worker-v3, reviewer and judge on effort xhigh (operator: more thinking buffer for the worker, and the end checks to cover more bugs); reviewer and judge were capped at 8000 thinking tokens before, which run 12's reviewers hit. 2026-12-09: agent names lost their versions (plan 2026-12-09-agent-names): planner-v3 is planner, worker-v3 is worker, local is code; the phased planner and worker and worker-v2 are retired. 2026-12-09 night: worker on effort low with a 3072 thinking cap for the K_XL run (operator: \"Use the settings for the XL run from the post\"; plan 2026-12-09-xl-post-settings); revert to xhigh after the run unless the operator keeps it. 2026-12-10: reviewer on effort low + 6144 cap for one test on run21's reviewed build (operator: \"run the reviewer on 6144 cap for a test\"; plan 2026-12-10-reviewer-6144-test); revert to xhigh after. Reverted to xhigh the same morning: low+6144 missed the mirrored steering in 3 of 3 runs (plan 2026-12-10-reviewer-6144-test). 2026-12-10: reviewer-quick (effort low, 6144 cap) for the review after each milestone (plan 2026-12-10-milestone-review). 2026-12-10: worker cap 3072 -> 6144 for run22 (XL) and run23 (XS), both with milestone reviews (operator: run22 = the better model with a 6144 cap; then an XS run with quick reviews to compare). 2026-12-10: the plan and build modes are retired (plan 2026-12-10-prompt-cleanup), so their roles are gone. 2026-12-10 night: worker effort low -> high, thinking cap 6144 kept (operator: \"worker effort changed to high\", \"Go with 6144\"; plan 2026-12-10-next-full-build D2). 2026-12-11: cloud-planner on openrouter/minimax-m4-low (operator: MiniMax as the planner \"for cost reasons\"; plan 2026-12-11-cloud-planner-openrouter). 2026-12-12: planner on Opus 5.5 (worker stays local, operator correction) for the capybara-cove build (revert after it: roles.json.bak-20261212-opus).",
-  "planner": "anthropic/claude-opus-5-5",
-  "cloud-planner": "openrouter/minimax-m4-low",
-  "cloud-judge": "openrouter/minimax-m4-medium",
-  "reviewer": {
-    "effort": "xhigh"
-  },
-  "reviewer-quick": {
-    "effort": "low",
-    "thinking": 6144
-  },
-  "worker": {
+  "_comment": "How hard each agent thinks on the local model. Keys: a generated local agent id from opencode\\agents.json (<key>-local, e.g. coder-local) or a hidden harness agent (harness-worker, harness-reviewer, harness-reviewer-quick, harness-judge). A value is { \"effort\": \"low|high|xhigh\", \"thinking\": N }: thinking caps the thinking tokens of every request; effort asks Strata's Qwen4 for a thinking level (high is its default); an agent with both gets both (one entry, <model>-effort-<level>-think<N>). An agent not listed runs on the plain local model. Models are not set here: they come from opencode\\agents.json. Apply with opencode\\apply-config.ps1, then restart OpenCode (start_llm_remote.ps1 -Restart).",
+  "_history": "2026-12-08: worker-v3, reviewer and judge on effort xhigh (operator: more thinking buffer for the worker, and the end checks to cover more bugs); reviewer and judge were capped at 8000 thinking tokens before, which run 12's reviewers hit. 2026-12-09: agent names lost their versions (plan 2026-12-09-agent-names): planner-v3 is planner, worker-v3 is worker, local is code; the phased planner and worker and worker-v2 are retired. 2026-12-09 night: worker on effort low with a 3072 thinking cap for the K_XL run (operator: \"Use the settings for the XL run from the post\"; plan 2026-12-09-xl-post-settings); revert to xhigh after the run unless the operator keeps it. 2026-12-10: reviewer on effort low + 6144 cap for one test on run21's reviewed build (operator: \"run the reviewer on 6144 cap for a test\"; plan 2026-12-10-reviewer-6144-test); revert to xhigh after. Reverted to xhigh the same morning: low+6144 missed the mirrored steering in 3 of 3 runs (plan 2026-12-10-reviewer-6144-test). 2026-12-10: reviewer-quick (effort low, 6144 cap) for the review after each milestone (plan 2026-12-10-milestone-review). 2026-12-10: worker cap 3072 -> 6144 for run22 (XL) and run23 (XS), both with milestone reviews (operator: run22 = the better model with a 6144 cap; then an XS run with quick reviews to compare). 2026-12-10: the plan and build modes are retired (plan 2026-12-10-prompt-cleanup), so their roles are gone. 2026-12-10 night: worker effort low -> high, thinking cap 6144 kept (operator: \"worker effort changed to high\", \"Go with 6144\"; plan 2026-12-10-next-full-build D2). 2026-12-11: cloud-planner on openrouter/minimax-m4-low (operator: MiniMax as the planner \"for cost reasons\"; plan 2026-12-11-cloud-planner-openrouter). 2026-12-12: planner on Opus 5.5 (worker stays local, operator correction) for the capybara-cove build (revert after it: roles.json.bak-20261212-opus). 2026-12-12: agent chains (plan 2026-12-12-agent-chains): keys are the generated local agent ids and the harness's hidden agents; models come from opencode\\agents.json, so the Opus planner override and the cloud-planner and cloud-judge entries are gone. coder-local and task-coder-local take the worker's high + 6144, judge-local the judge's xhigh; harness-worker, harness-reviewer, harness-reviewer-quick and harness-judge keep worker's, reviewer's, reviewer-quick's and judge's settings.",
+  "coder-local": {
     "effort": "high",
     "thinking": 6144
   },
-  "judge": {
+  "task-coder-local": {
+    "effort": "high",
+    "thinking": 6144
+  },
+  "judge-local": {
     "effort": "xhigh"
   },
-  "code": "default",
-  "review": "default",
-  "research": "default",
-  "general": "default"
+  "harness-worker": {
+    "effort": "high",
+    "thinking": 6144
+  },
+  "harness-reviewer": {
+    "effort": "xhigh"
+  },
+  "harness-reviewer-quick": {
+    "effort": "low",
+    "thinking": 6144
+  },
+  "harness-judge": {
+    "effort": "xhigh"
+  }
 }
