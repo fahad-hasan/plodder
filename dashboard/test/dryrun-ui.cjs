@@ -197,6 +197,71 @@ function startEnv() {
     await waitUntil('ui2 card shows cloud $0.500', async () => (await p.locator(c2).innerText()).includes('cloud $0.500'), 90_000);
     console.log('ui2 card text:', (await p.locator(c2).innerText()).replace(/\s+/g, ' ').slice(0, 600));
     await shot('ui2-cost', p.locator(c2));
+
+    // Final fix wave item 3: the card names the plan of record (a step input), labelled from outputs.json.
+    const st2 = await (await fetch(`${DASH}/api/queue/chain?id=${t2.id}`)).json();
+    const outs2 = await (await fetch(`${DASH}/api/queue/outputs?dir=${encodeURIComponent(t2.dir)}`)).json();
+    const label2 = outs2.find((o) => o.task === t2.id && o.agent === 'planner')?.label;   // its plan of record is 1-planner/plan.md
+    expect('ui2 plan of record label from outputs.json', String(!!label2 && label2.startsWith('Feature plan:')), 'true');
+    expect('ui2 card plan of record line', (await p.locator(`${c2} .cplan`).textContent()).trim(), `Plan of record: ${label2}`);
+    expect('ui8 card has no plan of record line (none in the project)', String(await p.locator(`#q-${t8.id} .cplan`).count()), '0');
+    await shot('ui2-plan-of-record', p.locator(c2));
+
+    // Final fix wave item 5: the classic kinds, submitted exactly as the form before chains did.
+    const openClassic = async (proj, kind, text) => {
+      await p.locator('[data-addtask]').first().click(); await p.waitForTimeout(800);
+      const v = (await p.locator('#at-dir option').evaluateAll((os) => os.map((o) => o.value))).find((x) => x.replace(/\\/g, '/').endsWith(`/${proj}`));
+      await p.selectOption('#at-dir', v); await p.waitForTimeout(800);
+      await p.selectOption('#at-tpl', `classic:${kind}`); await p.waitForTimeout(500);
+      await p.fill('#at-text', text);
+      return v;
+    };
+    const model = async () => (await p.locator('#at-model').inputValue().catch(() => '')) || 'default';
+    let v = await openClassic('ui8', 'change', 'Make the title bold.');
+    expect('classic: the step row is hidden', String(await p.locator('#at-chain').isHidden()), 'true');
+    expect('classic: no Continues from', String(await p.locator('#at-fromrow').isHidden()), 'true');
+    expect('classic change description', await p.locator('#at-kdesc').textContent(), 'Classic task, not a chain: the code agent edits directly.');
+    await shot('classic-change-form', p.locator('#addtask'));
+    const m = await model();
+    const [req] = await Promise.all([p.waitForRequest((r) => r.url().endsWith('/api/queue/add') && r.method() === 'POST'), p.click('#at-submit')]);
+    expect('classic change submits the old body', req.postData(), JSON.stringify({ dir: v, text: 'Make the title bold.', kind: 'change', priority: 'normal', model: m, plan: '', images: [] }));
+    await p.waitForTimeout(1500);
+    expect('classic change dialog closed', String(await p.locator('#addtask').evaluate((d) => d.open)), 'false');
+    const tc = (await queueJson()).tasks.find((t) => t.kind === 'change' && t.text === 'Make the title bold.');
+    expect('classic change queued as kind change', tc?.kind ?? 'none', 'change');
+    // The queue starts it the old way: one coder-local session on the text. (It is not waited to the end: the dry run's
+    // queue host runs its clock a minute ahead to skip the idle wait, so the old path's "idle after it started" check
+    // never fires against the fake's real clock. A dry-run artefact; chains do not use that check.)
+    let cs;
+    await waitUntil('classic change started a coder-local session', async () => {
+      const f = await (await fetch(`${env.fake}/_fake/state`)).json();
+      cs = f.sessions.find((s) => s.agent === 'coder-local' && (s.prompts[0] ?? '').includes('Make the title bold.'));
+      return !!cs && (await queueJson()).tasks.find((t) => t.id === tc?.id)?.state === 'running';
+    }, 60_000);
+    expect('classic change runs as one coder-local session', String(!!cs), 'true');
+    await p.waitForTimeout(5500);
+    await shot('classic-change-card', p.locator(`#q-${tc.id}`));
+    await p.evaluate((id) => fetch('/api/queue/cancel', { method: 'POST', headers: { 'content-type': 'application/json', 'x-harness': '1' }, body: JSON.stringify({ id }) }), tc.id);
+    // The other classic kinds: the body only (answered here, not queued).
+    const bodies = [];
+    await p.route('**/api/queue/add', (r) => { bodies.push(r.request().postData()); r.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true,"task":{"id":"none"}}' }); });
+    v = await openClassic('ui5', 'feature-auto', 'Add a high score table.');
+    const m5 = await model();
+    expect('classic feature unattended: no plan row', String(await p.locator('#at-planrow').isHidden()), 'true');
+    await p.click('#at-submit'); await p.waitForTimeout(800);
+    expect('classic feature unattended body', bodies[0], JSON.stringify({ dir: v, text: 'Add a high score table.', kind: 'feature', priority: 'normal', model: m5, plan: '', images: [], auto: true }));
+    v = await openClassic('ui6', 'judge-cloud', '');
+    expect('classic judge: findings label', await p.locator('#at-textlabel').textContent(), 'Your findings (optional)');
+    await shot('classic-judge-form', p.locator('#addtask'));
+    await p.click('#at-submit'); await p.waitForTimeout(800);
+    expect('classic judge cloud body', bodies[1], JSON.stringify({ dir: v, text: '', kind: 'judge-fix', priority: 'normal', model: 'default', plan: '', images: [], judge: 'cloud' }));
+    v = await openClassic('ui2', 'feature', 'Add a pause key.');
+    expect('classic feature: plan row shown', String(await p.locator('#at-planrow').isVisible()), 'true');
+    expect('classic feature: plan first by default', await p.locator('#at-plan').inputValue(), '');
+    const m2 = await model();
+    await p.click('#at-submit'); await p.waitForTimeout(800);
+    expect('classic feature body', bodies[2], JSON.stringify({ dir: v, text: 'Add a pause key.', kind: 'feature', priority: 'normal', model: m2, plan: '', images: [] }));
+    await p.unroute('**/api/queue/add');
     const trace = path.join(env.calls, 'trace.jsonl');
     expect('nothing read opencode.json', fs.existsSync(trace) ? fs.readFileSync(trace, 'utf8').trim() : '', '');
     expect('page errors', errs.join(' | ') || 'none', 'none');

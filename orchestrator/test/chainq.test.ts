@@ -91,6 +91,8 @@ describe("planLabel (final fix wave)", () => {
     expect(planLabel(root, join(root, ".harness/chains/a/1-planner.md"))).toBe("Plan v2");
     expect(planLabel(root, join(root, ".harness/runs/r1/plan.md"))).toBe("Build plan (2026-12-11)");
     expect(planLabel(root, join(root, "notes", "my-plan.md"))).toBe("my-plan.md");
+    // A Planner step's plan of record is the plan.md in its folder; its output is the step's <n>-planner.md.
+    expect(planLabel(root, join(root, ".harness/chains/a/1-planner/plan.md"))).toBe("Plan v2");
     expect(existsSync(join(root, ".harness/runs/r1/outputs.json"))).toBe(false);
   });
 });

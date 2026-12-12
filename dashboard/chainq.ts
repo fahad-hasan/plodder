@@ -57,9 +57,11 @@ export function readOutputs(dir: string): Output[] {
 }
 
 /** The task card's name for a chain's plan of record: its label in outputs.json (read only, never seeded), else the
- *  label of a plan made outside chains, else the file name. */
+ *  label of a plan made outside chains, else the file name. A Planner step's plan of record is `<n>-planner/plan.md`
+ *  while its output is `<n>-planner.md` (chain.ts planJsonFor), so both count as the same plan. */
 export function planLabel(dir: string, path: string): string {
-  const same = (o: Output) => resolve(o.path ?? "") === resolve(path);
+  const p = resolve(path);
+  const same = (o: Output) => !!o.path && (resolve(o.path) === p || resolve(o.path.replace(/\.md$/, ""), "plan.md") === p);
   let list: Output[] = [];
   try { const l = JSON.parse(readFileSync(join(dir, ".harness", "outputs.json"), "utf8").replace(/^\uFEFF/, "")); if (Array.isArray(l)) list = l; } catch { /* none */ }
   return list.find(same)?.label ?? projectPlans(dir).find(same)?.label ?? basename(path);
