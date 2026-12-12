@@ -1,0 +1,469 @@
+// Chain dry run (plan 2026-12-12-agent-chains, Task 8a; operator 2026-12-12: "dry run the change in different configs
+// with fake model/sessions and have adequate tests"). The real chain.ts, queue.ts (+ queued.ts handler) and
+// dashboard server.ts run as child processes against a fake OpenCode (fakeoc.ts), a fake `cli.ts plan` and a fake
+// powershell.exe, all in one temp folder (dryrun/env.ts). Each config checks the final task state, the agent id of
+// every step's sessions (`<key>-<model>`), that every session in the project belongs to a step, and that nothing
+// touched opencode.json (a mode-000 decoy in the fake HOME, plus an fs tracer in every child process).
+//   cd orchestrator && bun test test/dryrun.test.ts
+
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { defaultReply } from "./fakeoc";
+import { REPO, startDryRun, type DryRun } from "./dryrun/env";
+
+let d: DryRun;
+beforeAll(async () => { d = await startDryRun({ dashboard: true }); }, 60_000);
+afterAll(async () => { await d?.stop(); }, 30_000);
+
+const T = 90_000;   // per config: a few chain.ts launches and fake turns
+const S = (agent: string, model = "local") => ({ agent, model });
+const APPROVAL = { agent: "approval" };
+const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+const Q = (id: string, question: string) => ({ id, question, options: ["Yes", "No", "Only on the main screen"], recommended: "Yes" });
+
+const view = async () => d.q("/view");
+const task = async (id: string) => (await view()).tasks.find((t: any) => t.id === id);
+async function waitTask(id: string, pred: (t: any) => boolean, what: string, ms = 60_000): Promise<any> {
+  const end = Date.now() + ms;
+  let t: any;
+  while (Date.now() < end) {
+    t = await task(id);
+    if (t && pred(t)) return t;
+    await Bun.sleep(150);
+  }
+  throw new Error(`task ${id}: timed out waiting for ${what}; last state ${t?.state} ${t?.error ?? ""} ${t?.result ?? ""}`);
+}
+const isState = (...s: string[]) => (t: any) => s.includes(t.state);
+async function add(project: string, steps: unknown[], text: string, extra: Record<string, unknown> = {}): Promise<any> {
+  const r = await d.q("/add", { task: { dir: join(d.code, project), text, kind: "chain", steps, ...extra }, by: "dryrun" });
+  if (!r.ok) throw new Error(`add: ${r.error}`);
+  return r.task;
+}
+async function act(path: string, body: unknown) { const r = await d.q(path, body); if (!r.ok) throw new Error(`${path}: ${r.error}`); }
+const chain = async (id: string): Promise<{ chain: any; state: any }> => d.q(`/chain?id=${id}`);
+const ses = (id: string) => d.fake.sessions.get(id)!;
+const outputs = (project: string): any[] => JSON.parse(readFileSync(join(d.code, project, ".harness", "outputs.json"), "utf8"));
+const cliCalls = (project: string) => d.jsonl("cli").filter((c) => c.argv[1] === join(d.code, project));
+const psCalls = (project: string) => d.jsonl("ps").filter((c) => c.cwd === join(d.code, project));
+
+/** Every step's sessions run as the agent id the step names (null: none, for an Approval or a step that never ran),
+ *  and every session the fake saw in the project belongs to one of the chain's steps. */
+async function expectAgents(id: string, project: string, want: (string | null)[]) {
+  const { state } = await chain(id);
+  want.forEach((w, i) => {
+    const list: string[] = state.steps[i].sessions;
+    if (w === null) expect({ step: i + 1, sessions: list }).toEqual({ step: i + 1, sessions: [] });
+    else {
+      expect({ step: i + 1, n: list.length > 0 }).toEqual({ step: i + 1, n: true });
+      for (const s of list) expect({ step: i + 1, agent: ses(s)?.agent }).toEqual({ step: i + 1, agent: w });
+    }
+  });
+  const mine = state.steps.flatMap((s: any) => s.sessions);
+  return { mine, all: d.fake.inDir(join(d.code, project)).map((s) => s.id) };
+}
+async function expectOwnSessions(ids: string[], project: string) {
+  const mine = (await Promise.all(ids.map(async (id) => (await chain(id)).state.steps.flatMap((s: any) => s.sessions)))).flat();
+  expect([...mine].sort()).toEqual(d.fake.inDir(join(d.code, project)).map((s) => s.id).sort());
+}
+
+/** Nothing read opencode.json; every OpenCode call carried the fake service.json's password; every agent id exists. */
+function expectClean() {
+  expect(d.jsonl("trace")).toEqual([]);
+  expect(statSync(d.decoy).mode & 0o777).toBe(0);
+  expect(d.fake.calls.filter((c) => !c.authorized)).toEqual([]);
+  expect([...d.fake.sessions.values()].filter((s) => !s.known).map((s) => s.agent)).toEqual([]);
+}
+
+test("1. Small change: Coder [done, 1 step]", async () => {
+  d.project("c01");
+  const t = await add("c01", [S("coder")], "Fix the typo in the title.");
+  const end = await waitTask(t.id, isState("done", "failed"), "done");
+  expect(end.state).toBe("done");
+  expect(end.result).toBe("chain done (1 steps)");
+  const { state } = await chain(t.id);
+  expect(state.steps.map((s: any) => s.status)).toEqual(["done"]);
+  await expectAgents(t.id, "c01", ["coder-local"]);
+  await expectOwnSessions([t.id], "c01");
+  expect(ses(state.steps[0].sessions[0]).prompts[0]).toStartWith("Fix the typo in the title.");
+  expect(outputs("c01").map((o) => o.label)).toEqual(["Coder changes"]);
+  expect(readFileSync(state.steps[0].output, "utf8")).toMatch(/Changed files:\n- src\/coder-local-ses_\d+-1\.txt/);
+  expectClean();
+}, T);
+
+test("2. Feature: Planner(minimax) > Approval > Coder > Judge(minimax) > Coder, 2 question rounds, approve with a note", async () => {
+  d.project("c02");
+  d.fixture("c02", { rounds: [[Q("q1", "Show a reset button?"), Q("q2", "Confirm before reset?")], [Q("q3", "Where does it go?")]] });
+  const t = await add("c02", [S("planner", "minimax"), APPROVAL, S("coder"), S("judge", "minimax"), S("coder")], "Add a reset button. dry:judge-minimax=2");
+  let w = await waitTask(t.id, isState("questions", "failed", "done"), "round 1 questions");
+  expect(w.state).toBe("questions");
+  expect(w.questions.map((q: any) => q.id)).toEqual(["q1", "q2"]);
+  await act("/answer", { id: t.id, answers: { q1: "b" } });
+  w = await waitTask(t.id, (x) => (x.state === "questions" && x.questions?.[0]?.id === "q3") || ["failed", "done", "plan_ready"].includes(x.state), "round 2 questions");
+  expect(w.questions.map((q: any) => q.id)).toEqual(["q3"]);
+  await act("/answer", { id: t.id, answers: { q3: "Only on the main screen" } });
+  w = await waitTask(t.id, isState("plan_ready", "failed", "done"), "the approval");
+  expect(w.state).toBe("plan_ready");
+  expect(w.step).toBe(2);
+  const plan = await d.q(`/plan?id=${t.id}`);
+  expect(plan.markdown).toContain("Written by planner-minimax");
+  await act("/approve", { id: t.id, note: "Keep the reset button small." });
+  const end = await waitTask(t.id, isState("done", "failed"), "done");
+  expect(end.state).toBe("done");
+
+  const { state } = await chain(t.id);
+  expect(state.steps.map((s: any) => s.status)).toEqual(["done", "done", "done", "done", "done"]);
+  expect(state.steps[0].answers).toEqual([{ q1: "b", q2: "Yes" }, { q3: "Only on the main screen" }]);
+  expect(state.steps[1]).toMatchObject({ approved: true, note: "Keep the reset button small." });
+  // the planner: --ask, then --continue per answered round, always as planner-minimax
+  const calls = cliCalls("c02");
+  expect(calls.map((c) => (c.argv.includes("--ask") ? "ask" : c.argv.includes("--continue") ? "continue" : "other"))).toEqual(["ask", "continue", "continue"]);
+  for (const c of calls) expect(c.argv.slice(-2)).toEqual(["--agent", "planner-minimax"]);
+  expect(calls.map((c) => c.answers ?? null)).toEqual([null, { q1: "b", q2: "Yes" }, { q3: "Only on the main screen" }]);
+  // the note reaches step 3 only
+  const coder3 = ses(state.steps[2].sessions[0]), coder5 = ses(state.steps[4].sessions[0]);
+  expect(coder3.prompts[0]).toContain("Note from the operator: Keep the reset button small.");
+  expect(coder3.prompts[0]).toContain("Input (Feature plan: Plan for c02)");
+  expect(coder5.prompts[0]).not.toContain("Note from the operator");
+  // the judge's 2 findings: step 5 runs with both
+  expect(state.steps[3].findings).toBe(2);
+  expect(coder5.prompts[0]).toContain("judge-minimax finding 1");
+  expect(coder5.prompts[0]).toContain("judge-minimax finding 2");
+  expect(ses(state.steps[3].sessions[0]).prompts[0]).toContain("PACK:\nFAKE PACK of");
+  expect(psCalls("c02").length).toBe(1);
+  await expectAgents(t.id, "c02", ["planner-minimax", null, "coder-local", "judge-minimax", "coder-local"]);
+  expect(state.steps[0].sessions.length).toBe(3);   // one per cli.ts call
+  await expectOwnSessions([t.id], "c02");
+  expect(outputs("c02").map((o) => o.label).sort()).toEqual(["Coder changes", "Coder changes", "Feature plan: Plan for c02", "Judge findings"]);
+  expectClean();
+}, T);
+
+test("3. Feature (auto): no Approval, judge none [done; step 5 skipped; planner ran --accept-recommendations]", async () => {
+  d.project("c03");
+  d.fixture("c03", { rounds: [[Q("q1", "Show a reset button?")]] });
+  const t = await add("c03", [S("planner", "minimax"), S("coder"), S("judge", "minimax"), S("coder")], "Add a reset button. dry:judge-minimax=0");
+  const end = await waitTask(t.id, isState("done", "failed", "questions", "plan_ready"), "done");
+  expect(end.state).toBe("done");
+  const { state } = await chain(t.id);
+  expect(state.steps.map((s: any) => s.status)).toEqual(["done", "done", "done", "skipped"]);
+  expect(state.steps[3].note).toBe("nothing to fix");
+  expect(state.steps[2].findings).toBe(0);
+  const calls = cliCalls("c03");
+  expect(calls.length).toBe(1);
+  expect(calls[0].argv).toContain("--accept-recommendations");
+  expect(calls[0].argv).not.toContain("--ask");
+  expect(calls[0].argv.slice(-2)).toEqual(["--agent", "planner-minimax"]);
+  // the cloud judge got the coder's notes in its pack
+  const ps = psCalls("c03");
+  expect(ps.length).toBe(1);
+  expect(ps[0].argv.at(-1)).toContain("-Notes '");
+  await expectAgents(t.id, "c03", ["planner-minimax", "coder-local", "judge-minimax", null]);
+  await expectOwnSessions([t.id], "c03");
+  expectClean();
+}, T);
+
+test("4. Planner(local) alone [questions > answered > done, Plan v1]; then Planner(opus) carrying it forward [Plan v2]", async () => {
+  d.project("c04", { "README.md": "# empty project\n" });
+  d.fixture("c04", { rounds: [[Q("q1", "Single player?")]], summary: "Counter game" });
+  const t1 = await add("c04", [S("planner")], "Plan a counter game.");
+  const w = await waitTask(t1.id, isState("questions", "failed", "done"), "questions");
+  expect(w.state).toBe("questions");
+  await act("/answer", { id: t1.id, answers: { q1: "a" } });
+  const e1 = await waitTask(t1.id, isState("done", "failed"), "done");
+  expect(e1.state).toBe("done");
+  const o1 = outputs("c04");
+  expect(o1.map((o) => [o.label, o.kind])).toEqual([["Plan v1", "plan"]]);
+  await expectAgents(t1.id, "c04", ["planner-local"]);
+  for (const c of cliCalls("c04")) expect(c.argv.slice(-2)).toEqual(["--agent", "planner-local"]);
+
+  d.fixture("c04", { rounds: [], summary: "Counter game v2" });
+  const t2 = await add("c04", [S("planner", "opus")], "Add a high score table.", { continuesFrom: o1[0].id });
+  const e2 = await waitTask(t2.id, isState("done", "failed", "questions"), "done");
+  expect(e2.state).toBe("done");
+  expect(e2.continuesFrom).toBe(o1[0].path);
+  const labels = outputs("c04").map((o) => o.label);
+  expect(labels).toEqual(["Plan v1", "Plan v2"]);
+  const calls2 = cliCalls("c04").slice(2);
+  expect(calls2.map((c) => c.argv.slice(-2).join(" "))).toEqual(["--agent planner-opus", "--agent planner-opus"]);
+  expect(calls2[0].request).toContain(`Input (Plan v1): ${o1[0].path}`);
+  expect(calls2[0].request).toContain("Written by planner-local (fake planner).");
+  expect(calls2[0].request).toContain(`Plan of record: ${o1[0].path}`);
+  const { state } = await chain(t2.id);
+  expect(state.planOfRecord).toEndWith("1-planner/plan.md");
+  await expectAgents(t2.id, "c04", ["planner-opus"]);
+  await expectOwnSessions([t1.id, t2.id], "c04");
+  expectClean();
+}, T);
+
+test("5. Operator's example: Planner > Coder > Quick Review(none) > Coder > Judge(1) > Coder [step 4 skipped, 6 ran]", async () => {
+  d.project("c05");
+  const t = await add("c05", [S("planner"), S("coder"), S("quick-review"), S("coder"), S("judge", "minimax"), S("coder")], "Add dark mode. dry:quick-review-local=0 dry:judge-minimax=1");
+  const end = await waitTask(t.id, isState("done", "failed", "questions", "plan_ready"), "done");
+  expect(end.state).toBe("done");
+  const { state } = await chain(t.id);
+  expect(state.steps.map((s: any) => s.status)).toEqual(["done", "done", "done", "skipped", "done", "done"]);
+  expect(state.steps[2].findings).toBe(0);
+  expect(state.steps[4].findings).toBe(1);
+  expect(ses(state.steps[5].sessions[0]).prompts[0]).toContain("judge-minimax finding 1");
+  expect(cliCalls("c05")[0].argv).toContain("--accept-recommendations");
+  expect(cliCalls("c05")[0].argv.slice(-2)).toEqual(["--agent", "planner-local"]);
+  await expectAgents(t.id, "c05", ["planner-local", "coder-local", "quick-review-local", null, "judge-minimax", "coder-local"]);
+  await expectOwnSessions([t.id], "c05");
+  expectClean();
+}, T);
+
+test("6. Judge(local) > Judge(minimax) > Coder [one Coder; the second judge sees the first's findings; the coder gets both]", async () => {
+  d.project("c06");
+  const t = await add("c06", [S("judge"), S("judge", "minimax"), S("coder")], "Check the scoring. dry:judge-local=1 dry:judge-minimax=1");
+  const end = await waitTask(t.id, isState("done", "failed"), "done");
+  expect(end.state).toBe("done");
+  const { state } = await chain(t.id);
+  expect(state.steps.map((s: any) => s.status)).toEqual(["done", "done", "done"]);
+  const j2 = ses(state.steps[1].sessions[0]).prompts[0], coder = ses(state.steps[2].sessions[0]).prompts[0];
+  expect(j2).toContain("EARLIER FINDINGS");
+  expect(j2).toContain("judge-local finding 1");
+  expect(coder).toContain("judge-local finding 1");
+  expect(coder).toContain("judge-minimax finding 1");
+  expect(psCalls("c06")[0].argv.at(-1)).not.toContain("-Notes");
+  expect(d.fake.inDir(join(d.code, "c06")).filter((s) => s.key === "coder").length).toBe(1);
+  await expectAgents(t.id, "c06", ["judge-local", "judge-minimax", "coder-local"]);
+  await expectOwnSessions([t.id], "c06");
+  expectClean();
+}, T);
+
+test("7. Task Coder on a 3-task plan.json [3 prompts in one session, in order]", async () => {
+  const dir = d.project("c07");
+  const pd = join(dir, ".harness", "plans", "p1");
+  mkdirSync(pd, { recursive: true });
+  const tasks = [1, 2, 3].map((k) => ({ id: `T${k}`, goal: `Goal ${k}`, done_when: `Check ${k}` }));
+  writeFileSync(join(pd, "plan.json"), JSON.stringify({ summary: "Three tasks", requirements: [], tasks }));
+  writeFileSync(join(pd, "plan.md"), "# Three tasks\n");
+  const t = await add("c07", [S("task-coder")], "Build the plan.", { continuesFrom: "plan-p1" });
+  const end = await waitTask(t.id, isState("done", "failed"), "done");
+  expect(end.state).toBe("done");
+  const { state } = await chain(t.id);
+  expect(state.steps[0].sessions.length).toBe(1);
+  const prompts = ses(state.steps[0].sessions[0]).prompts;
+  expect(prompts.length).toBe(3);
+  expect(prompts[0]).toStartWith("Build the plan.");
+  expect(prompts[0]).toContain("TASK T1 (1 of 3): Goal 1\nDone when: Check 1");
+  expect(prompts[1]).toBe("TASK T2 (2 of 3): Goal 2\nDone when: Check 2");
+  expect(prompts[2]).toBe("TASK T3 (3 of 3): Goal 3\nDone when: Check 3");
+  expect(readFileSync(state.steps[0].output, "utf8")).toMatch(/## Task T1[\s\S]*## Task T2[\s\S]*## Task T3[\s\S]*Changed files:/);
+  await expectAgents(t.id, "c07", ["task-coder-local"]);
+  expectClean();
+}, T);
+
+test("8. A Coder that stalls [failed at step 1, stuck]; Retry with the fake behaving [step 1 again, done]", async () => {
+  d.project("c08");
+  const t = await add("c08", [S("coder")], "Rename the button. dry:coder-local=stall");
+  const f = await waitTask(t.id, isState("failed", "done"), "the failure");
+  expect(f.state).toBe("failed");
+  expect(f.error).toContain("failed at step 1: stuck");
+  let { state } = await chain(t.id);
+  expect(state.steps[0].sessions.length).toBe(1);
+  const stuck = ses(state.steps[0].sessions[0]);
+  expect(stuck.prompts.length).toBe(3);   // the first message, then "continue" twice: 3 empty turns
+  expect(stuck.prompts.slice(1)).toEqual(["continue", "continue"]);
+  d.fake.behave = true;
+  try {
+    await act("/retry", { id: t.id });
+    const end = await waitTask(t.id, isState("done", "failed"), "done after retry");
+    expect(end.state).toBe("done");
+    ({ state } = await chain(t.id));
+    expect(state.steps[0].sessions.length).toBe(2);
+    expect(stuck.prompts.length).toBe(3);
+    expect(ses(state.steps[0].sessions[1]).prompts.length).toBe(1);
+    expect(state.steps[0].status).toBe("done");
+    expect(state.steps[0].error).toBeUndefined();
+  } finally { d.fake.behave = false; }
+  await expectAgents(t.id, "c08", ["coder-local"]);
+  await expectOwnSessions([t.id], "c08");
+  expectClean();
+}, T);
+
+test("9. A Judge reply without NOTES [failed; the following Coder pending]", async () => {
+  d.project("c09");
+  const t = await add("c09", [S("judge"), S("coder")], "Check it. dry:judge-local=nonotes");
+  const f = await waitTask(t.id, isState("failed", "done"), "the failure");
+  expect(f.state).toBe("failed");
+  expect(f.error).toContain("failed at step 1: the reply has no NOTES block");
+  const { state } = await chain(t.id);
+  expect(state.steps.map((s: any) => s.status)).toEqual(["failed", "pending"]);
+  expect(existsSync(join(d.code, "c09", ".harness", "outputs.json"))).toBe(false);
+  await expectAgents(t.id, "c09", ["judge-local", null]);
+  await expectOwnSessions([t.id], "c09");
+  expectClean();
+}, T);
+
+test("10. Kill chain.ts mid-turn and relaunch [no second prompt for the in-flight turn; finished steps not rerun]", async () => {
+  const dir = d.project("c10");
+  const cdir = join(dir, ".harness", "chains", "k10");
+  mkdirSync(cdir, { recursive: true });
+  const file = join(cdir, "chain.json");
+  writeFileSync(file, JSON.stringify({ task: "k10", dir, request: "Two coders.", images: [], steps: [S("coder"), S("coder")] }));
+  d.fake.script = (c, f) => (c.title.includes("chain k10 step 2") ? { ...defaultReply(c, f), delayMs: 4000 } : undefined);
+  const run = () => Bun.spawn([process.execPath, "run", join(REPO, "orchestrator", "src", "chain.ts"), file], { env: d.env, cwd: dir, stdout: "pipe", stderr: "pipe" });
+  const stateOf = () => JSON.parse(readFileSync(join(cdir, "state.json"), "utf8"));
+  try {
+    const p1 = run();
+    let second = "";
+    const end = Date.now() + 30_000;
+    while (Date.now() < end) {
+      const s2 = d.fake.inDir(dir).find((s) => s.title.includes("step 2"));
+      if (s2 && d.fake.calls.some((c) => c.path.startsWith(`/api/experimental/session/${s2.id}/wait`)) && existsSync(join(cdir, "state.json")) && stateOf().steps[1]?.sent) { second = s2.id; break; }
+      await Bun.sleep(50);
+    }
+    expect(second).not.toBe("");
+    p1.kill("SIGKILL");
+    await p1.exited;
+    const mid = stateOf();
+    expect(mid.steps[0].status).toBe("done");
+    expect(mid.steps[1]).toMatchObject({ status: "running", sent: true, sessions: [second] });
+    expect(ses(second).pending).toBeDefined();   // the turn is still going on the server
+    const p2 = run();
+    expect(await p2.exited).toBe(0);
+    const st = stateOf();
+    expect(st.result).toBe("done");
+    expect(st.steps.map((s: any) => s.status)).toEqual(["done", "done"]);
+    expect(st.steps[1].sessions).toEqual([second]);
+    expect(ses(second).prompts.length).toBe(1);
+    const all = d.fake.inDir(dir);
+    expect(all.length).toBe(2);
+    expect(ses(st.steps[0].sessions[0]).prompts.length).toBe(1);
+    for (const s of all) expect(s.agent).toBe("coder-local");
+    expect(readFileSync(join(cdir, "turns.jsonl"), "utf8").trim().split("\n").length).toBe(2);
+  } finally { d.fake.script = undefined; }
+  expectClean();
+}, T);
+
+test("11. Two tasks in one project, the first waiting at Approval, plus one in another project", async () => {
+  d.project("c11a");
+  d.project("c11b");
+  await act("/pause", { paused: true });
+  const a = await add("c11a", [S("coder"), APPROVAL, S("coder")], "First change in A.");
+  await Bun.sleep(10);
+  const b = await add("c11a", [S("coder")], "Second change in A.");
+  await Bun.sleep(10);
+  const c = await add("c11b", [S("coder")], "A change in B.");
+  await act("/pause", { paused: false });
+  expect((await waitTask(a.id, isState("plan_ready", "failed", "done"), "A's approval")).state).toBe("plan_ready");
+  expect((await waitTask(c.id, isState("done", "failed"), "C done")).state).toBe("done");
+  // B is held behind A's approval: still queued, nothing ran in it
+  await Bun.sleep(1500);
+  const v = await view();
+  expect(v.tasks.find((t: any) => t.id === b.id).state).toBe("queued");
+  expect(v.status).toBe("held: c11a waits for you");
+  expect(v.order).toEqual([b.id]);
+  expect(d.fake.inDir(join(d.code, "c11a")).length).toBe(1);
+  const approvedAt = Date.now();
+  await act("/approve", { id: a.id });
+  expect((await waitTask(a.id, isState("done", "failed"), "A done")).state).toBe("done");
+  expect((await waitTask(b.id, isState("done", "failed"), "B done")).state).toBe("done");
+  const ca = (await chain(a.id)).state, cb = (await chain(b.id)).state, cc = (await chain(c.id)).state;
+  const created = (id: string) => ses(id).created;
+  expect(created(cc.steps[0].sessions[0])).toBeLessThan(approvedAt);
+  expect(created(cb.steps[0].sessions[0])).toBeGreaterThan(approvedAt);
+  expect(created(cb.steps[0].sessions[0])).toBeGreaterThan(created(ca.steps[2].sessions[0]));
+  await expectAgents(a.id, "c11a", ["coder-local", null, "coder-local"]);
+  await expectAgents(b.id, "c11a", ["coder-local"]);
+  await expectAgents(c.id, "c11b", ["coder-local"]);
+  await expectOwnSessions([a.id, b.id], "c11a");
+  await expectOwnSessions([c.id], "c11b");
+  expectClean();
+}, T);
+
+test("12. Stop at an Approval [cancelled; outputs so far kept in outputs.json]", async () => {
+  d.project("c12");
+  const t = await add("c12", [S("coder"), APPROVAL, S("coder")], "Make the change, then wait.");
+  expect((await waitTask(t.id, isState("plan_ready", "failed", "done"), "the approval")).state).toBe("plan_ready");
+  await act("/cancel", { id: t.id });
+  const end = await waitTask(t.id, isState("cancelled"), "cancelled");
+  expect(end.state).toBe("cancelled");
+  await Bun.sleep(1500);   // the queue never launches it again
+  expect((await task(t.id)).state).toBe("cancelled");
+  const { state } = await chain(t.id);
+  expect(state).toMatchObject({ result: "stopped", stopped: true });
+  expect(state.steps.map((s: any) => s.status)).toEqual(["done", "waiting", "pending"]);
+  expect(outputs("c12").map((o) => [o.id, o.label])).toEqual([[`${t.id}-1`, "Coder changes"]]);
+  expect(existsSync(outputs("c12")[0].path)).toBe(true);
+  await expectAgents(t.id, "c12", ["coder-local", null, null]);
+  await expectOwnSessions([t.id], "c12");
+  expectClean();
+}, T);
+
+test("13. The carried-forward input file is deleted before the run [step 1 failed: input file not found]", async () => {
+  const dir = d.project("c13");
+  const pd = join(dir, ".harness", "plans", "p1");
+  mkdirSync(pd, { recursive: true });
+  writeFileSync(join(pd, "plan.json"), JSON.stringify({ summary: "Old", requirements: [], tasks: [] }));
+  writeFileSync(join(pd, "plan.md"), "# Old\n");
+  await act("/pause", { paused: true });
+  const t = await add("c13", [S("coder")], "Build on the old plan.", { continuesFrom: "plan-p1" });
+  expect(t.continuesFrom).toBe(join(pd, "plan.md"));
+  rmSync(join(pd, "plan.md"));
+  await act("/pause", { paused: false });
+  const f = await waitTask(t.id, isState("failed", "done"), "the failure");
+  expect(f.state).toBe("failed");
+  expect(f.error).toContain(`failed at step 1: input file not found: ${join(pd, "plan.md")}`);
+  const { state } = await chain(t.id);
+  expect(state.steps[0]).toMatchObject({ status: "failed", sessions: [] });
+  expect(d.fake.inDir(dir)).toEqual([]);
+  expectClean();
+}, T);
+
+test("14. Images on the task [every step's prompt lists the image paths]", async () => {
+  d.project("c14");
+  const t = await add("c14", [S("planner", "minimax"), S("coder"), S("judge", "minimax"), S("coder")], "Match the screenshots. dry:judge-minimax=1", { images: [PNG, PNG] });
+  expect(t.images.length).toBe(2);
+  const end = await waitTask(t.id, isState("done", "failed", "questions"), "done");
+  expect(end.state).toBe("done");
+  const { state, chain: cf } = await chain(t.id);
+  expect(cf.images).toEqual(t.images);
+  const block = `Images (the operator's screenshots):\n${t.images.map((p: string) => `- ${p}`).join("\n")}`;
+  expect(cliCalls("c14")[0].request).toContain(block);
+  for (const i of [1, 2, 3]) expect({ step: i + 1, has: ses(state.steps[i].sessions[0]).prompts[0].includes(block) }).toEqual({ step: i + 1, has: true });
+  for (const p of t.images) expect(existsSync(p)).toBe(true);
+  await expectAgents(t.id, "c14", ["planner-minimax", "coder-local", "judge-minimax", "coder-local"]);
+  await expectOwnSessions([t.id], "c14");
+  expectClean();
+}, T);
+
+test("15. Cloud steps [model per session from the agent id; /api/chain-cost sums the fake costs and matches each session]", async () => {
+  d.project("c15");
+  const t = await add("c15", [S("planner", "opus"), S("coder"), S("judge", "minimax"), S("coder"), S("research", "minimax")], "Add sound. dry:judge-minimax=1");
+  const end = await waitTask(t.id, isState("done", "failed", "questions"), "done");
+  expect(end.state).toBe("done");
+  const { state } = await chain(t.id);
+  await expectAgents(t.id, "c15", ["planner-opus", "coder-local", "judge-minimax", "coder-local", "research-minimax"]);
+  // the model each session ran on, from its agent id (opencode/agents.json)
+  const models = state.steps.map((s: any) => s.sessions.map((id: string) => `${ses(id).providerID}/${ses(id).modelID}`));
+  expect(models).toEqual([["anthropic/claude-opus-5-5"], ["llama/local-coder"], ["openrouter/minimax-m4-medium"], ["llama/local-coder"], ["openrouter/minimax-m4-low"]]);
+  const perStep = state.steps.map((s: any) => s.sessions.reduce((a: number, id: string) => a + d.fake.costOf(id), 0));
+  expect(perStep).toEqual([0.5, 0, 0.125, 0, 0.125]);   // 2 assistant messages a turn: Opus 0.25, MiniMax 0.0625 each
+  const total = perStep.reduce((a: number, b: number) => a + b, 0);
+  expect(end.sessions).toEqual(state.steps.flatMap((s: any) => s.sessions));
+  // the dashboard: /api/chain-cost (counted in the background, so asked until it lands) and the session page's API
+  const base = `http://127.0.0.1:${d.dashPort}`;
+  let cost: any;
+  const until = Date.now() + 40_000;
+  while (Date.now() < until) {
+    const r = await fetch(`${base}/api/chain-cost?id=${t.id}`);
+    if (r.ok) { cost = await r.json(); if (cost.cost === total) break; }
+    await Bun.sleep(500);
+  }
+  expect(cost?.cost).toBe(total);
+  expect(cost.sessions.map((s: any) => s.id)).toEqual(end.sessions);
+  for (const s of cost.sessions) {
+    const page: any = await (await fetch(`${base}/api/session?id=${s.id}`)).json();
+    expect({ id: s.id, chain: s.cost, page: page.cloud?.cost ?? 0 }).toEqual({ id: s.id, chain: d.fake.costOf(s.id), page: d.fake.costOf(s.id) });
+  }
+  expectClean();
+}, T);
+
+test("the dry run touched nothing outside its temp folder", () => {
+  expect(existsSync(join(REPO, "dashboard", "dashboard.json"))).toBe(false);
+  expect(existsSync(join(REPO, "dashboard", "cache"))).toBe(false);
+  expect(existsSync(join(REPO, "queue"))).toBe(false);
+  expectClean();
+});

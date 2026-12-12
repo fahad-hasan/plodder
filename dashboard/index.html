@@ -1950,7 +1950,7 @@ function chainRows(t) {
     const meta = [mins(minutes), ss.findings != null ? `${ss.findings} finding${ss.findings === 1 ? "" : "s"}` : "", money].filter(Boolean).join(" · ");
     const now = st && st.step === i + 1 && ["running", "waiting", "failed"].includes(ss.status);
     return `<li class="cstep${now ? " now" : ""}"><div class="row"><span class="sn">${i + 1}</span><b>${esc(stepName(s))}</b>${s.agent === "approval" ? "" : `<span class="kchip">${esc(modelName(s.model))}${isCloud(s) ? " (cloud)" : ""}</span>`}<span class="grow"></span>${meta ? `<span class="small muted">${esc(meta)}</span>` : ""}${pill(cls, word)}${sess.length ? openBtn(sess.at(-1), "Open") : ""}</div>
-      ${ss.status === "skipped" ? `<div class="sout">Nothing to fix, so this step was skipped.</div>` : ""}${ss.output ? outDetails(t, i + 1, ss.output) : ""}${ss.note ? `<div class="sout">Your note: ${esc(ss.note)}</div>` : ""}${ss.error ? `<div class="serr">${esc(ss.error)}</div>` : ""}</li>`;
+      ${ss.status === "skipped" ? `<div class="sout">Nothing to fix, so this step was skipped.</div>` : ""}${ss.output ? outDetails(t, i + 1, ss.output) : ""}${s.agent === "approval" && ss.note ? `<div class="sout">Your note: ${esc(ss.note)}</div>` : ""}${ss.error ? `<div class="serr">${esc(ss.error)}</div>` : ""}</li>`;
   }).join("");
   const from = t.continuesFrom ? `<div class="small muted" style="margin-top:8px;overflow-wrap:anywhere" title="${esc(t.continuesFrom)}">Continues from ${esc(fileName(t.continuesFrom))}</div>` : "";
   return `${from}<ol class="csteps" aria-label="Steps">${rows}</ol>`;

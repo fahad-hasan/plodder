@@ -1,0 +1,216 @@
+// UI dry run of agent chains (plan 2026-12-12-agent-chains, Task 8a): the real add form and task cards of the real
+// dashboard (server.ts) against the dry-run queue, chain.ts and fake OpenCode (orchestrator/test/dryrun/env.ts serve).
+// Builds configs 2, 5 and 6 of the dry-run matrix by template, drag and model dropdowns, answers the Planner's two
+// question rounds and approves with a note in the card, then retries config 8 (a stalling Coder) once the fake behaves.
+// Nothing touches the PC, OpenCode or a model; everything lives in one temp folder that env.ts removes at the end.
+//   node dashboard/test/dryrun-ui.cjs
+// Env (all optional): PLAYWRIGHT_CORE (playwright-core folder), CHROME_PATH (headless shell), DRYRUN_SHOTS (screenshot
+// folder; default a new folder in the OS temp folder), BUN (bun binary).
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawn } = require('child_process');
+
+const PW = process.env.PLAYWRIGHT_CORE || '/Users/me/.npm/_npx/9833c18b2d85bc59/node_modules/playwright-core';
+const CHROME = process.env.CHROME_PATH || '/Users/me/Library/Caches/ms-playwright/chromium_headless_shell-1248/chrome-headless-shell-mac-arm64/chrome-headless-shell';
+const OUT = process.env.DRYRUN_SHOTS || path.join(os.tmpdir(), `plodder-dryrun-ui-${Date.now()}`);
+const BUN = process.env.BUN || 'bun';
+const REPO = path.resolve(__dirname, '..', '..');
+const { chromium } = require(PW);
+
+let failures = 0;
+const expect = (what, got, want) => {
+  const ok = got === want;
+  console.log(`${ok ? 'OK  ' : 'FAIL'} ${what}: ${got}${ok ? '' : `  (want ${want})`}`);
+  if (!ok) failures++;
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Starts env.ts serve and resolves with its JSON line (ports and folders). */
+function startEnv() {
+  const child = spawn(BUN, ['run', path.join(REPO, 'orchestrator', 'test', 'dryrun', 'env.ts'), 'serve'], { stdio: ['pipe', 'pipe', 'inherit'] });
+  return new Promise((resolve, reject) => {
+    let buf = '';
+    const t = setTimeout(() => reject(new Error('env.ts serve did not start in 60 s')), 60_000);
+    child.stdout.on('data', (d) => {
+      buf += d;
+      const line = buf.split('\n').find((l) => l.startsWith('{'));
+      if (line) { clearTimeout(t); resolve({ child, env: JSON.parse(line) }); }
+    });
+    child.on('exit', (c) => reject(new Error(`env.ts exited ${c}`)));
+  });
+}
+
+(async () => {
+  fs.mkdirSync(OUT, { recursive: true });
+  const { child, env } = await startEnv();
+  const DASH = `http://127.0.0.1:${env.dash}`;
+  let browser;
+  try {
+    // Projects (made before the page lists folders) and the Planner's questions for config 2.
+    for (const n of ['ui2', 'ui5', 'ui6', 'ui8']) {
+      fs.mkdirSync(path.join(env.code, n, 'src'), { recursive: true });
+      fs.writeFileSync(path.join(env.code, n, 'src', 'app.js'), "console.log('hi')\n");
+    }
+    const Q = (id, question) => ({ id, question, options: ['Yes', 'No', 'Only on the main screen'], recommended: 'Yes' });
+    fs.writeFileSync(path.join(env.fixtures, 'ui2.json'), JSON.stringify({ rounds: [[Q('q1', 'Show a reset button?'), Q('q2', 'Confirm before reset?')], [Q('q3', 'Where does it go?')]] }));
+
+    browser = await chromium.launch({ executablePath: CHROME });
+    const p = await browser.newPage({ viewport: { width: 1400, height: 1000 } });
+    const errs = [];
+    p.on('pageerror', (e) => errs.push(e.message));
+    p.on('console', (m) => { if (m.type() === 'error') errs.push('console: ' + m.text()); });
+    await p.goto(`${DASH}/#queue`);
+    await p.waitForTimeout(3000);
+
+    // The page repaints every 5 s, which can replace a card under an element screenshot: try again.
+    const shot = async (name, loc) => {
+      const f = path.join(OUT, `${name}.png`);
+      for (let k = 0; ; k++) {
+        try { await (loc ?? p).screenshot({ path: f, timeout: 4000, ...(loc ? {} : { fullPage: true }) }); break; }
+        catch (e) { if (k >= 3) throw e; await p.waitForTimeout(700); }
+      }
+      console.log('shot', f);
+    };
+    const chips = async () => (await p.locator('#at-chain .stepchip').evaluateAll((els) => els.map((e) => {
+      const sel = e.querySelector('select'); const m = sel ? sel.options[sel.selectedIndex].text : (e.querySelector('.smodel')?.textContent ?? '');
+      return e.querySelector('b').textContent + (m ? ` (${m})` : '');
+    }))).join(' > ');
+    const rows = async (id) => (await p.locator(`#q-${id} .cstep`).evaluateAll((els) => els.map((e) => e.querySelector('b').textContent + ':' + e.querySelector('.chip').textContent))).join(' ');
+    const queueJson = async () => (await fetch(`${DASH}/api/queue`)).json();
+    const taskOf = async (proj) => (await queueJson()).tasks.find((t) => t.dir.endsWith(`/${proj}`));
+    /** Polls the page (it repaints every 5 s) until f() is true. */
+    const waitUntil = async (what, f, ms = 60_000) => {
+      const end = Date.now() + ms;
+      while (Date.now() < end) { if (await f().catch(() => false)) return true; await p.waitForTimeout(500); }
+      console.log(`FAIL timed out: ${what}`); failures++; return false;
+    };
+    const drag = async (from, to) => {
+      const c = p.locator('#at-chain .stepchip');
+      await c.nth(from).dragTo(c.nth(to), { sourcePosition: { x: 14, y: 12 }, targetPosition: { x: 4, y: 12 } });
+      await p.waitForTimeout(300);
+    };
+    /** Opens the add form for a project, picks a template, lets `edit` change the steps, checks them and submits. */
+    async function addChain(proj, tpl, text, want, edit) {
+      await p.locator('[data-addtask]').first().click(); await p.waitForTimeout(800);
+      const v = (await p.locator('#at-dir option').evaluateAll((os) => os.map((o) => o.value))).find((x) => x.replace(/\\/g, '/').endsWith(`/${proj}`));
+      await p.selectOption('#at-dir', v); await p.waitForTimeout(800);
+      await p.selectOption('#at-tpl', tpl); await p.waitForTimeout(300);
+      await p.fill('#at-text', text);
+      if (edit) await edit();
+      expect(`${proj} steps`, await chips(), want);
+      await shot(`${proj}-form`, p.locator('#addtask'));
+      await p.click('#at-submit'); await p.waitForTimeout(1500);
+      expect(`${proj} dialog closed`, String(await p.locator('#addtask').evaluate((d) => d.open)), 'false');
+      const t = await taskOf(proj);
+      console.log(`${proj}: task ${t?.id} ${JSON.stringify(t?.chain)}`);
+      return t;
+    }
+
+    // Config 2: Feature as the template gives it.
+    const t2 = await addChain('ui2', 'feature', 'Add a reset button. dry:judge-minimax=2',
+      'Planner (MiniMax (cloud)) > Approval > Coder (Local) > Judge (MiniMax (cloud)) > Coder (Local)');
+    // Config 5: Feature (auto), + Quick Review, two drags, Planner on the local model.
+    const t5 = await addChain('ui5', 'feature-auto', 'Add dark mode. dry:quick-review-local=0 dry:judge-minimax=1',
+      'Planner (Local) > Coder (Local) > Quick Review (Local) > Coder (Local) > Judge (MiniMax (cloud)) > Coder (Local)', async () => {
+        await p.click('#at-plus'); await p.click('#at-menu [data-sadd="quick-review"]'); await p.waitForTimeout(300);
+        expect('ui5 after + Quick Review', await chips(), 'Planner (MiniMax (cloud)) > Coder (Local) > Judge (MiniMax (cloud)) > Coder (Local) > Quick Review (Local) > Coder (Local)');
+        await drag(4, 2);   // Quick Review before the Judge
+        await drag(5, 3);   // its Coder before the Judge too
+        await p.selectOption('#at-chain [data-smodel="0"]', 'local'); await p.waitForTimeout(300);
+      });
+    // Config 6: Judge, + Judge, drag, remove a Coder, second Judge on MiniMax.
+    const t6 = await addChain('ui6', 'judge', 'Check the scoring. dry:judge-local=1 dry:judge-minimax=1',
+      'Judge (Local) > Judge (MiniMax (cloud)) > Coder (Local)', async () => {
+        await p.click('#at-plus'); await p.click('#at-menu [data-sadd="judge"]'); await p.waitForTimeout(300);
+        expect('ui6 after + Judge', await chips(), 'Judge (Local) > Coder (Local) > Judge (Local) > Coder (Local)');
+        await drag(2, 1);
+        await p.click('#at-chain [data-sdel="3"]'); await p.waitForTimeout(300);
+        await p.selectOption('#at-chain [data-smodel="1"]', 'minimax'); await p.waitForTimeout(300);
+      });
+    // Config 8: Small change with a Coder that stalls.
+    const t8 = await addChain('ui8', 'change', 'Rename the button. dry:coder-local=stall', 'Coder (Local)');
+    expect('submitted steps ui5', JSON.stringify(t5?.chain), JSON.stringify([{ agent: 'planner', model: 'local' }, { agent: 'coder', model: 'local' }, { agent: 'quick-review', model: 'local' }, { agent: 'coder', model: 'local' }, { agent: 'judge', model: 'minimax' }, { agent: 'coder', model: 'local' }]));
+    expect('submitted steps ui6', JSON.stringify(t6?.chain), JSON.stringify([{ agent: 'judge', model: 'local' }, { agent: 'judge', model: 'minimax' }, { agent: 'coder', model: 'local' }]));
+
+    // Config 2 in the card: round 1, round 2, approval with a note.
+    const c2 = `#q-${t2.id}`;
+    await waitUntil('ui2 round 1 questions', async () => (await p.locator(`${c2} input[name="q1"]`).count()) > 0);
+    await shot('ui2-round1', p.locator(c2));
+    await p.locator(`${c2} input[name="q1"][value="b"]`).check();
+    await p.locator(`${c2} [data-qform] button[type=submit]`).click();
+    await waitUntil('ui2 round 2 questions', async () => (await p.locator(`${c2} input[name="q3"]`).count()) > 0);
+    await p.locator(`${c2} input[name="q3-text"]`).fill('Only on the main screen');
+    await shot('ui2-round2', p.locator(c2));
+    await p.locator(`${c2} [data-qform] button[type=submit]`).click();
+    await waitUntil('ui2 approval', async () => (await p.locator(`${c2} [data-capprove]`).count()) > 0);
+    await p.locator(`${c2} details[data-plan] summary`).click(); await p.waitForTimeout(1500);
+    expect('ui2 approval shows the plan', String((await p.locator(`${c2} details[data-plan] .md`).textContent()).includes('Written by planner-minimax')), 'true');
+    await p.fill(`${c2} textarea[data-anote]`, 'Keep the reset button small.');
+    await shot('ui2-approval', p.locator(c2));
+    await p.locator(`${c2} [data-capprove]`).click();
+
+    // Config 8: failed as stuck; the fake behaves; Retry from the card.
+    const c8 = `#q-${t8.id}`;
+    await waitUntil('ui8 failed', async () => (await p.locator(`${c8} [data-retry]`).count()) > 0);
+    expect('ui8 retry button', (await p.locator(`${c8} [data-retry]`).textContent()).trim(), 'Retry from step 1');
+    expect('ui8 rows when failed', await rows(t8.id), 'Coder:failed');
+    expect('ui8 error says stuck', String((await p.locator(c8).textContent()).includes('stuck')), 'true');
+    await shot('ui8-failed', p.locator(c8));
+    await fetch(`${env.fake}/_fake/behave`, { method: 'POST' });
+    await p.locator(`${c8} [data-retry]`).click();
+
+    // Final states.
+    const done = async (id) => (await queueJson()).tasks.find((t) => t.id === id)?.state === 'done';
+    for (const [id, name] of [[t2.id, 'ui2'], [t5.id, 'ui5'], [t6.id, 'ui6'], [t8.id, 'ui8']]) await waitUntil(`${name} done`, () => done(id), 90_000);
+    await p.waitForTimeout(6000);   // one repaint with the final state
+    expect('ui2 rows', await rows(t2.id), 'Planner:done Approval:approved Coder:done Judge:done Coder:done');
+    expect('ui5 rows', await rows(t5.id), 'Planner:done Coder:done Quick Review:done Coder:skipped Judge:done Coder:done');
+    expect('ui6 rows', await rows(t6.id), 'Judge:done Judge:done Coder:done');
+    // The skipped Coder says why; "Your note" is only the operator's note at an Approval, not the runner's reason.
+    expect('ui5 skipped step text', (await p.locator(`#q-${t5.id} .cstep`).nth(3).locator('.sout').allTextContents()).join(' | '), 'Nothing to fix, so this step was skipped.');
+    expect('ui2 approval note', (await p.locator(`#q-${t2.id} .cstep`).nth(1).locator('.sout').allTextContents()).join(' | '), 'Your note: Keep the reset button small.');
+    expect('ui8 rows after retry', await rows(t8.id), 'Coder:done');
+    for (const [id, name] of [[t2.id, 'ui2'], [t5.id, 'ui5'], [t6.id, 'ui6'], [t8.id, 'ui8']]) await shot(`${name}-done`, p.locator(`#q-${id}`));
+    await shot('queue-final');
+
+    // What the fake saw: the agent id of every step, the note at step 3 of config 2, both findings in config 6's Coder.
+    const fake = await (await fetch(`${env.fake}/_fake/state`)).json();
+    const sesOf = (id) => fake.sessions.find((s) => s.id === id);
+    for (const [t, want] of [[t2, ['planner-minimax', null, 'coder-local', 'judge-minimax', 'coder-local']], [t5, ['planner-local', 'coder-local', 'quick-review-local', null, 'judge-minimax', 'coder-local']], [t6, ['judge-local', 'judge-minimax', 'coder-local']], [t8, ['coder-local']]]) {
+      const st = (await (await fetch(`${DASH}/api/queue/chain?id=${t.id}`)).json()).state;
+      expect(`${t.id} agent ids`, JSON.stringify(st.steps.map((s) => (s.sessions.length ? [...new Set(s.sessions.map((x) => sesOf(x)?.agent))].join('|') : null))), JSON.stringify(want));
+      if (t === t2) {
+        expect('ui2 note reached step 3', String(sesOf(st.steps[2].sessions[0]).prompts[0].includes('Note from the operator: Keep the reset button small.')), 'true');
+        expect('ui2 answers', JSON.stringify(st.steps[0].answers), JSON.stringify([{ q1: 'b', q2: 'a' }, { q3: 'Only on the main screen' }]));   // the form sends option letters (q2: the recommended one, left checked)
+      }
+      if (t === t6) expect('ui6 coder got both findings', String(['judge-local finding 1', 'judge-minimax finding 1'].every((s) => sesOf(st.steps[2].sessions[0]).prompts[0].includes(s))), 'true');
+      if (t === t8) expect('ui8 retry made a second session', String(st.steps[0].sessions.length), '2');
+    }
+    // Cloud cost on the card: config 2 paid for 3 planner calls and 1 judge, 2 messages each at $0.0625.
+    // Sessions are counted in the background, so the API is asked until the judge's cost lands; the card re-checks
+    // a cloud step still at $0 a minute later (Task 7), so it gets up to 90 s to show the total.
+    let cost = {};
+    await waitUntil('ui2 chain cost 0.5', async () => (cost = await (await fetch(`${DASH}/api/chain-cost?id=${t2.id}`)).json()).cost === 0.5, 40_000);
+    expect('ui2 chain cost', String(cost.cost), '0.5');
+    await waitUntil('ui2 card shows cloud $0.500', async () => (await p.locator(c2).innerText()).includes('cloud $0.500'), 90_000);
+    console.log('ui2 card text:', (await p.locator(c2).innerText()).replace(/\s+/g, ' ').slice(0, 600));
+    await shot('ui2-cost', p.locator(c2));
+    const trace = path.join(env.calls, 'trace.jsonl');
+    expect('nothing read opencode.json', fs.existsSync(trace) ? fs.readFileSync(trace, 'utf8').trim() : '', '');
+    expect('page errors', errs.join(' | ') || 'none', 'none');
+  } catch (e) {
+    console.log('FAIL', e && e.stack || e);
+    failures++;
+  } finally {
+    if (browser) await browser.close();
+    const gone = child.exitCode !== null ? Promise.resolve() : new Promise((r) => child.on('exit', r));
+    child.stdin.end();
+    child.kill('SIGTERM');
+    await gone;
+    console.log(`screenshots in ${OUT}`);
+    console.log(failures ? `${failures} FAILED` : 'ALL OK');
+    process.exitCode = failures ? 1 : 0;
+  }
+})();
