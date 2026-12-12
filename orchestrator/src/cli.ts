@@ -2,7 +2,7 @@
 //   bun run orchestrator/src/cli.ts plan-and-run <project dir> "<request>" | --request-file <path> [--slots 2]
 //       [--budget 5] [--turn-timeout-min 20] [--plan-timeout-min 45] [--watchdog-min 10] [--deadline-min n (none by default)]
 //       [--fix-rounds 1] [--no-review] [--milestone-max-min 120]       (run options; the defaults are starting points)
-//   bun run orchestrator/src/cli.ts plan <project dir> ("<request>" | --request-file <path>) [--answers <json file>] [--out <dir>]
+//   bun run orchestrator/src/cli.ts plan <project dir> ("<request>" | --request-file <path>) [--answers <json file>] [--out <dir>] [--agent <id>]
 //   bun run orchestrator/src/cli.ts resume <project dir>
 //   bun run orchestrator/src/cli.ts status <project dir>
 //   bun run orchestrator/src/cli.ts map <project dir>
@@ -14,8 +14,9 @@ import { OpencodeClient } from "./opencode";
 import { repoMap, detectTestCommand } from "./repomap";
 import { runAcceptance } from "./acceptance";
 import { defaultPointerFile } from "./checks";
-import { makePlan, scopeStage, planStage, followUpStage, renderQuestions, resolveAnswers, repairPlan, validatePlan, renderPlan, type PlannerOptions, type PlanResult, type ScopeResult } from "./planner";
-import type { Session, Turn } from "./opencode";
+import { makePlan, scopeStage, planStage, followUpStage, renderQuestions, resolveAnswers, repairPlan, validatePlan, renderPlan, PLANNER_AGENT, type PlannerOptions, type PlanResult, type ScopeResult } from "./planner";
+import { WORKER_AGENT } from "./worker";
+import type { Backend, Session, Turn } from "./opencode";
 
 export function statusText(root: string): string {
   const runs = join(root, ".harness", "runs");
@@ -57,19 +58,26 @@ export function whoAnswers(o: { cmd: string; planDir?: string; ask?: boolean; co
 // plan <dir> request --ask           stage 1 only: writes scope.json and questions.md, prints the questions
 // plan <dir> --continue <plandir>    after --ask, with --answers (letters or text; {} accepts the recommendations):
 //                                    round 2 questions if the answers unlocked any (at most once), else stage 2
-async function planOnly(root: string, request: string, o: { answersFile?: string; out?: string; ask?: boolean; cont?: string; lenient?: boolean }) {
+// --agent <id>                       the planner's OpenCode agent (default planner-local)
+// meta*.json and scope.json list `sessions`: every session the plan used so far, the ask stage's and each --continue's
+// (the chain runner sums their cost). `backend` is for tests; the command line talks to OpenCode.
+export async function planOnly(root: string, request: string, o: { answersFile?: string; out?: string; ask?: boolean; cont?: string; lenient?: boolean; agent?: string; backend?: Backend }) {
   const dir = o.cont ? resolve(o.cont) : o.out ? resolve(o.out) : join(root, ".harness", "plans", new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19));
   mkdirSync(dir, { recursive: true });
   const saved = o.cont ? JSON.parse(readFileSync(join(dir, "scope.json"), "utf8")) : null;
   if (saved) request = saved.request;
   if (!request) throw new Error("a request is required");
-  const client = new OpencodeClient();
+  const client = o.backend ?? new OpencodeClient();
+  const agent = o.agent ?? PLANNER_AGENT;
+  // Sessions of earlier calls on this plan folder first (scope.json from --ask kept only `session` before the list).
+  const sessions: string[] = saved ? [...(saved.sessions ?? (saved.session?.id ? [saved.session.id] : []))] : [];
   const started = Date.now();
   const event = (kind: string, data: Record<string, unknown> = {}) => appendFileSync(join(dir, "events.jsonl"), JSON.stringify({ t: new Date().toISOString(), kind, ...data }) + "\n");
   const say = (line: string) => { console.log(line); event("say", { line }); };
   const timeout = Number(process.env.HARNESS_TURN_TIMEOUT_MS ?? 45 * 60_000);   // planner turns: see PLAN_TIMEOUT_MS
   const turns: Turn[] = [];
   const turn = async (s: Session, text: string): Promise<Turn> => {
+    if (!sessions.includes(s.id)) sessions.push(s.id);
     await client.prompt(s, text);
     let t: Turn;
     try { await client.wait(s, timeout); t = await client.lastTurn(s); }
@@ -78,14 +86,14 @@ async function planOnly(root: string, request: string, o: { answersFile?: string
     return t;
   };
   const given = o.answersFile ? JSON.parse(readFileSync(o.answersFile, "utf8")) : undefined;
-  const opts: PlannerOptions = { backend: client, root, request, testCommand: detectTestCommand(root), repoMap: repoMap(root, 12_000), skillsDir: process.env.HARNESS_SKILLS_DIR ?? join(import.meta.dir, "..", "..", "skills"), turn, say, event , lenient: o.lenient };
-  const stats = () => ({ seconds: Math.round((Date.now() - started) / 1000), turns: turns.length, generated: turns.reduce((a, t) => a + t.outputTokens, 0), toolCalls: turns.reduce((a, t) => a + t.toolCalls, 0) });
+  const opts: PlannerOptions = { backend: client, root, request, testCommand: detectTestCommand(root), repoMap: repoMap(root, 12_000), skillsDir: process.env.HARNESS_SKILLS_DIR ?? join(import.meta.dir, "..", "..", "skills"), turn, say, event , lenient: o.lenient, agent };
+  const stats = () => ({ seconds: Math.round((Date.now() - started) / 1000), turns: turns.length, generated: turns.reduce((a, t) => a + t.outputTokens, 0), toolCalls: turns.reduce((a, t) => a + t.toolCalls, 0), sessions: [...sessions] });
   const metaFile = join(dir, o.ask ? "meta.scope.json" : "meta.json");
   try {
     let r: PlanResult;
     if (o.ask) {
       const sr = await scopeStage(opts);
-      writeFileSync(join(dir, "scope.json"), JSON.stringify({ request, ...sr }, null, 2));
+      writeFileSync(join(dir, "scope.json"), JSON.stringify({ request, ...sr, sessions }, null, 2));
       writeFileSync(join(dir, "questions.md"), renderQuestions(sr.scope));
       writeFileSync(metaFile, JSON.stringify({ request, ...stats(), briefPath: sr.briefPath ?? null, ok: true }, null, 2));
       console.log(`\n${sr.scope.goal}\n\n${renderQuestions(sr.scope)}\nAnswer with a JSON file such as {"q1": "b", "q2": "my own answer"} (unanswered questions use the recommendation), then:\n  cli.ts plan ${root} --continue ${dir} --answers <file>`);
@@ -93,14 +101,14 @@ async function planOnly(root: string, request: string, o: { answersFile?: string
     }
     if (saved) {
       // A fresh session each time: everything is resent, so it works even if OpenCode restarted in between.
-      const session = await client.createSession(root, "planner", "harness: planner (continued)");
+      const session = await client.createSession(root, agent, "harness: planner (continued)");
       const sr: ScopeResult = { scope: saved.scope, session, briefText: saved.briefText ?? "", briefPath: saved.briefPath, briefIsNew: !!saved.briefIsNew };
       const answers: Record<string, string> = { ...(saved.answers ?? {}), ...(given ? resolveAnswers(sr.scope, given) : {}) };
       if ((saved.round ?? 1) === 1 && given) {
         const more = await followUpStage(opts, sr, answers);
         if (more.length) {
           sr.scope.questions.push(...more);
-          writeFileSync(join(dir, "scope.json"), JSON.stringify({ ...saved, scope: sr.scope, answers, round: 2 }, null, 2));
+          writeFileSync(join(dir, "scope.json"), JSON.stringify({ ...saved, scope: sr.scope, answers, round: 2, sessions }, null, 2));
           writeFileSync(join(dir, "questions.md"), renderQuestions(sr.scope, more));
           writeFileSync(join(dir, "meta.followup.json"), JSON.stringify({ request, ...stats(), ok: true }, null, 2));
           console.log(`\nRound 2 (last): your answers raised ${more.length} more question(s).\n\n${renderQuestions(sr.scope, more)}\nAnswer the same way, then run the same --continue command again.`);
@@ -116,7 +124,7 @@ async function planOnly(root: string, request: string, o: { answersFile?: string
       opts.answers = given;
       r = await makePlan(opts);
     }
-    writeFileSync(join(dir, "scope.json"), JSON.stringify({ request, ...(saved ?? {}), scope: r.scope, answers: r.answers }, null, 2));
+    writeFileSync(join(dir, "scope.json"), JSON.stringify({ request, ...(saved ?? {}), scope: r.scope, answers: r.answers, sessions }, null, 2));
     writeFileSync(join(dir, "plan.json"), JSON.stringify(r.plan, null, 2));
     writeFileSync(join(dir, "plan.md"), r.markdown);
     const meta = { request, ...stats(), briefPath: r.briefPath ?? null, ok: true };
@@ -162,7 +170,7 @@ async function judgeNow(root: string, request?: string) {
   writeFileSync(join(out, "prompt.md"), msg);
   const c = new OpencodeClient();
   const t0 = Date.now();
-  const s = await c.createSession(root, "judge", "harness: judge (by hand)");
+  const s = await c.createSession(root, "harness-judge", "harness: judge (by hand)");
   console.log(`judge session ${s.id} on ${root} (spec: ${plan ? `plan ${last}, ${plan.requirements.length} requirements` : "request"})`);
   await c.prompt(s, msg);
   await c.wait(s, 60 * 60_000);
@@ -176,7 +184,7 @@ async function judgeNow(root: string, request?: string) {
 async function main() {
   const [cmd, dir, ...rest] = process.argv.slice(2);
   if (!cmd || !dir) {
-    console.log("usage: cli.ts plan-and-run <dir> (\"<request>\" | --request-file <path> | --plan <plandir>) [--accept-recommendations] [--slots 1|2] [--no-acceptance] [--worker phased|continuous] [--budget n] [--turn-timeout-min n] [--watchdog-min n] [--deadline-min n] [--fix-rounds n] [--no-review] [--no-milestone-review] [--no-judge] [--milestone-max-min n] | judge <dir> [--request-file <path>] | plan <dir> (<request> | --request-file <path>) [--ask] [--answers <file> | --accept-recommendations] [--out <dir>] | plan <dir> --continue <plandir> [--answers <file>] | resume <dir> [--retry-failed] | accept <dir> [--out <dir>] | check-plan <plandir> | status <dir> | map <dir>");
+    console.log("usage: cli.ts plan-and-run <dir> (\"<request>\" | --request-file <path> | --plan <plandir>) [--accept-recommendations] [--slots 1|2] [--no-acceptance] [--worker phased|continuous] [--budget n] [--turn-timeout-min n] [--watchdog-min n] [--deadline-min n] [--fix-rounds n] [--no-review] [--no-milestone-review] [--no-judge] [--milestone-max-min n] | judge <dir> [--request-file <path>] | plan <dir> (<request> | --request-file <path>) [--ask] [--answers <file> | --accept-recommendations] [--out <dir>] [--agent <id>] | plan <dir> --continue <plandir> [--answers <file>] [--agent <id>] | resume <dir> [--retry-failed] | accept <dir> [--out <dir>] | check-plan <plandir> | status <dir> | map <dir>");
     process.exit(2);
   }
   const root = resolve(dir);
@@ -189,8 +197,8 @@ async function main() {
   // Phased mode and the versioned agents are retired (plan 2026-12-09-agent-names): one planner, one worker, one judge.
   // --worker continuous is still accepted, so older scripts and queue jobs keep working.
   if (worker && worker !== "continuous") throw new Error("--worker phased is retired: runs are continuous (plan 2026-12-09-agent-names)");
-  if (rest.includes("--worker-agent")) throw new Error("--worker-agent is retired: the worker is always the worker agent (plan 2026-12-09-agent-names)");
-  const planOpts = { answersFile: opt("--answers"), out: opt("--out"), cont: opt("--continue"), ask: flag("--ask"), lenient: true };
+  if (rest.includes("--worker-agent")) throw new Error("--worker-agent is retired: the worker is always harness-worker (plans 2026-12-09-agent-names, 2026-12-12-agent-chains)");
+  const planOpts = { answersFile: opt("--answers"), out: opt("--out"), cont: opt("--continue"), ask: flag("--ask"), lenient: true, agent: opt("--agent") };
   const planDir = opt("--plan");                 // plan-and-run: build an approved plan
   const acceptRecommendations = flag("--accept-recommendations"); // read before the request is joined from the rest
   const retryFailed = flag("--retry-failed");    // resume: run failed tasks again, even in a finished run
@@ -200,7 +208,7 @@ async function main() {
     fixRounds: num("--fix-rounds"), milestoneMaxMs: num("--milestone-max-min") ? num("--milestone-max-min")! * 60_000 : undefined, finalReview: flag("--review") ? true : (flag("--no-review"), undefined), milestoneReview: flag("--no-milestone-review") ? false : undefined, judge: flag("--judge") ? true : (flag("--no-judge"), undefined) };
   const turnMin = num("--turn-timeout-min");
   const planMin = num("--plan-timeout-min");     // read once: opt() splices the flag out (the --worker bug, P1)
-  const workerAgent = "worker";
+  const workerAgent = WORKER_AGENT;
   // The worker's harness tools are off for now (operator 2026-12-09, plan 2026-12-09-bare-worker-judge-shell): a run
   // has them only with --harness-tools, and apply-config.ps1 must grant them again too.
   const harnessTools = flag("--harness-tools");
@@ -241,7 +249,7 @@ async function main() {
   }
   const approved = planDir ? JSON.parse(readFileSync(join(resolve(planDir), "scope.json"), "utf8")).request ?? request : request;
   const orch = new Orchestrator({ root, request: request || approved, resume: cmd === "resume", slots, backend: client, planDir: planDir ? resolve(planDir) : undefined, retryFailed, skillsDir: process.env.HARNESS_SKILLS_DIR, acceptance: noAcceptance ? false : undefined,
-    ...runOpts, pointerFile: defaultPointerFile(), workerAgent, harnessTools, taskTimeoutMs: turnMin ? turnMin * 60_000 : undefined, planTimeoutMs: planMin ? planMin * 60_000 : undefined });
+    ...runOpts, pointerFile: defaultPointerFile(), workerAgent, plannerAgent: planOpts.agent, harnessTools, taskTimeoutMs: turnMin ? turnMin * 60_000 : undefined, planTimeoutMs: planMin ? planMin * 60_000 : undefined });
   const st = await orch.run();
   console.log("\n" + statusText(root));
   process.exit(st.outcome === "done" ? 0 : 1);

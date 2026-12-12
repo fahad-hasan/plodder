@@ -256,7 +256,7 @@ describe("v3 Part A: the planner faces the operator (continuous mode)", () => {
     expect(b.prompts[0]).toContain("Features: at most 15");
     expect(b.prompts[1]).not.toContain("DOMAIN BRIEF");                          // read in turn 1, not resent
     expect(b.prompts[1]).not.toContain('"check"');
-    expect(b.agents).toEqual(["planner"]);
+    expect(b.agents).toEqual(["planner-local"]);
     expect(b.prompts[1]).toContain('"outcome": "done when the user can ..."');
     expect(b.prompts[1]).not.toContain("REQUIREMENTS SKILL TEXT");
     expect(r.plan.tasks[0].done_when).toBe("none");
@@ -267,6 +267,12 @@ describe("v3 Part A: the planner faces the operator (continuous mode)", () => {
     expect(b.prompts[1]).toContain('"pitfalls"');
     expect(r.briefText).toBeUndefined();                          // nothing for the worker's design turn
     expect(existsSync(join(dir, "skills", "domains", "browser-racing-game.draft.md"))).toBe(false);   // the scope's brief is not saved
+  });
+  test("plan uses the agent it is given", async () => {
+    const dir = setup();
+    const b = new ScriptedPlanner([json(scope()), json(milestones)]);
+    await makePlan({ ...opts(b, dir, true), agent: "planner-opus" });
+    expect(b.agents[0]).toBe("planner-opus");
   });
   test("continuous mode: an existing brief is not offered, and pitfalls reach the plan markdown", async () => {
     const dir = setup();
@@ -285,7 +291,7 @@ describe("v3 Part A: the planner faces the operator (continuous mode)", () => {
     const r = await makePlan(opts(b, dir, false));
     expect(b.prompts[0]).not.toContain("TURN 1 OF 2");
     expect(b.prompts[0]).toContain("SCOPE SKILL TEXT");
-    expect(b.agents).toEqual(["planner"]);
+    expect(b.agents).toEqual(["planner-local"]);
     expect(b.prompts[1]).toContain("REQUIREMENTS SKILL TEXT");
     expect(r.markdown).toContain("## Tasks");
   });

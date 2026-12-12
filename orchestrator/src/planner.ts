@@ -32,6 +32,7 @@ export interface PlanResult { scope: Scope; answers: Record<string, string>; pla
 
 export interface PlannerOptions {
   backend: Backend;
+  agent?: string;                       // the planner's OpenCode agent (default planner-local; cli.ts plan --agent)
   root: string;                         // project directory
   request: string;
   testCommand: string;
@@ -43,6 +44,9 @@ export interface PlannerOptions {
   say?: (line: string) => void;
   event?: (kind: string, data: Record<string, unknown>) => void;
 }
+
+/** The planner's agent when none is chosen: the local model (plan 2026-12-12-agent-chains). */
+export const PLANNER_AGENT = "planner-local";
 
 const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const RID = /^R[0-9]{1,2}$/;
@@ -273,7 +277,7 @@ export async function scopeStage(o: PlannerOptions): Promise<ScopeResult> {
   const domains = join(o.skillsDir, "domains");
   const briefs = briefFiles(domains);
   const briefExists = (slug: string) => briefs.some((b) => b.slug === slug);
-  const session = await o.backend.createSession(o.root, "planner", "harness: planner");
+  const session = await o.backend.createSession(o.root, o.agent ?? PLANNER_AGENT, "harness: planner");
 
   o.say?.("Scoping the request...");
   const briefList = briefs.length ? briefs.map((b) => `- ${b.slug}${b.draft ? " (draft)" : ""}: ${o.lenient ? b.title.replace(/[ \t]*\([^)]*\)[ \t]*$/, "") : b.title}`).join("\n") : "- none yet";

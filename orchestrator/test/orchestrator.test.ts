@@ -65,14 +65,14 @@ class FakeBackend implements Backend {
     const sess = this.sessions.get(s.id)!;
     if (sess.agent === "planner" && /STAGE 1 OF 2|TURN 1 OF 2/.test(text)) { this.calls.push({ agent: "planner", phase: "scope" }); sess.replies.push(SCOPE_REPLY); return; }
     if (sess.agent === "planner" && /STAGE 2 OF 2|TURN 2 OF 2/.test(text)) sess.plan = true;
-    if (sess.agent.startsWith("worker") && (/^DESIGN TURN/.test(text) || /design\.md does not exist yet/.test(text))) {
+    if (sess.agent.startsWith("harness-worker") && (/^DESIGN TURN/.test(text) || /design\.md does not exist yet/.test(text))) {
       this.designs.push({ session: s.id, text });
       if (this.writeDesign) put(this.root, ".harness/design.md", "# Design\n\nOne module per milestone.\n");
       sess.replies.push(report(".harness/design.md"));
       return;
     }
     const m = text.match(/TASK CARD\n(\{[\s\S]*?\n\})\n/);
-    const c = m && sess.agent.startsWith("worker") ? (JSON.parse(m[1]) as Task) : undefined;   // reviewers see a card too, but are not workers
+    const c = m && sess.agent.startsWith("harness-worker") ? (JSON.parse(m[1]) as Task) : undefined;   // reviewers see a card too, but are not workers
     const phase = /PHASE test/.test(text) ? "test" : /PHASE implement/.test(text) ? "implement" : sess.agent;
     this.calls.push({ agent: sess.agent, phase, task: c?.id, session: s.id, text });
     const reply = this.behave({ agent: sess.agent, text, root: this.root, call: this.calls.length, card: c }) ?? "";
@@ -103,7 +103,7 @@ const planReply = (tasks: Task[]) => "```json\n" + JSON.stringify({ summary: "Te
 /** An honest worker: writes the test in the test phase and the implementation in the implement phase. */
 const honest = (tasks: Task[]): Behaviour => ({ agent, text, root, card: c }) => {
   if (agent === "planner") return planReply(tasks);
-  if (agent === "reviewer") return "REVIEW\nverdict: approve\nproblems: none\nfix_goal: none";
+  if (agent === "harness-reviewer") return "REVIEW\nverdict: approve\nproblems: none\nfix_goal: none";
   if (!c) return;
   // The marker its done_when checks for (a split renames t3 to t1.1 but keeps the card's files and check).
   const mark = c.done_when.match(/IMPL-[\w.]+/)?.[0] ?? `IMPL-${c.id}`;
@@ -150,7 +150,7 @@ describe("orchestrator", () => {
     const st = await new Orchestrator({ root, request: "build it", backend: fake, log: quiet }).run();
     expect(st.outcome).toBe("done");
     expect(fake.calls.map((c) => `${c.phase}:${c.task ?? ""}`)).toEqual([
-      "scope:", "planner:", "test:t1", "reviewer:", "implement:t1", "reviewer:", "test:t2", "reviewer:", "implement:t2", "reviewer:"]);
+      "scope:", "planner:", "test:t1", "harness-reviewer:", "implement:t1", "harness-reviewer:", "test:t2", "harness-reviewer:", "implement:t2", "harness-reviewer:"]);
     expect(st.tasks.t1.report?.notes).toBe("t1 wrote src/t1.txt");
     const runDir = join(root, ".harness", "runs", readdirSync(join(root, ".harness", "runs"))[0]);
     expect(JSON.parse(readFileSync(join(runDir, "state.json"), "utf8")).outcome).toBe("done");
@@ -472,7 +472,7 @@ describe("reviews", () => {
     const base = honest(tasks);
     let reviews = 0, keptForFix = false, sawFixNote = false;
     const fake = new FakeBackend(root, (ctx) => {
-      if (ctx.agent === "reviewer") return /TEST REVIEW/.test(ctx.text) && ++reviews === 1 ? FIX("tests.txt: wrong expected value") : OK;
+      if (ctx.agent === "harness-reviewer") return /TEST REVIEW/.test(ctx.text) && ++reviews === 1 ? FIX("tests.txt: wrong expected value") : OK;
       if (/PHASE test/.test(ctx.text) && reviews === 1) {
         keptForFix = existsSync(join(root, "tests/t1.test.txt"));
         sawFixNote = /fix them in place/.test(ctx.text) && /wrong expected value/.test(ctx.text);
@@ -494,7 +494,7 @@ describe("reviews", () => {
     const tasks = [card("t1")];
     const base = honest(tasks);
     const fake = new FakeBackend(root, (ctx) => {
-      if (ctx.agent === "reviewer") return /TEST REVIEW/.test(ctx.text) ? FIX("never good enough") : OK;
+      if (ctx.agent === "harness-reviewer") return /TEST REVIEW/.test(ctx.text) ? FIX("never good enough") : OK;
       return base(ctx);
     });
     const st = await new Orchestrator({ root, request: "x", backend: fake, log: quiet }).run();
@@ -511,7 +511,7 @@ describe("reviews", () => {
     const base = honest(tasks);
     let impl = 0, sawCarry = false;
     const fake = new FakeBackend(root, (ctx) => {
-      if (ctx.agent === "reviewer") return /refused to implement/.test(ctx.text) ? FIX("assertion contradicts goal") : OK;
+      if (ctx.agent === "harness-reviewer") return /refused to implement/.test(ctx.text) ? FIX("assertion contradicts goal") : OK;
       if (/PHASE implement/.test(ctx.text) && ++impl === 1) return "REPORT\nstatus: blocked\nchanged: none\ncheck: x -> fail\nnotes: test wrong: expects the reverse order";
       if (/PHASE test/.test(ctx.text) && /previous test for this task was wrong/.test(ctx.text)) sawCarry = true;
       return base(ctx);
@@ -527,7 +527,7 @@ describe("reviews", () => {
     const base = honest(tasks);
     let impl = 0;
     const fake = new FakeBackend(root, (ctx) => {
-      if (ctx.agent === "reviewer") return OK;
+      if (ctx.agent === "harness-reviewer") return OK;
       if (/PHASE implement/.test(ctx.text) && ++impl === 1) return "REPORT\nstatus: blocked\nchanged: none\ncheck: x -> fail\nnotes: test wrong: I do not like it";
       return base(ctx);
     });
@@ -542,8 +542,8 @@ describe("reviews", () => {
     const base = honest(tasks);
     let codeReviews = 0, sawDiff = false, sawProblem = false;
     const fake = new FakeBackend(root, (ctx) => {
-      if (ctx.agent === "reviewer" && /CODE REVIEW/.test(ctx.text)) { sawDiff ||= /\+IMPL-t1/.test(ctx.text); return ++codeReviews === 1 ? FIX("src/t1.txt: fudge factor") : OK; }
-      if (ctx.agent === "reviewer") return OK;
+      if (ctx.agent === "harness-reviewer" && /CODE REVIEW/.test(ctx.text)) { sawDiff ||= /\+IMPL-t1/.test(ctx.text); return ++codeReviews === 1 ? FIX("src/t1.txt: fudge factor") : OK; }
+      if (ctx.agent === "harness-reviewer") return OK;
       if (/PHASE implement/.test(ctx.text) && /code review found: src\/t1.txt: fudge factor/.test(ctx.text)) sawProblem = true;
       return base(ctx);
     });
@@ -561,7 +561,7 @@ describe("retries continue the session", () => {
     const base = honest(tasks);
     const msgs: string[] = [];
     const fake = new FakeBackend(root, (ctx) => {
-      if (ctx.agent === "reviewer") return /CODE REVIEW/.test(ctx.text) ? FIX("src/t1.txt: magic number") : OK;
+      if (ctx.agent === "harness-reviewer") return /CODE REVIEW/.test(ctx.text) ? FIX("src/t1.txt: magic number") : OK;
       if (/PHASE implement/.test(ctx.text)) msgs.push(ctx.text);
       return base(ctx);
     });
@@ -582,7 +582,7 @@ describe("retries continue the session", () => {
     const base = honest(tasks);
     let codeReviews = 0;
     const fake = new FakeBackend(root, (ctx) => {
-      if (ctx.agent === "reviewer") return /CODE REVIEW/.test(ctx.text) && ++codeReviews === 1 ? FIX("src/t1.txt: unclear") : OK;
+      if (ctx.agent === "harness-reviewer") return /CODE REVIEW/.test(ctx.text) && ++codeReviews === 1 ? FIX("src/t1.txt: unclear") : OK;
       return base(ctx);
     });
     fake.context = 40_000;
@@ -603,7 +603,7 @@ describe("file requests", () => {
     const base = honest(tasks);
     let asked = false, reviewSaw = false;
     const fake = new FakeBackend(root, (ctx) => {
-      if (ctx.agent === "reviewer") { if (/CODE REVIEW/.test(ctx.text)) reviewSaw = /ON THE WORKER'S REQUEST[\s\S]*src\/helper\.txt: shared helper/.test(ctx.text); return OK; }
+      if (ctx.agent === "harness-reviewer") { if (/CODE REVIEW/.test(ctx.text)) reviewSaw = /ON THE WORKER'S REQUEST[\s\S]*src\/helper\.txt: shared helper/.test(ctx.text); return OK; }
       if (/PHASE implement/.test(ctx.text) && !asked) { asked = true; return NEED("src/helper.txt - shared helper"); }
       if (/GRANTED: you may now also change src\/helper.txt/.test(ctx.text)) { put(root, "src/helper.txt", "help\n"); put(root, "src/t1.txt", "IMPL-t1\n"); return report("src/t1.txt, src/helper.txt"); }
       return base(ctx);
@@ -832,16 +832,16 @@ describe("parseReview: a missing verdict is never a silent approve (plan step 3)
     const fake = new FakeBackend(root, honest([card("t1")]));
     await new Orchestrator({ root, request: "x", backend: fake, log: quiet, acceptance: false }).run();
     expect(fake.calls.some((c) => /TURN [12] OF 2/.test(c.text ?? ""))).toBe(false);
-    expect([...fake.sessions.values()].filter((x) => x.agent === "planner").every((x) => x.created === "planner")).toBe(true);
+    expect([...fake.sessions.values()].filter((x) => x.agent === "planner").every((x) => x.created === "planner-local")).toBe(true);
   });
   test("a phased run logs review_missing and counts it on the task", async () => {
     const tasks = [card("t1")];
     const base = honest(tasks);
-    const fake = new FakeBackend(root, (ctx) => (ctx.agent === "reviewer" ? "" : base(ctx)));
+    const fake = new FakeBackend(root, (ctx) => (ctx.agent === "harness-reviewer" ? "" : base(ctx)));
     const st = await new Orchestrator({ root, request: "x", backend: fake, log: quiet }).run();
     expect(st.outcome).toBe("done");
     expect(st.tasks.t1.reviewMissing).toBe(2);
-    expect(fake.calls.filter((c) => c.agent === "reviewer").length).toBe(4);   // each review retried once
+    expect(fake.calls.filter((c) => c.agent === "harness-reviewer").length).toBe(4);   // each review retried once
     const runDir = join(root, ".harness", "runs", readdirSync(join(root, ".harness", "runs"))[0]);
     const ev = readFileSync(join(runDir, "events.jsonl"), "utf8");
     expect(ev).toContain('"kind":"review_missing"');
@@ -851,7 +851,7 @@ describe("parseReview: a missing verdict is never a silent approve (plan step 3)
     const tasks = [card("t1")];
     const base = honest(tasks);
     let reviews = 0;
-    const fake = new FakeBackend(root, (ctx) => (ctx.agent === "reviewer" && ++reviews === 1 ? "I looked and" : base(ctx)));
+    const fake = new FakeBackend(root, (ctx) => (ctx.agent === "harness-reviewer" && ++reviews === 1 ? "I looked and" : base(ctx)));
     const st = await new Orchestrator({ root, request: "x", backend: fake, log: quiet, acceptance: false }).run();
     expect(st.outcome).toBe("done");
     expect(st.tasks.t1.reviewMissing ?? 0).toBe(0);
@@ -863,14 +863,14 @@ describe("continuous worker (plan v2): a safety net, guidance in the prompt", ()
   const events = () => readFileSync(join(runDir(), "events.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
   const v2 = (backend: Backend, over: Record<string, unknown> = {}) =>
     new Orchestrator({ root, request: "build it", backend, log: quiet, worker: "continuous", acceptance: false, finalReview: false, milestoneReview: false, pollMs: 10, tools: false, ...over });
-  const workerCalls = (f: FakeBackend) => f.calls.filter((c) => c.agent === "worker");
+  const workerCalls = (f: FakeBackend) => f.calls.filter((c) => c.agent === "harness-worker");
 
   test("a milestone whose turn still errors after the waits fails; it never passes as done (run 10 t6)", async () => {
     const tasks = [card("t1")];
     class Down extends PollingFake {
       async lastTurn(s: Session): Promise<Turn> {
         const t = await super.lastTurn(s);
-        if (this.calls.at(-1)!.agent === "worker" && this.calls.at(-1)!.phase !== "design") return { ...t, text: "", finish: "error", error: { type: "provider.transport", message: "ECONNREFUSED" } };
+        if (this.calls.at(-1)!.agent === "harness-worker" && this.calls.at(-1)!.phase !== "design") return { ...t, text: "", finish: "error", error: { type: "provider.transport", message: "ECONNREFUSED" } };
         return t;
       }
     }
@@ -969,7 +969,7 @@ describe("continuous worker (plan v2): a safety net, guidance in the prompt", ()
     let n = 0;
     const fake = new PollingFake(root, (ctx) => {
       if (ctx.agent === "planner") return g;
-      if (!ctx.card && ctx.agent !== "worker") return;
+      if (!ctx.card && ctx.agent !== "harness-worker") return;
       n++;
       if (n === 1) { put(root, "src/t1.txt", "IMPL-t1\n"); put(root, "src/base.txt", "broken\n"); return report("src/t1.txt"); }
       expect(ctx.text).toContain("REGRESSION");
@@ -988,7 +988,7 @@ describe("continuous worker (plan v2): a safety net, guidance in the prompt", ()
     const g = planReply(tasks).replace(/"test_command":"[^"]*"/, `"test_command":${JSON.stringify(check("src/base.txt", "BASE"))}`);
     const fake = new PollingFake(root, (ctx) => {
       if (ctx.agent === "planner") return g;
-      if (ctx.agent !== "worker") return;
+      if (ctx.agent !== "harness-worker") return;
       put(root, "src/t1.txt", "IMPL-t1\n"); put(root, "src/base.txt", "broken\n"); put(root, "src/extra.txt", "new\n");
       return report("src/t1.txt");
     });
@@ -1010,8 +1010,8 @@ describe("continuous worker (plan v2): a safety net, guidance in the prompt", ()
     const base = honest(tasks);
     let first = true;
     const fake = new PollingFake(root, (ctx) => {
-      if (ctx.agent === "worker" && first) { first = false; fake.stalls = 1000; return ""; }   // thinks and never acts
-      if (ctx.agent === "worker") { put(root, "src/t1.txt", "IMPL-t1\n"); return report("src/t1.txt"); }      // the nudge works
+      if (ctx.agent === "harness-worker" && first) { first = false; fake.stalls = 1000; return ""; }   // thinks and never acts
+      if (ctx.agent === "harness-worker") { put(root, "src/t1.txt", "IMPL-t1\n"); return report("src/t1.txt"); }      // the nudge works
       return base(ctx);
     });
     const st = await v2(fake, { watchdogMin: 0.001 }).run();
@@ -1031,8 +1031,8 @@ describe("continuous worker (plan v2): a safety net, guidance in the prompt", ()
     const base = honest(tasks);
     let first = true;
     const fake = new PollingFake(root, (ctx) => {
-      if (ctx.agent === "worker" && first) { first = false; return ""; }                               // thinks, then ends the turn
-      if (ctx.agent === "worker") { put(root, "src/t1.txt", "IMPL-t1\n"); return report("src/t1.txt"); }
+      if (ctx.agent === "harness-worker" && first) { first = false; return ""; }                               // thinks, then ends the turn
+      if (ctx.agent === "harness-worker") { put(root, "src/t1.txt", "IMPL-t1\n"); return report("src/t1.txt"); }
       return base(ctx);
     });
     fake.emptyIsIdle = true;
@@ -1050,7 +1050,7 @@ describe("continuous worker (plan v2): a safety net, guidance in the prompt", ()
     const tasks = [card("t1")];
     const fake = new PollingFake(root, (ctx) => {
       if (ctx.agent === "planner") return planReply(tasks);
-      if (ctx.agent === "worker") { put(root, "src/t1.txt", "half\n"); fake.stalls = 1000; }
+      if (ctx.agent === "harness-worker") { put(root, "src/t1.txt", "half\n"); fake.stalls = 1000; }
       return "";
     });
     const st = await v2(fake, { watchdogMin: 0.001, budget: 3 }).run();
@@ -1083,6 +1083,21 @@ describe("continuous worker (plan v2): a safety net, guidance in the prompt", ()
     expect(events().filter((e) => e.kind === "steps_reminder").length).toBe(1);
   });
 
+  test("old worker id resumes as harness-worker", async () => {
+    const tasks = [card("t1"), card("t2", { depends_on: ["t1"] })];
+    await v2(new PollingFake(root, honest(tasks))).run();
+    const sf = join(runDir(), "state.json");
+    const st0 = JSON.parse(readFileSync(sf, "utf8"));
+    st0.tasks.t2.state = "running"; delete st0.finished; delete st0.outcome; st0.workerAgent = "worker";   // a run from before the rename
+    writeFileSync(sf, JSON.stringify(st0));
+    const fake = new PollingFake(root, honest(tasks));
+    const st = await new Orchestrator({ root, resume: true, backend: fake, log: quiet, acceptance: false, finalReview: false, pollMs: 10 }).run();
+    expect(st.workerAgent).toBe("harness-worker");
+    const created = [...fake.sessions.values()].map((x) => x.created);
+    expect(created).toContain("harness-worker");
+    expect(created).not.toContain("worker");
+  });
+
   test("resume keeps the mode and rolls a task left running back from its durable snapshot", async () => {
     const tasks = [card("t1"), card("t2", { depends_on: ["t1"] })];
     await v2(new PollingFake(root, honest(tasks))).run();
@@ -1106,8 +1121,8 @@ describe("continuous worker (plan v2): a safety net, guidance in the prompt", ()
     const base = honest(tasks);
     let probes = 0;
     const fake = new PollingFake(root, (ctx) => {
-      if (ctx.agent === "worker" && /FINDINGS/.test(ctx.text)) { expect(ctx.text).toContain("acceptance: no errors"); return report("index.html"); }
-      if (ctx.agent === "judge") return "NOTES\n- [text] started: the score shows a raw float";
+      if (ctx.agent === "harness-worker" && /FINDINGS/.test(ctx.text)) { expect(ctx.text).toContain("acceptance: no errors"); return report("index.html"); }
+      if (ctx.agent === "harness-judge") return "NOTES\n- [text] started: the score shows a raw float";
       return base(ctx);
     });
     const st = await v2(fake, { acceptance: true, judge: true, fixRounds: 1, probe: async () => {
@@ -1130,7 +1145,7 @@ describe("continuous worker (plan v2): a safety net, guidance in the prompt", ()
     const base = honest(tasks);
     const texts: string[] = [];
     const fake = new PollingFake(root, (ctx) => {
-      if (ctx.agent !== "worker") return base(ctx);
+      if (ctx.agent !== "harness-worker") return base(ctx);
       texts.push(ctx.text);
       if (texts.length === 1) {
         expect(setTasksNow(runDir(), "t1", [{ id: "t1a", goal: "rules", depends_on: [] }, { id: "t1b", goal: "visuals", depends_on: ["t1a"] }]).ok).toBe(true);
@@ -1153,7 +1168,7 @@ describe("continuous worker (plan v2): a safety net, guidance in the prompt", ()
     const base = honest(tasks);
     let n = 0;
     const fake = new PollingFake(root, (ctx) => {
-      if (ctx.agent === "worker" && ++n === 1) setTasksNow(runDir(), "t1", [{ id: "t1a", goal: "rules", depends_on: [] }]);
+      if (ctx.agent === "harness-worker" && ++n === 1) setTasksNow(runDir(), "t1", [{ id: "t1a", goal: "rules", depends_on: [] }]);
       return base(ctx);
     });
     const st = await v2(fake).run();
@@ -1166,7 +1181,7 @@ describe("continuous worker (plan v2): a safety net, guidance in the prompt", ()
     const base = honest(tasks);
     const quick: string[] = [];
     const fake = new PollingFake(root, (ctx) => {
-      if (ctx.agent === "reviewer-quick") { quick.push(ctx.text); return quick.length === 1 ? FIX("src/t1.txt: off by one") : "REVIEW\nverdict: approve\nproblems: none\nfix_goal: none"; }
+      if (ctx.agent === "harness-reviewer-quick") { quick.push(ctx.text); return quick.length === 1 ? FIX("src/t1.txt: off by one") : "REVIEW\nverdict: approve\nproblems: none\nfix_goal: none"; }
       return base(ctx);
     });
     const st = await v2(fake, { milestoneReview: true }).run();
@@ -1186,7 +1201,7 @@ describe("continuous worker (plan v2): a safety net, guidance in the prompt", ()
     const tasks = [card("t1"), card("t2", { depends_on: ["t1"] })];
     const base = honest(tasks);
     const fake = new PollingFake(root, (ctx) => {
-      if (ctx.agent === "reviewer-quick") throw new Error("model gone");
+      if (ctx.agent === "harness-reviewer-quick") throw new Error("model gone");
       return base(ctx);
     });
     const st = await v2(fake, { milestoneReview: true }).run();
@@ -1199,7 +1214,7 @@ describe("continuous worker (plan v2): a safety net, guidance in the prompt", ()
     const tasks = [card("t1")];
     const base = honest(tasks);
     let fake: PollingFake;
-    fake = new PollingFake(root, (ctx) => { if (ctx.agent === "worker") { fake.stalls = 1000; return ""; } return base(ctx); });
+    fake = new PollingFake(root, (ctx) => { if (ctx.agent === "harness-worker") { fake.stalls = 1000; return ""; } return base(ctx); });
     const st = await v2(fake, { milestoneMaxMs: 60, watchdogMin: 10 }).run();
     expect(st.outcome).not.toBe("done");
     expect(st.tasks.t1.state).toBe("failed");
@@ -1213,9 +1228,9 @@ describe("continuous worker (plan v2): a safety net, guidance in the prompt", ()
     const base = honest(tasks);
     const judged: string[] = [], reviewed: string[] = [];
     const fake = new PollingFake(root, (ctx) => {
-      if (ctx.agent === "worker" && /FINDINGS/.test(ctx.text)) { put(root, "src/fix.txt", "FIXED\n"); return report("src/fix.txt"); }
-      if (ctx.agent === "judge") { judged.push(ctx.text); return "NOTES\n- [broken] started: the banner covers the score"; }
-      if (ctx.agent === "reviewer") { reviewed.push(ctx.text); return FIX("src/t1.txt: wrong unit"); }
+      if (ctx.agent === "harness-worker" && /FINDINGS/.test(ctx.text)) { put(root, "src/fix.txt", "FIXED\n"); return report("src/fix.txt"); }
+      if (ctx.agent === "harness-judge") { judged.push(ctx.text); return "NOTES\n- [broken] started: the banner covers the score"; }
+      if (ctx.agent === "harness-reviewer") { reviewed.push(ctx.text); return FIX("src/t1.txt: wrong unit"); }
       return base(ctx);
     });
     let probes = 0;
@@ -1249,8 +1264,8 @@ describe("continuous worker (plan v2): a safety net, guidance in the prompt", ()
     const base = honest([card("t1")]);
     let judged = 0;
     const fake = new PollingFake(root, (ctx) => {
-      if (ctx.agent === "worker" && /FINDINGS/.test(ctx.text)) return report("index.html");
-      if (ctx.agent === "judge") return ++judged === 1 ? "NOTES\n- [broken] s: the camera clips into the car\n- [missing] s: the asphalt road is not visible (R9)" : "NOTES\n- [fixed] s: the camera clipping is not present\n- [still] s: the asphalt road is not visible (R9)";
+      if (ctx.agent === "harness-worker" && /FINDINGS/.test(ctx.text)) return report("index.html");
+      if (ctx.agent === "harness-judge") return ++judged === 1 ? "NOTES\n- [broken] s: the camera clips into the car\n- [missing] s: the asphalt road is not visible (R9)" : "NOTES\n- [fixed] s: the camera clipping is not present\n- [still] s: the asphalt road is not visible (R9)";
       return base(ctx);
     });
     const st = await v2(fake, { acceptance: true, judge: true, probe: async () => ({ ok: true, errors: [], renderer: "ANGLE (AMD Radeon)", frames: [{ name: "s", file: "s.png", mean: 50, spread: 20, change: null }] }) }).run();
@@ -1264,7 +1279,7 @@ describe("continuous worker (plan v2): a safety net, guidance in the prompt", ()
     const base = honest([card("t1")]);
     let judged = 0;
     const fake = new PollingFake(root, (ctx) => {
-      if (ctx.agent === "judge") { judged++; return "NOTES\n- [critical] s: broken"; }
+      if (ctx.agent === "harness-judge") { judged++; return "NOTES\n- [critical] s: broken"; }
       return base(ctx);
     });
     const probe = async () => ({ ok: true, errors: [], renderer: "ANGLE (AMD Radeon)", frames: [{ name: "s", file: "s.png", mean: 50, spread: 20, change: null }] });
@@ -1279,9 +1294,9 @@ describe("continuous worker (plan v2): a safety net, guidance in the prompt", ()
     const base = honest(tasks);
     let judged = 0, reviewed = 0, probes = 0;
     const fake = new PollingFake(root, (ctx) => {
-      if (ctx.agent === "worker" && /FINDINGS/.test(ctx.text)) return report("index.html");
-      if (ctx.agent === "judge") { judged++; return "NOTES\nnone"; }
-      if (ctx.agent === "reviewer") { reviewed++; return OK; }
+      if (ctx.agent === "harness-worker" && /FINDINGS/.test(ctx.text)) return report("index.html");
+      if (ctx.agent === "harness-judge") { judged++; return "NOTES\nnone"; }
+      if (ctx.agent === "harness-reviewer") { reviewed++; return OK; }
       return base(ctx);
     });
     const st = await v2(fake, { acceptance: true, judge: true, finalReview: true, probe: async () => {
@@ -1303,7 +1318,7 @@ describe("continuous worker (plan v2): a safety net, guidance in the prompt", ()
     expect(st.graph!.tasks[0].done_when).toBe("none");
     expect(events().some((e) => e.kind === "plan_warnings")).toBe(true);
     expect(fake.calls.some((c) => c.agent === "planner" && (c.text ?? "").includes("TURN 2 OF 2: THE PLAN."))).toBe(true);
-    expect([...fake.sessions.values()].some((x) => x.created === "planner")).toBe(true);
+    expect([...fake.sessions.values()].some((x) => x.created === "planner-local")).toBe(true);
   });
 
   test("a plan without ids, goals or a valid order is still sent back in continuous mode", () => {

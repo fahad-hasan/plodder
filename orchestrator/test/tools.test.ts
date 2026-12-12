@@ -310,7 +310,7 @@ class Fake implements Backend {
   async prompt(s: Session, text: string) {
     const sess = this.sessions.get(s.id)!;
     if (sess.agent.startsWith("planner") && /STAGE 1 OF 2|TURN 1 OF 2/.test(text)) { sess.replies.push("```json\n" + JSON.stringify({ goal: "Build the test project the request describes.", domain: "test project", domain_slug: "test-project", brief: "# Test projects\n\n" + "A test project has small features that are checked by text files. ".repeat(10), features: ["a", "b", "c", "d", "e"].map((name) => ({ name, priority: "must", reason: "in the request" })), questions: [] }) + "\n```"); return; }
-    if (sess.agent.startsWith("worker") && /^DESIGN TURN/.test(text)) { put(root, ".harness/design.md", "# Design\n"); sess.replies.push("REPORT\nstatus: done\nchanged: .harness/design.md"); return; }
+    if (sess.agent.startsWith("harness-worker") && /^DESIGN TURN/.test(text)) { put(root, ".harness/design.md", "# Design\n"); sess.replies.push("REPORT\nstatus: done\nchanged: .harness/design.md"); return; }
     this.calls.push({ agent: sess.agent, text, session: s.id });
     sess.replies.push((await this.behave({ agent: sess.agent, text, call: this.calls.length })) ?? "");
   }
@@ -424,9 +424,9 @@ describe("the worker with tools", () => {
       return callTool("set_tasks", { tasks: [{ id: "a", goal: "do it" }] }, { pointerFile }).then(() => report("none"));
     });
     fake.tools = [{ name: "harness_set_tasks" }, { name: "edit", path: "src/x.txt" }];
-    const st = await orch(fake, { workerAgent: "worker", tools: true }).run();
+    const st = await orch(fake, { workerAgent: "harness-worker", tools: true }).run();
     expect(st.outcome).toBe("done");
-    const w = fake.calls.filter((c) => c.agent === "worker");
+    const w = fake.calls.filter((c) => c.agent === "harness-worker");
     expect(w.length).toBe(4);                                       // each milestone's done report with an open task is sent back once
     expect(w[1].text).toContain("YOUR TASK LIST FOR t1 STILL HAS OPEN TASKS: a (do it)");
     expect(w[0].text).toContain("harness_set_tasks");
@@ -657,34 +657,34 @@ describe("review fixes", () => {
 
   test("4: the worker agent is stored in the run; a resumed run that predates v3 is the worker without tools", async () => {
     const fake = new Fake(({ agent }) => agent.startsWith("planner") ? planDoc("none", 2) : report("none"));
-    let st = await orch(fake, { workerAgent: "worker", tools: true }).run();
-    expect(st.workerAgent).toBe("worker");
+    let st = await orch(fake, { workerAgent: "harness-worker", tools: true }).run();
+    expect(st.workerAgent).toBe("harness-worker");
     const sf = join(runDirOf(), "state.json");
     const st0 = JSON.parse(readFileSync(sf, "utf8"));
     st0.tasks.t2.state = "running"; delete st0.finished; delete st0.outcome; delete st0.workerAgent;   // as a pre-v3 run
     writeFileSync(sf, JSON.stringify(st0));
     const again = new Fake(({ agent }) => agent.startsWith("planner") ? planDoc("none", 2) : report("none"));
-    st = await new Orchestrator({ root, resume: true, backend: again, log: () => {}, acceptance: false, finalReview: false, pollMs: 10, workerAgent: "worker", tools: true, skillsDir: state }).run();
-    expect(st.workerAgent).toBe("worker");
+    st = await new Orchestrator({ root, resume: true, backend: again, log: () => {}, acceptance: false, finalReview: false, pollMs: 10, workerAgent: "harness-worker", tools: true, skillsDir: state }).run();
+    expect(st.workerAgent).toBe("harness-worker");
     expect(st.noTools).toBe(true);
-    const w = again.calls.filter((c) => c.agent.startsWith("worker"));
-    expect(w.map((c) => c.agent)).toEqual(["worker"]);
+    const w = again.calls.filter((c) => c.agent.startsWith("harness-worker"));
+    expect(w.map((c) => c.agent)).toEqual(["harness-worker"]);
     expect(w[0].text).toContain("STEP LIST");
     expect(w[0].text).not.toContain("harness_set_tasks");
   });
 
   test("4: a run that stored worker-v3 resumes as the worker, with its tools (plan 2026-12-09-agent-names)", async () => {
     const fake = new Fake(({ agent }) => agent.startsWith("planner") ? planDoc("none", 2) : report("none"));
-    await orch(fake, { workerAgent: "worker", tools: true }).run();
+    await orch(fake, { workerAgent: "harness-worker", tools: true }).run();
     const sf = join(runDirOf(), "state.json");
     const st0 = JSON.parse(readFileSync(sf, "utf8"));
-    st0.tasks.t2.state = "running"; delete st0.finished; delete st0.outcome; st0.workerAgent = "worker";   // its old name
+    st0.tasks.t2.state = "running"; delete st0.finished; delete st0.outcome; st0.workerAgent = "worker-v3";   // its old name
     writeFileSync(sf, JSON.stringify(st0));
     const again = new Fake(() => report("none"));
     const st = await new Orchestrator({ root, resume: true, backend: again, log: () => {}, acceptance: false, finalReview: false, pollMs: 10, skillsDir: state }).run();
-    expect(st.workerAgent).toBe("worker");
-    const w = again.calls.filter((c) => c.agent.startsWith("worker"));
-    expect(w.map((c) => c.agent)).toEqual(["worker"]);
+    expect(st.workerAgent).toBe("harness-worker");
+    const w = again.calls.filter((c) => c.agent.startsWith("harness-worker"));
+    expect(w.map((c) => c.agent)).toEqual(["harness-worker"]);
     expect(w[0].text).toContain("harness_set_tasks");
   });
 });

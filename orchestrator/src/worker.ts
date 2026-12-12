@@ -87,12 +87,15 @@ export function designMessage(o: { summary: string; planMarkdown: string; brief?
   ].filter(Boolean).join("\n\n");
 }
 
+/** The continuous worker's agent: a hidden OpenCode agent the harness drives (plan 2026-12-12-agent-chains). */
+export const WORKER_AGENT = "harness-worker";
+
 /** Holds the session across tasks; decides at each task boundary whether to keep it. */
 export class WorkerSession {
   session?: Session;
   lastContext = 0;
   private stale = false;           // a rollback happened: the session remembers code that is gone
-  constructor(private backend: Backend, private root: string, private agent = "worker") {}
+  constructor(private backend: Backend, private root: string, private agent = WORKER_AGENT) {}
 
   /** At a task boundary: the session to use, and whether it is new (then the first message carries a handover). */
   async begin(title: string): Promise<{ session: Session; fresh: boolean; reason?: string }> {

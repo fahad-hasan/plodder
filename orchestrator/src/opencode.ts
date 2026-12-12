@@ -109,10 +109,15 @@ export class OpencodeClient implements Backend {
     throw new Error(`session ${s.id} did not finish within ${Math.round(timeoutMs / 1000)} s`);
   }
 
+  /** The session's newest `limit` messages, newest first, as OpenCode returns them (the chain runner reads them). */
+  async messages(s: Session, limit: number): Promise<any[]> {
+    const r = await this.call("GET", `/api/session/${s.id}/message?order=desc&limit=${limit}`);
+    return r?.data ?? [];
+  }
+
   async lastTurn(s: Session): Promise<Turn> {
     // All messages since the last user prompt: the final assistant text, plus totals for the turn.
-    const r = await this.call("GET", `/api/session/${s.id}/message?order=desc&limit=200`);
-    const msgs: any[] = r.data ?? [];
+    const msgs = await this.messages(s, 200);
     let text = "", finish: string | undefined, inT = 0, outT = 0, reasonT = 0, tools = 0, ctx = 0;
     let error: { type: string; message: string } | undefined, first = true, lastContext = 0, compacted = false;
     const calls: ToolCall[] = [];

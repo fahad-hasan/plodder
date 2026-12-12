@@ -24,7 +24,7 @@ async function main() {
   const head = [`TEST COMMAND: ${detectTestCommand(root)}`, "OS: Windows, shell: PowerShell", `REPO MAP:\n${repoMap(root, 12_000)}`].join("\n\n");
   for (const request of REQUESTS) {
     if (done.has(request)) continue;
-    const s = await oc.createSession(root, "planner", "harness: plancheck");
+    const s = await oc.createSession(root, "planner-local", "harness: plancheck");
     const t0 = Date.now();
     await oc.prompt(s, `REQUEST:\n${request}\n\n${head}`);
     await oc.wait(s, 15 * 60_000);

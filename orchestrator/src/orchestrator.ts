@@ -6,11 +6,11 @@ import { join } from "node:path";
 import { extractJson, validate, ready, type Graph, type Task, type TaskState } from "./graph";
 import { repoMap, detectTestCommand } from "./repomap";
 import { snapshot, changedFiles, restore, runCommand, checkTestPhase, checkImplementPhase, inList, unifiedDiff, extraAllowed, writeSnapshot, readSnapshot, runVerify, type Snapshot, type VerifyResult } from "./gate";
-import { makePlan, validatePlan, validatePlanLenient, type Requirement, type Contract, type PlanDoc } from "./planner";
+import { makePlan, validatePlan, validatePlanLenient, PLANNER_AGENT, type Requirement, type Contract, type PlanDoc } from "./planner";
 import { runAcceptance, fixTask, buildCommand, isGpu, type Check, type Probe, type AcceptanceResult, type StepTimeline } from "./acceptance";
 import { timelineBlock } from "./timeline";
 export { describeField, settled, timelineBlock } from "./timeline";
-import { WorkerSession, handover, taskMessage as v2TaskMessage, designMessage, DESIGN_FILE } from "./worker";
+import { WorkerSession, WORKER_AGENT, handover, taskMessage as v2TaskMessage, designMessage, DESIGN_FILE } from "./worker";
 import { WRITE_TOOLS, type Backend, type Session, type Turn } from "./opencode";
 import { verifyCandidates as projectChecks, checksNow, playtestNow, writePointer, readPointer, latestCheckpoint, checkpointSnapshot, readWorkerTasks, type RunPointer, type WorkerTasks } from "./checks";
 
@@ -125,7 +125,8 @@ export interface Options {
   milestoneMaxMs?: number;  // continuous worker: wall-clock limit of one milestone, all its turns (default MILESTONE_MAX_MS)
   // v3 Part B: the safety net as tools.
   pointerFile?: string;     // where to write the run pointer the tool server reads (cli.ts: defaultPointerFile()); none: not written
-  workerAgent?: string;     // the continuous worker's agent (default worker; plan 2026-12-09-agent-names)
+  workerAgent?: string;     // the continuous worker's agent (default harness-worker; plan 2026-12-12-agent-chains)
+  plannerAgent?: string;    // the planner's agent (default planner-local; cli.ts --agent)
   harnessTools?: boolean;   // false: the worker has no harness tools and no message names them (default true; cli.ts: false unless --harness-tools)
   tools?: boolean;          // the worker has the harness tools: task messages ask for set_tasks instead of a step file
   modelRetryWaitsMs?: number[];   // waits before resending a turn the model could not be reached for (default MODEL_RETRY_WAITS_MS)
@@ -504,7 +505,7 @@ export class Orchestrator {
         testCommand: detectTestCommand(this.o.root), repoMap: repoMap(this.o.root, 12_000),
         skillsDir: this.o.skillsDir ?? process.env.HARNESS_SKILLS_DIR ?? join(import.meta.dir, "..", "..", "skills"),
         turn: (sess, text) => this.turn(sess, text, { kind: "plan" }), say: (l) => this.say(l), event: (k, d) => this.event(k, d),
-        lenient: this.continuous,
+        lenient: this.continuous, agent: this.o.plannerAgent,
       });
       doc = r.plan; source = "planned in one go (recommendations used)";
       writeFileSync(join(this.dir, "plan.md"), r.markdown);
@@ -664,7 +665,7 @@ export class Orchestrator {
     for (let a = 1; a <= 3; a++) {
       rec.attempts++;
       const cont = this.canContinue(a, prev);
-      const s = cont ? prev!.session : await this.o.backend.createSession(this.o.root, "worker", `harness: ${t.id} test`);
+      const s = cont ? prev!.session : await this.o.backend.createSession(this.o.root, "harness-worker", `harness: ${t.id} test`);
       if (cont) this.event("session_continued", { task: t.id, phase: "test", attempt: a, session: s.id });
       else rec.sessions.push(s.id);
       const before = snapshot(this.o.root);
@@ -730,7 +731,7 @@ export class Orchestrator {
     for (let a = 1; a <= 3; a++) {
       rec.attempts++;
       const cont = this.canContinue(a, prev);
-      const s = cont ? prev!.session : await this.o.backend.createSession(this.o.root, "worker", `harness: ${t.id} implement`);
+      const s = cont ? prev!.session : await this.o.backend.createSession(this.o.root, "harness-worker", `harness: ${t.id} implement`);
       if (cont) this.event("session_continued", { task: t.id, phase: "implement", attempt: a, session: s.id });
       else rec.sessions.push(s.id);
       const before = snapshot(this.o.root);
@@ -894,7 +895,7 @@ export class Orchestrator {
     try {
       let turn: Turn | undefined, rv: Review | undefined;
       for (let attempt = 1; attempt <= 2; attempt++) {        // a reply with no verdict is retried once, in a fresh session
-        const s = await this.o.backend.createSession(this.o.root, "reviewer", `harness: ${t.id} ${kind.toLowerCase()}${attempt > 1 ? " retry" : ""}`);
+        const s = await this.o.backend.createSession(this.o.root, "harness-reviewer", `harness: ${t.id} ${kind.toLowerCase()}${attempt > 1 ? " retry" : ""}`);
         this.st.tasks[t.id]?.sessions.push(s.id);
         turn = await this.turn(s, [`${kind}`, `TASK CARD\n${JSON.stringify(t, null, 2)}`, this.planContext(t), body, "End with the REVIEW block."].filter(Boolean).join("\n\n"), { task: t.id, kind: "review", attempt });
         this.addUsage(t.id, turn);
@@ -965,7 +966,7 @@ export class Orchestrator {
     this.st.split.push(t.id);
     this.say(`${t.id}: asking the planner to split it into smaller tasks`);
     const g = this.st.graph!;
-    const session = await this.o.backend.createSession(this.o.root, "planner", `harness: split ${t.id}`);
+    const session = await this.o.backend.createSession(this.o.root, this.o.plannerAgent ?? PLANNER_AGENT, `harness: split ${t.id}`);
     const reply = await this.turn(session, [
       `A task failed twice. Split it into 2 to 4 smaller tasks that together achieve its goal.`,
       `FAILED TASK:\n${JSON.stringify(t, null, 2)}`,
@@ -1266,7 +1267,7 @@ export class Orchestrator {
         }
       }
       if (!turn) {
-        const s = await this.o.backend.createSession(this.o.root, "judge", "harness: judge");
+        const s = await this.o.backend.createSession(this.o.root, "harness-judge", "harness: judge");
         if (!previous?.length) { this.st.judgeSession = s.id; this.save(); }
         turn = await this.turn(s, text, { kind: "judge" });
       }
@@ -1308,7 +1309,7 @@ export class Orchestrator {
     if (!files.length) return;
     const p = this.st.plan, t0 = Date.now();
     try {
-      const s = await this.o.backend.createSession(this.o.root, "reviewer-quick", `harness: ${t.id} milestone review`);
+      const s = await this.o.backend.createSession(this.o.root, "harness-reviewer-quick", `harness: ${t.id} milestone review`);
       const turn = await this.turn(s, [
         "MILESTONE REVIEW",
         `PROJECT: ${this.st.graph!.summary}`,
@@ -1343,7 +1344,7 @@ export class Orchestrator {
     const p = this.st.plan;
     const t0 = Date.now();
     try {
-      const s = await this.o.backend.createSession(this.o.root, "reviewer", "harness: final review");
+      const s = await this.o.backend.createSession(this.o.root, "harness-reviewer", "harness: final review");
       const turn = await this.turn(s, [
         re ? "FINAL REVIEW (RE-CHECK)" : "FINAL REVIEW",
         `PROJECT: ${this.st.graph!.summary}`,
@@ -1471,12 +1472,13 @@ export class Orchestrator {
   private async runInner(): Promise<RunState> {
     // The worker mode is fixed when a run starts; resume keeps it.
     this.st.worker ??= this.o.worker ?? "phased";
-    // The worker agent too. Agent names lost their versions (plan 2026-12-09-agent-names): a stored worker-v3 is the
-    // worker; a worker-v2 run, or one from before v3 (which stored none), is the worker without the harness tools.
-    if (this.st.workerAgent === "worker-v3") this.st.workerAgent = "worker";
-    else if (this.st.workerAgent === "worker-v2" || (!this.st.workerAgent && this.o.resume)) { this.st.workerAgent = "worker"; this.st.noTools = true; }
+    // The worker agent too. Agent names lost their versions (plan 2026-12-09-agent-names), then the worker became the
+    // hidden harness-worker (plan 2026-12-12-agent-chains): a stored worker or worker-v3 is harness-worker; a worker-v2
+    // run, or one from before v3 (which stored none), is harness-worker without the harness tools.
+    if (this.st.workerAgent === "worker-v3" || this.st.workerAgent === "worker") this.st.workerAgent = WORKER_AGENT;
+    else if (this.st.workerAgent === "worker-v2" || (!this.st.workerAgent && this.o.resume)) { this.st.workerAgent = WORKER_AGENT; this.st.noTools = true; }
     if (!this.st.workerAgent) {   // a new run: resume keeps these
-      this.st.workerAgent = this.o.workerAgent ?? "worker";
+      this.st.workerAgent = this.o.workerAgent ?? WORKER_AGENT;
       if (this.o.tools === false) this.st.noTools = true;
       if (this.o.harnessTools === false) this.st.bareWorker = true;
     }
