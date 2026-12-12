@@ -28,6 +28,7 @@ export function chainWarnings(steps: Step[], o: { hasInput: boolean; hasText: bo
       if (!w.includes("Task Coder has no plan before it")) w.push("Task Coder has no plan before it");
     }
   });
+  if (!o.hasText && !o.hasInput) w.push("The first step has no request text and no input");
   if (list[0]?.agent === "approval") w.push("Approval is first");
   if (list.some((s, i) => s.agent === "approval" && list[i + 1]?.agent === "approval")) w.push("two Approvals in a row");
   return w;
@@ -63,7 +64,7 @@ export function countFindings(reply: string): number | null {
     const l = raw.trim();
     if (!l) continue;
     if (/^none\b/i.test(l)) continue;
-    const m = /^[-*]\s*\[(\w+)\]/.exec(l);
+    const m = /^(?:[-*]|\d+[.)])\s*\[(\w+)\]/.exec(l);
     if (!m) break;
     if (/^(critical|major)$/i.test(m[1])) n++;
   }
@@ -76,9 +77,17 @@ export function plannerMode(steps: Step[], i: number): "ask" | "auto" {
   return !next || next.agent === "approval" ? "ask" : "auto";
 }
 
-/** Entries present in only one of the two tree() listings, sorted. */
+/** Paths from two tree() listings (`path:size:mtimeMs`) that were added, removed or modified; each once, sorted. */
 export function changedFiles(before: string[], after: string[]): string[] {
-  const b = new Set(before);
-  const a = new Set(after);
-  return [...new Set([...before.filter((x) => !a.has(x)), ...after.filter((x) => !b.has(x))])].sort();
+  // Strip the last two `:` segments; the path itself may contain `:` (Windows `D:\...`).
+  const parse = (e: string) => {
+    const j = e.lastIndexOf(":", e.lastIndexOf(":") - 1);
+    return j < 0 ? ([e, ""] as const) : ([e.slice(0, j), e.slice(j)] as const);
+  };
+  const b = new Map(before.map(parse));
+  const a = new Map(after.map(parse));
+  const out: string[] = [];
+  for (const [p, sig] of a) if (b.get(p) !== sig) out.push(p);
+  for (const p of b.keys()) if (!a.has(p)) out.push(p);
+  return out.sort();
 }

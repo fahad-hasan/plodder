@@ -100,8 +100,22 @@ describe("plannerMode", () => {
 });
 
 describe("changedFiles", () => {
-  test("added and removed entries", () => {
-    expect(changedFiles(["a", "b"], ["b", "c"])).toEqual(["a", "c"]);
+  test("modified, added, removed, unchanged and Windows paths", () => {
+    const before = ["a.ts:10:1.5", "gone.ts:5:2", "same.ts:1:1", "D:\\x\\y.ts:10:1.5"];
+    const after = ["a.ts:12:1.9", "new.ts:3:4", "same.ts:1:1", "D:\\x\\y.ts:11:1.5"];
+    expect(changedFiles(before, after)).toEqual(["D:\\x\\y.ts", "a.ts", "gone.ts", "new.ts"]);
   });
-  test("identical is empty", () => expect(changedFiles(["a"], ["a"])).toEqual([]));
+  test("identical is empty", () => expect(changedFiles(["a:1:1"], ["a:1:1"])).toEqual([]));
+});
+
+describe("fix round 1", () => {
+  test("numbered findings count", () => {
+    expect(countFindings("NOTES\n1. [critical] a\n2) [minor] b")).toBe(1);
+  });
+  test("no request text and no input warns", () => {
+    const w = "The first step has no request text and no input";
+    expect(chainWarnings([coder()], { hasInput: false, hasText: false })).toContain(w);
+    expect(chainWarnings([coder()], { hasInput: true, hasText: false })).not.toContain(w);
+    expect(chainWarnings([coder()], { hasInput: false, hasText: true })).not.toContain(w);
+  });
 });
