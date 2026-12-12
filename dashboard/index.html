@@ -320,6 +320,9 @@
   }
   .back { display: inline-flex; align-items: center; gap: 4px; margin: 10px 0 6px; padding: 6px 10px 6px 4px; border: 0; background: none; color: var(--brand-ink); font: 600 15px var(--f-ui); cursor: pointer; }
   .phead { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+  .pacts { display: flex; align-items: center; gap: 8px; }
+  .iconbtn { display: inline-grid; place-items: center; width: 34px; height: 34px; flex: none; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: var(--card); color: var(--ink); cursor: pointer; }
+  .iconbtn:hover, .iconbtn:focus-visible { border-color: var(--brand); color: var(--brand-ink); outline: none; }
   .phead h3 { font-family: var(--f-display); font-size: 18px; font-weight: 700; margin: 0; }
   .card { background: var(--card); border-color: var(--line); border-radius: 12px; }
   .repo { padding: 14px; margin-bottom: 12px; }
@@ -826,7 +829,7 @@ function projectsHtml() {
   const quiet = repos.filter((r) => !active.includes(r));
   if (!localStorage.getItem("openRepos")) for (const r of active) if (r.working || r.live) openRepos.add(r.key);
   const hl = HOURS.find(([v]) => v === sessHours)?.[1] ?? `${sessHours} h`;
-  let h = `<div class="phead"><h3>Projects</h3><div class="seg" title="Sessions from this period">${HOURS.map(([v, l]) => `<button class="${v === sessHours ? "on" : ""}" data-hours="${v}">${l}</button>`).join("")}</div></div>`;
+  let h = `<div class="phead"><h3>Projects</h3><div class="pacts"><div class="seg" title="Sessions from this period">${HOURS.map(([v, l]) => `<button class="${v === sessHours ? "on" : ""}" data-hours="${v}">${l}</button>`).join("")}</div>${edit ? `<button class="iconbtn" data-newproject title="New project" aria-label="New project">${ic(ICON.plus, 18)}</button>` : ""}</div></div>`;
   if (!repos.length) h += '<p class="empty">No harness runs or OpenCode sessions yet.</p>';
   for (const r of active) {
     const open = openRepos.has(r.key), qt = tasksFor(r);
@@ -2141,7 +2144,8 @@ $("#np-folder").addEventListener("input", () => { npFollow = $("#np-folder").val
 // Enter in these boxes would submit the add form (method="dialog"): create instead.
 for (const id of ["#np-name", "#np-folder"]) $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); npCreate(); } });
 
-async function openAddTask(dir) {
+/** Opens the add form for `dir` (or the selected project); `newProject` opens it with the New project panel. */
+async function openAddTask(dir, newProject = false) {
   if (!nowd?.queue?.canEdit) return;
   await loadFolders(false);
   await loadChainBits();
@@ -2163,7 +2167,7 @@ async function openAddTask(dir) {
   $("#at-submit").disabled = false;
   atTemplate();
   $("#addtask").showModal();
-  setTimeout(() => $("#at-text").focus(), 30);
+  if (newProject) npShow(true); else setTimeout(() => $("#at-text").focus(), 30);
 }
 /** The chosen template's steps, with the Coders the rules add after a Judge or Quick Review. */
 const atTpl = () => TEMPLATES.find(([k]) => k === $("#at-tpl").value) ?? TEMPLATES[0];
@@ -2444,6 +2448,8 @@ $("#main").addEventListener("change", (e) => { if (e.target.id === "runs") { sel
 document.addEventListener("click", (e) => {
   const at = e.target.closest("[data-addtask]");
   if (at) { e.preventDefault(); openAddTask(at.dataset.addtask); return; }
+  // The + by the Projects heading: the add form with the New project panel open (plan 2026-12-12-new-project-button).
+  if (e.target.closest("[data-newproject]")) { e.preventDefault(); openAddTask("", true); return; }
   const pz = e.target.closest("[data-pause]");
   if (pz) { queueAction("pause", { paused: pz.dataset.pause === "1" }); return; }
   const nb = e.target.closest("#nowbar");

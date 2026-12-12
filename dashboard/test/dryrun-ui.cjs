@@ -276,6 +276,14 @@ function startEnv() {
     await p.click('#at-newp'); await p.click('#np-cancel');
     expect('new project: cancel hides the panel', String(await p.locator('#at-np').isVisible()), 'false');
     await p.keyboard.press('Escape'); await p.waitForTimeout(300);
+    // The + by the Projects heading opens the same form with the panel open.
+    await p.goto(`${DASH}/#projects`); await p.waitForTimeout(2500);
+    await shot('projects-plus', p.locator('.phead'));
+    await p.click('.phead [data-newproject]'); await p.waitForTimeout(800);
+    expect('projects +: add form open', await p.locator('#addtask').isVisible(), true);
+    expect('projects +: new project panel open', await p.locator('#at-np').isVisible(), true);
+    expect('projects +: name box focused', await p.evaluate(() => document.activeElement && document.activeElement.id), 'np-name');
+    await p.keyboard.press('Escape'); await p.waitForTimeout(300);
 
     const trace = path.join(env.calls, 'trace.jsonl');
     expect('nothing read opencode.json', fs.existsSync(trace) ? fs.readFileSync(trace, 'utf8').trim() : '', '');
