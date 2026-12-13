@@ -105,6 +105,17 @@ describe("runChain", () => {
     expect(st.steps[0].minutes).toBe(3);
   });
 
+  test("log lines carry local time, like queue_job.ps1's own lines in the same log", async () => {
+    // bun test runs in UTC unless TZ says otherwise, so the test sets a zone where UTC and local differ.
+    const tz = process.env.TZ, log = console.log, lines: string[] = [];
+    process.env.TZ = "Australia/Sydney";                       // UTC+11 in December
+    const at = Date.UTC(2026, 11, 13, 3, 24, 10);              // 14:24:10 in Sydney
+    console.log = (...a: unknown[]) => { lines.push(a.join(" ")); };
+    try { await runChain(chainFile([coder]), { ...deps(new FakeBackend(root, () => "Built it.")), now: () => at }); }
+    finally { console.log = log; if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz; }
+    expect(lines.find((l) => l.endsWith("step 1: coder"))).toBe("14:24:10 step 1: coder");
+  });
+
   test("finished steps never rerun", async () => {
     const steps: Step[] = [coder, { agent: "research", model: "local" }, { agent: "general", model: "local" }];
     const f = chainFile(steps);

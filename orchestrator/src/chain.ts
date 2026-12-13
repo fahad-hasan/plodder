@@ -115,7 +115,8 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     mkdirSync(cdir, { recursive: true });
     writeAtomic(stateF, JSON.stringify(st, null, 1));
   };
-  const say = (line: string) => console.log(`${new Date(deps.now()).toISOString().slice(11, 19)} ${line}`);
+  // Local time, as queue_job.ps1 stamps its own lines in the same log (UTC here mixed the two: 2026-12-14).
+  const say = (line: string) => console.log(`${new Date(deps.now()).toTimeString().slice(0, 8)} ${line}`);
 
   // ---- registry ----
   const agentOf = (key: string) => {
