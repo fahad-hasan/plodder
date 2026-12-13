@@ -10,6 +10,7 @@ Read by the worker (Build) and the judge (Check), so both work to the same stand
 - Keep the loop whole: start, play, win, lose and restart work at the end of every milestone.
 - Budget: reuse what you can, and create nothing inside the frame loop.
 - Maintainable and extensible: split the code into modules with one job each and clear interfaces between them, keep tuning values and settings in one place, and avoid hidden shared state, so the next feature touches few files and each part can be tested on its own.
+- Tests: write them so each part can run on its own (it sets up what it needs, and the test command takes a part's name), so a fix reruns only the failing part; run the whole suite once before you call it done.
 
 ## Check (judge)
 
