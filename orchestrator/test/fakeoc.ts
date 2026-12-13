@@ -10,7 +10,7 @@
 // plus /_fake/behave (POST: a stalling Coder now works) and /_fake/state (GET: sessions, prompts, calls) for the UI run.
 // Every call is recorded. Replies come from `script` (tests) or the default script, which reads directives in the
 // session's first prompt: `dry:<agent id>=<value>`, e.g. `dry:judge-minimax=2` (two findings), `dry:judge-local=nonotes`
-// (a reply with no NOTES block), `dry:coder-local=stall` (empty turns that change nothing until /_fake/behave).
+// (a reply with no findings and no `none`), `dry:coder-local=stall` (empty turns that change nothing until /_fake/behave).
 // Models come from the agent id through opencode/agents.json, so each session records the model its agent runs on;
 // cloud models cost a fixed amount per assistant message (binary fractions, so sums are exact).
 

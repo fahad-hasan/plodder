@@ -91,16 +91,28 @@ describe("countFindings", () => {
   test("case-insensitive", () => {
     expect(countFindings("NOTES:\n- [Critical] a\n- [MAJOR] b")).toBe(2);
   });
-  test("block followed by other text", () => {
-    expect(countFindings("Review text\nNOTES\n- [major] a\n\nThanks, bye\n- [critical] not a note")).toBe(1);
+  // Plan 2026-12-14-judge-reliability: finding lines count wherever they are; the count only decides "anything to fix".
+  test("findings anywhere in the reply count", () => {
+    expect(countFindings("Review text\nNOTES\n- [major] a\n\nThanks, bye\n- [critical] b")).toBe(2);
+  });
+  test("prose between the heading and the findings is not a false zero", () => {
+    expect(countFindings("NOTES\nI traced the input path first.\n- [major] a\n- [critical] b")).toBe(2);
+  });
+  test("markdown headings and bold severities", () => {
+    expect(countFindings("## NOTES\n- **[major]** a\n- `[critical]` b\n- [minor] c")).toBe(2);
+    expect(countFindings("**NOTES**\n* [Major] a")).toBe(1);
+  });
+  test("NOTES: none is 0", () => {
+    expect(countFindings("NOTES: none")).toBe(0);
+    expect(countFindings("## NOTES\nnone.")).toBe(0);
   });
   // Live 2026-12-14 (judge-opus, chain mxmc79whnmyf): the findings, then a summary of what else was checked.
-  test("findings first, then a summary: counts the findings", () => {
-    const reply = "- [major] seen: boss same size\n- [major] seen: red ghost\n\nNothing else turned up in the parts I traced:\n- Cancel with refund.\n- [critical] not a finding after the summary\n\n`npm test` passed 77/77.";
-    expect(countFindings(reply)).toBe(2);
+  test("findings first, then a summary: every finding line counts", () => {
+    const reply = "- [major] seen: boss same size\n- [major] seen: red ghost\n\nNothing else turned up in the parts I traced:\n- Cancel with refund.\n- [critical] a third finding after the summary\n\n`npm test` passed 77/77.";
+    expect(countFindings(reply)).toBe(3);
   });
-  test("a summary first without a heading is still no block", () => {
-    expect(countFindings("I traced the code.\n- [major] a")).toBeNull();
+  test("a summary first, findings after, no heading", () => {
+    expect(countFindings("I traced the code.\n- [major] a")).toBe(1);
   });
   test("only minors is 0", () => {
     expect(countFindings("NOTES\n- [minor] x")).toBe(0);
@@ -113,9 +125,10 @@ describe("countFindings", () => {
   test("a reply of only finding lines counts them", () => {
     expect(countFindings("- [critical] a\n- [minor] b\n1. [major] c")).toBe(2);
   });
-  test("prose with a finding-like line and no heading is still null", () => {
-    expect(countFindings("I checked it.\n- [major] a")).toBeNull();
+  test("prose with no finding and no none is null", () => {
+    expect(countFindings("I checked it and it looks fine.")).toBeNull();
     expect(countFindings("None of the buttons work.")).toBeNull();
+    expect(countFindings("")).toBeNull();
   });
 });
 

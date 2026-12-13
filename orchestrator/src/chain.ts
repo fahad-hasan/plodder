@@ -293,7 +293,7 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     const label = labelOf(step.agent);
     if (isReview(step)) {
       const n = countFindings(r.text);
-      if (n === null) return { fail: "the reply has no NOTES block" };
+      if (n === null) return { fail: "the reply has no findings and no `none`" };
       s.findings = n;
       finish(i, r.text, "findings", `${label} findings`);
     } else if (step.agent === "coder") {

@@ -167,7 +167,7 @@ describe("runChain", () => {
     const b = new FakeBackend(root, () => "I looked around and it seems fine.");
     const st = await runChain(f, deps(b));
     expect(st.steps[0].status).toBe("failed");
-    expect(st.steps[0].error).toMatch(/NOTES/);
+    expect(st.steps[0].error).toMatch(/no findings and no `none`/);
     expect(st.result).toBe("failed");
     expect(st.steps[1].status).toBe("pending");
     expect(b.prompts()[0].text).toContain(`PROJECT: ${root}`);
@@ -450,7 +450,7 @@ describe("runChain", () => {
     const f = chainFile([{ agent: "quick-review", model: "local" }, coder]);
     const st = await runChain(f, deps(new FakeBackend(root, () => "Tests pass, looks good.")));
     expect(st.steps[0].status).toBe("failed");
-    expect(st.steps[0].error).toMatch(/NOTES/);
+    expect(st.steps[0].error).toMatch(/no findings and no `none`/);
     expect(st.steps[1].status).toBe("pending");
     expect(st.result).toBe("failed");
   });

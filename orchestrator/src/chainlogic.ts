@@ -60,30 +60,17 @@ export function turnDecision(o: {
   return { decision, idle };
 }
 
-const FINDING = /^(?:[-*]|\d+[.)])\s*\[(\w+)\]/;
+const FINDING = /^(?:[-*]|\d+[.)])\s*[*_`]*\[(\w+)\]/;
+const NONE = /^(?:#*\s*[*_]*NOTES[*_]*:?\s*)?[`*_"]*none[`*_".]*$/i;
 
-/** Counts critical and major findings in the judges' NOTES block. null when there is no NOTES block.
- *  A reply that opens with finding lines, or is only "none", is the block without its heading. */
+/** Counts critical and major findings in a judge's reply: finding lines (`- [severity] ...`) wherever they are, since
+ *  the count only decides whether the next Coder has anything to fix. 0 for a reply with no finding but a `none`;
+ *  null when it has neither (plan 2026-12-14-judge-reliability). */
 export function countFindings(reply: string): number | null {
-  const lines = reply.split(/\r?\n/);
-  let start = lines.findIndex((l) => /^\s*NOTES\b/.test(l));
-  if (start < 0) {
-    const body = lines.map((l) => l.trim()).filter(Boolean);
-    if (!body.length) return null;
-    if (body.length === 1 && /^[`*_"]*none[`*_".]*$/i.test(body[0])) return 0;
-    if (!FINDING.test(body[0])) return null;   // counting below stops at the first line that is not a finding
-    start = -1;
-  }
-  let n = 0;
-  for (const raw of lines.slice(start + 1)) {
-    const l = raw.trim();
-    if (!l) continue;
-    if (/^none\b/i.test(l)) continue;
-    const m = FINDING.exec(l);
-    if (!m) break;
-    if (/^(critical|major)$/i.test(m[1])) n++;
-  }
-  return n;
+  const lines = reply.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const sev = lines.map((l) => FINDING.exec(l)?.[1]).filter((x): x is string => !!x);
+  if (sev.length) return sev.filter((x) => /^(critical|major)$/i.test(x)).length;
+  return lines.some((l) => NONE.test(l)) ? 0 : null;
 }
 
 /** The planner asks questions when nothing automatic follows it (next is an Approval, or it is last). */

@@ -294,7 +294,7 @@ test("9. A Judge reply without NOTES [failed; the following Coder pending]", asy
   const t = await add("c09", [S("judge"), S("coder")], "Check it. dry:judge-local=nonotes");
   const f = await waitTask(t.id, isState("failed", "done"), "the failure");
   expect(f.state).toBe("failed");
-  expect(f.error).toContain("failed at step 1: the reply has no NOTES block");
+  expect(f.error).toContain("failed at step 1: the reply has no findings and no `none`");
   const { state } = await chain(t.id);
   expect(state.steps.map((s: any) => s.status)).toEqual(["failed", "pending"]);
   expect(existsSync(join(d.code, "c09", ".harness", "outputs.json"))).toBe(false);
