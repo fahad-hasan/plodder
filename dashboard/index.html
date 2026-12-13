@@ -1719,6 +1719,11 @@ const niceStep = (raw) => { const p = 10 ** Math.floor(Math.log10(raw || 1)), f 
 const charts = {};
 
 // Line chart: 2px lines, gaps where there is no data, recessive grid, one y axis, dashed reference line, hover crosshair.
+/** Stats: prompt reading speed per time slice (plan 2026-12-14-prompt-chart-honest). */
+function promptChart(hist) {
+  return lineChart("prompt", "Prompt reading speed", hist, [{ key: "prompt", name: "tok/s", color: "--brand-ink" }], { head: "avg", fmt: (v) => `${Math.round(v)} tok/s`, tick: (v) => kt(v), note: "Fresh prompt tokens per second in each time slice; slices that read under 200 tokens are left out, and gaps are steps served from the cache. avg is the mean of the points shown." });
+}
+
 function lineChart(id, title, hist, series, o = {}) {
   const c = o.compact, pts = hist.points, bucket = hist.bucketMs, W = c ? 320 : 380, H = c ? 54 : 150, L = c ? 2 : 40, R = c ? 2 : 8, T = c ? 4 : 10, B = c ? 3 : 20;
   const vals = pts.flatMap((p) => series.map((s) => p[s.key])).filter((v) => v != null);
@@ -1736,14 +1741,18 @@ function lineChart(id, title, hist, series, o = {}) {
     let d = "", pen = false;
     for (const p of pts) { const v = p[s.key]; if (v == null) { if (!c) pen = false; continue; } d += `${pen ? "L" : "M"}${x(p.t + bucket / 2).toFixed(1)},${y(Math.min(v, max)).toFixed(1)}`; pen = true; }
     g += `<path d="${d}" fill="none" stroke="var(${s.color})" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+    // A point with no drawn neighbour is a lone "M": draw it as a dot, or the header can name a value the chart hides.
+    if (!c) pts.forEach((p, i) => { const v = p[s.key]; if (v != null && pts[i - 1]?.[s.key] == null && pts[i + 1]?.[s.key] == null) g += `<circle cx="${x(p.t + bucket / 2).toFixed(1)}" cy="${y(Math.min(v, max)).toFixed(1)}" r="2.5" fill="var(${s.color})"/>`; });
     if (series.length > 1) { const last = [...pts].reverse().find((p) => p[s.key] != null); if (last) g += `<text x="${Math.min(x(last.t + bucket / 2) + 4, W - R)}" y="${y(Math.min(last[s.key], max)) - 6}" font-size="10" text-anchor="end" fill="var(--muted)">${esc(s.name)}</text>`; }
   }
   g += `<line class="xh" x1="0" x2="0" y1="${T}" y2="${H - B}" stroke="var(--muted)" visibility="hidden"/>`;
   g += `<rect class="hit" data-chart="${id}" x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent"/>`;
   charts[id] = { pts, bucket, series, fmt: o.fmt, x, t0, t1, L, R, W };
   const lastV = [...pts].reverse().find((p) => p[series[0].key] != null)?.[series[0].key];
+  const shown = pts.map((p) => p[series[0].key]).filter((v) => v != null);
+  const headV = o.head === "avg" ? (shown.length ? shown.reduce((a, v) => a + v, 0) / shown.length : null) : lastV;
   if (c) return `<div class="chart spark"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:54px;display:block;touch-action:pan-y" role="img" aria-label="${esc(title)} over the range">${g}</svg></div>`;
-  return `<div class="card chart"><div class="ct"><b>${esc(title)}</b><span>${lastV != null ? esc(o.fmt(lastV)) : "-"}</span></div>
+  return `<div class="card chart"><div class="ct"><b>${esc(title)}</b><span>${headV != null ? esc((o.head === "avg" ? "avg " : "") + o.fmt(headV)) : "-"}</span></div>
     <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;touch-action:pan-y" role="img" aria-label="${esc(title)}">${g}</svg>
     ${series.length > 1 ? `<div class="legend">${series.map((s) => `<span style="--c:var(${s.color})">${esc(s.name)}</span>`).join("")}</div>` : ""}${o.note ? `<div class="note">${esc(o.note)}</div>` : ""}</div>`;
 }
@@ -1794,7 +1803,7 @@ function statsHtml(st, hist) {
   if (hist?.points?.length) {
     h += machine + `<div class="charts">`;
     h += lineChart("gen", "Generation speed", hist, [{ key: "gen", name: "tok/s", color: "--brand-ink" }], { fmt: (v) => `${v.toFixed(1)} tok/s`, note: "Speeds up as the context shrinks after each step." });
-    h += lineChart("prompt", "Prompt reading speed", hist, [{ key: "prompt", name: "tok/s", color: "--brand-ink" }], { fmt: (v) => `${Math.round(v)} tok/s`, tick: (v) => kt(v), note: "Each point is one time slice. Big reads run near 1,000 tok/s; the many small reads of agent steps run slower, so the all-reads average above sits below most points. Gaps are steps served fully from the cache." });
+    h += promptChart(hist);
     h += lineChart("busy", "Model busy", hist, [{ key: "busy", name: "busy", color: "--brand-ink" }], { max: 1, fmt: (v) => pct(v), tick: (v) => pct(v) });
     h += lineChart("ctx", "Context in use", hist, [{ key: "ctx", name: "tokens", color: "--brand-ink" }], { ref: { v: hist.nCtx, label: `limit ${kt(hist.nCtx)}` }, fmt: (v) => kt(v), tick: (v) => kt(v) });
     h += services + cloud;

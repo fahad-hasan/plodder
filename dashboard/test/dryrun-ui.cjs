@@ -311,6 +311,17 @@ function startEnv() {
     expect('projects +: name box focused', await p.evaluate(() => document.activeElement && document.activeElement.id), 'np-name');
     await p.keyboard.press('Escape'); await p.waitForTimeout(300);
 
+    // Stats prompt chart (plan 2026-12-14-prompt-chart-honest): the header is the mean of the points shown, a lone point
+    // is drawn, and the note says what the numbers are.
+    const pc = await p.evaluate(() => {
+      const hist = { bucketMs: 60000, points: [{ t: 0, prompt: 1600 }, { t: 60000, prompt: 1600 }, { t: 120000, prompt: null }, { t: 180000, prompt: 200 }] };
+      const d = document.createElement('div'); d.innerHTML = promptChart(hist);
+      return { head: d.querySelector('.ct span').textContent, dots: d.querySelectorAll('svg circle').length, note: d.querySelector('.note').textContent };
+    });
+    expect('prompt chart: header is the mean of the points shown', pc.head, 'avg 1133 tok/s');
+    expect('prompt chart: the lone point is drawn', pc.dots, 1);
+    expect('prompt chart: note names no fixed speed', /1,000/.test(pc.note), false);
+
     const trace = path.join(env.calls, 'trace.jsonl');
     expect('nothing read opencode.json', fs.existsSync(trace) ? fs.readFileSync(trace, 'utf8').trim() : '', '');
     expect('page errors', errs.join(' | ') || 'none', 'none');
