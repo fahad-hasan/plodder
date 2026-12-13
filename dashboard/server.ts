@@ -280,7 +280,11 @@ let stackNames: { at: number; map: Map<string, string> } | null = null;
 function modelTags(ids: string[]): { id: string; label: string; name: string }[] {
   if (!stackNames || Date.now() - stackNames.at > 60_000) {
     const map = new Map<string, string>();
-    try { for (const e of JSON.parse(readFileSync(cfg.stackJson, "utf8")).models ?? []) if (e.servedModel && e.name) map.set(e.servedModel, e.name); } catch {}
+    // Two entries may serve under one name (a trial model under the live one's): the stack's default wins.
+    try {
+      const st = JSON.parse(readFileSync(cfg.stackJson, "utf8"));
+      for (const e of st.models ?? []) if (e.servedModel && e.name && !(map.has(e.servedModel) && e.id !== st.defaultModel)) map.set(e.servedModel, e.name);
+    } catch {}
     stackNames = { at: Date.now(), map };
   }
   // Harness roles run apply-config's variants of the served model: "<served>-effort-<level>[-think<N>]" or "<served>-think<N>".
@@ -992,7 +996,7 @@ Bun.serve({
       const working = everything.filter((x) => isBusy(x)).length;
       const sysFresh = lastSys && now - lastSys.t < 20_000;
       const services = [
-        { name: "Model server", up: modelUp, detail: props?.alias ? `${props.alias.split("/").pop()}, ${props.slots ?? "?"} slot, ${kfmt(props.nCtx)} context` : "", since: lastSys?.llamaUp ? now - lastSys.llamaUp * 1000 : null },
+        { name: "Model server", up: modelUp, detail: props?.alias ? `${modelTags([props.alias.split("/").pop()!])[0].label}, ${props.slots ?? "?"} slot, ${kfmt(props.nCtx)} context` : "", since: lastSys?.llamaUp ? now - lastSys.llamaUp * 1000 : null },
         { name: "OpenCode", up: ocUp, detail: `${working} session${working === 1 ? "" : "s"} working` },
         { name: "System sampler", up: !!sysFresh, detail: sysFresh ? "every 5 s" : "no recent sample" },
         { name: "Dashboard", up: true, detail: "", since: startedAt },
