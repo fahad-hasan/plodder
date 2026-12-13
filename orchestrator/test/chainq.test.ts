@@ -246,6 +246,16 @@ describe("queue: chain tasks", () => {
     expect(queue().chain("t0")!.planLabel).toBeUndefined();
   });
 
+  test("chain leaves the steps' prompts out (an old judge prompt held an 11 MB pack)", () => {
+    seed([{ id: "t0" }]);
+    putState("t0", { step: 2, steps: [{ status: "done", sessions: ["s1"], next: "x".repeat(1000) }, { status: "running", sessions: [], next: "continue" }] });
+    const st = queue().chain("t0")!.state!;
+    expect(st.steps.map((s) => s.next)).toEqual([undefined, undefined]);
+    expect(st.steps.map((s) => s.status)).toEqual(["done", "running"]);
+    expect(st.steps[0].sessions).toEqual(["s1"]);
+    expect(JSON.parse(readFileSync(stateF("t0"), "utf8")).steps[0].next).toHaveLength(1000);
+  });
+
   test("add takes any number of steps", () => {
     const steps = Array.from({ length: 25 }, () => ({ agent: "coder", model: "local" }));
     expect(typeof queue().add({ dir: proj, text: "Build it.", kind: "chain", steps }, "me")).toBe("object");

@@ -398,7 +398,9 @@ export function createQueue(d: QueueDeps) {
       if (!t || t.kind !== "chain") return null;
       let chain: ChainFile | null = null;
       try { chain = JSON.parse(readFileSync(join(chainDir(t), "chain.json"), "utf8")); } catch { /* none */ }
-      const state = chainState(t);
+      const raw = chainState(t);
+      // Each step's prompt stays on disk only: the page never shows it, and an old judge prompt held an 11 MB pack.
+      const state = raw && { ...raw, steps: raw.steps.map(({ next: _, ...s }) => s) };
       // The plan of record is a step input (the Judge's spec, Task Coder's tasks), so the card names it.
       return { chain, state, ...(state?.planOfRecord ? { planLabel: planLabel(t.dir, state.planOfRecord) } : {}) };
     },
