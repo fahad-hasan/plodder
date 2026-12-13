@@ -94,6 +94,14 @@ describe("countFindings", () => {
   test("block followed by other text", () => {
     expect(countFindings("Review text\nNOTES\n- [major] a\n\nThanks, bye\n- [critical] not a note")).toBe(1);
   });
+  // Live 2026-12-14 (judge-opus, chain mxmc79whnmyf): the findings, then a summary of what else was checked.
+  test("findings first, then a summary: counts the findings", () => {
+    const reply = "- [major] seen: boss same size\n- [major] seen: red ghost\n\nNothing else turned up in the parts I traced:\n- Cancel with refund.\n- [critical] not a finding after the summary\n\n`npm test` passed 77/77.";
+    expect(countFindings(reply)).toBe(2);
+  });
+  test("a summary first without a heading is still no block", () => {
+    expect(countFindings("I traced the code.\n- [major] a")).toBeNull();
+  });
   test("only minors is 0", () => {
     expect(countFindings("NOTES\n- [minor] x")).toBe(0);
   });
