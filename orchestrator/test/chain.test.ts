@@ -13,6 +13,7 @@ class FakeBackend implements Backend {
   sessions = new Map<string, { agent: string; title: string; replies: string[] }>();
   calls: { op: "create" | "prompt" | "wait"; session: string; agent?: string; text?: string }[] = [];
   turnSteps: number[] = [];         // assistant messages per turn, by prompt number (default 1), through messages()
+  bareTurns = new Set<number>();    // prompt numbers (1-based) whose turn ends in reasoning only (Turn.endedBare)
   constructor(private root: string, private behave: Behaviour) {}
   async createSession(_dir: string, agent: string, title: string): Promise<Session> {
     const id = `s${this.sessions.size + 1}`;
@@ -28,7 +29,7 @@ class FakeBackend implements Backend {
   async wait(s: Session) { this.calls.push({ op: "wait", session: s.id }); }
   async lastTurn(s: Session): Promise<Turn> {
     const text = this.sessions.get(s.id)?.replies.at(-1) ?? "";
-    return { text, inputTokens: 100, outputTokens: 10, reasoningTokens: 0, toolCalls: 1 };
+    return { text, inputTokens: 100, outputTokens: 10, reasoningTokens: 0, toolCalls: 1, ...(this.bareTurns.has(this.prompts().length) ? { endedBare: true } : {}) };
   }
   async messages(_s: Session, _limit: number): Promise<any[]> {
     const n = this.turnSteps[this.prompts().length - 1] ?? 1;
@@ -103,6 +104,16 @@ describe("runChain", () => {
     expect(seen[0]).toBe(1_000_000 - 2 * 60_000);   // effective start: the 2 minutes from the failed run count
     expect(st.steps[0].started).toBe(1_000_000 - 2 * 60_000);
     expect(st.steps[0].minutes).toBe(3);
+  });
+
+  test("a coder turn that ends in reasoning only gets continue, not done (plan 2026-12-14-reasoning-only-ending)", async () => {
+    const b = new FakeBackend(root, ({ text }) => { if (text !== "continue") put(root, "src/world.js", "half"); return text === "continue" ? "Fish added." : "Now world.js: more berry bushes and the fish:"; });
+    b.bareTurns.add(1);
+    const f = chainFile([coder]);
+    await runChain(f, deps(b));
+    expect(b.prompts().map((c) => c.text === "continue")).toEqual([false, true]);
+    expect(stateOf(f).steps[0].status).toBe("done");
+    expect(readFileSync(join(dirname(f), "1-coder.md"), "utf8")).toContain("Fish added.");
   });
 
   test("log lines carry local time, like queue_job.ps1's own lines in the same log", async () => {

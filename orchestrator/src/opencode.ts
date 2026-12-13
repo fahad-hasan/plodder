@@ -16,6 +16,8 @@ export interface Turn {
   lastContext?: number;                        // the last step's prompt (input + cache read) plus its output: what the
                                                // session carries into its next turn
   compacted?: boolean;                         // OpenCode compacted the session during this turn
+  endedBare?: boolean;                         // the newest message holds neither text nor a tool call (reasoning only:
+                                               // a tool call written inside the reasoning ends the turn unfinished)
   tools?: ToolCall[];                          // the turn's tool calls, oldest first
 }
 /** One tool call: its name, the file it names (read, edit, write) and when it started (ms). */
@@ -121,7 +123,7 @@ export class OpencodeClient implements Backend {
     // All messages since the last user prompt: the final assistant text, plus totals for the turn.
     const msgs = await this.messages(s, 200);
     let text = "", finish: string | undefined, inT = 0, outT = 0, reasonT = 0, tools = 0, ctx = 0;
-    let error: { type: string; message: string } | undefined, first = true, lastContext = 0, compacted = false;
+    let error: { type: string; message: string } | undefined, first = true, lastContext = 0, compacted = false, endedBare = false;
     const calls: ToolCall[] = [];
     for (const m of msgs) {
       if (m.type === "user") break;
@@ -131,6 +133,7 @@ export class OpencodeClient implements Backend {
         first = false;
         if (m.finish === "error" && m.error) error = { type: String(m.error.type ?? ""), message: String(m.error.message ?? "") };
         lastContext = (m.tokens?.input ?? 0) + (m.tokens?.cache?.read ?? 0) + (m.tokens?.output ?? 0);
+        endedBare = !error && !(m.content ?? []).some((p: any) => p.type === "tool" || (p.type === "text" && String(p.text ?? "").trim()));
       }
       const parts: any[] = m.content ?? [];
       const mine = parts.filter((p) => p.type === "tool").map(toolCall);
@@ -146,7 +149,7 @@ export class OpencodeClient implements Backend {
       reasonT += m.tokens?.reasoning ?? 0;
     }
     return { text, finish: error ? "error" : finish, inputTokens: inT, outputTokens: outT, reasoningTokens: reasonT, toolCalls: tools, contextTokens: ctx,
-      lastContext, compacted, tools: calls, ...(error ? { error, overflow: isOverflow(error) } : {}) };
+      lastContext, compacted, tools: calls, ...(endedBare ? { endedBare } : {}), ...(error ? { error, overflow: isOverflow(error) } : {}) };
   }
 
   async poll(s: Session, ms: number): Promise<boolean> {

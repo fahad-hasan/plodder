@@ -61,6 +61,12 @@ describe("turnDecision", () => {
   test("idle reaching 3 is stuck", () => {
     expect(turnDecision({ ...base, text: "", changed: false, idle: 2 })).toEqual({ decision: "stuck", idle: 3 });
   });
+  test("a turn that ended in reasoning only continues, even when files changed (plan 2026-12-14-reasoning-only-ending)", () => {
+    expect(turnDecision({ ...base, endedBare: true })).toEqual({ decision: "continue", idle: 0 });
+  });
+  test("bare endings that change nothing still end as stuck after 3", () => {
+    expect(turnDecision({ ...base, endedBare: true, changed: false, idle: 2 })).toEqual({ decision: "stuck", idle: 3 });
+  });
   test("normal text is done", () => {
     expect(turnDecision(base)).toEqual({ decision: "done", idle: 0 });
   });

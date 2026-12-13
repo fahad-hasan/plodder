@@ -256,7 +256,7 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
       const before: string[] = existsSync(turnF) ? readJson(turnF) : tree(dir);
       const changed = changedFiles(before, tree(dir)).length > 0;
       s.turns = (s.turns ?? 0) + 1;
-      const d = turnDecision({ steps, cap, text: turn.text, changed, idle: s.idle ?? 0, turns: s.turns });
+      const d = turnDecision({ steps, cap, text: turn.text, changed, idle: s.idle ?? 0, turns: s.turns, endedBare: turn.endedBare });
       s.idle = d.idle;
       s.sent = false;
       appendFileSync(join(cdir, "turns.jsonl"), JSON.stringify({ at: new Date(deps.now()).toISOString(), step: i + 1, agent: step.agent, session: ses.id, turn: s.turns, steps, input: turn.inputTokens, out: turn.outputTokens, reasoning: turn.reasoningTokens, changed, decision: turn.error && !turn.overflow ? "error" : d.decision, ...(turn.error ? { error: turn.error } : {}), text: turn.text.slice(-400) }) + "\n");

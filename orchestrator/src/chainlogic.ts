@@ -45,9 +45,12 @@ export function turnDecision(o: {
   changed: boolean;
   idle: number;
   turns: number;
+  endedBare?: boolean;
 }): { decision: "continue" | "answer" | "done" | "stuck"; idle: number } {
   let decision: "continue" | "answer" | "done" | "stuck";
   if (o.cap !== null && o.steps >= o.cap) decision = "continue";
+  // Reasoning only at the end (a tool call written inside the reasoning) is unfinished work, not an answer.
+  else if (o.endedBare) decision = "continue";
   else if (/\?\s*$/.test(o.text)) decision = "answer";
   // An empty turn that changed nothing is a false finish, not the end; the idle guard ends it after 3 in a row.
   else if (!o.text && !o.changed) decision = "continue";
