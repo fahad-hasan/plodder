@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { changedFiles, chainWarnings, collapseRounds, countFindings, expandRounds, plannerMode, turnDecision, withAutoCoders, type Step } from "../src/chainlogic";
+import { changedFiles, chainWarnings, pendingJobs, collapseRounds, countFindings, expandRounds, plannerMode, turnDecision, withAutoCoders, type Step } from "../src/chainlogic";
 
 const judge = (model: any = "minimax"): Step => ({ agent: "judge", model });
 const coder = (model: any = "local"): Step => ({ agent: "coder", model });
@@ -206,3 +206,25 @@ describe("collapseRounds (plan 2026-12-14-queue-edit)", () => {
     expect(collapseRounds(steps)).toEqual(steps);
   });
 });
+
+describe("pendingJobs (plan 2026-12-15-background-shell-step-end)", () => {
+  const bg = (id: string) => ({ type: "assistant", content: [{ type: "tool", name: "shell", state: { status: "completed", metadata: { status: "running", shellID: id } } }] });
+  const result = (id: string) => ({ type: "synthetic", metadata: { source: "shell", shellID: id, jobID: id, state: "completed" } });
+  test("a background shell with no result yet is pending", () => {
+    expect(pendingJobs([{ type: "idle" }, { type: "assistant", content: [{ type: "text", text: "waiting" }] }, bg("sh_1")])).toEqual(["sh_1"]);
+  });
+  test("its synthetic result clears it", () => {
+    expect(pendingJobs([{ type: "assistant", content: [] }, result("sh_1"), { type: "idle" }, bg("sh_1")])).toEqual([]);
+  });
+  test("an ordinary shell call is never pending", () => {
+    expect(pendingJobs([{ type: "assistant", content: [{ type: "tool", name: "shell", state: { status: "completed", metadata: { status: "completed", exit: 0 } } }] }])).toEqual([]);
+  });
+  test("only the job without a result is left", () => {
+    expect(pendingJobs([bg("sh_2"), result("sh_1"), bg("sh_1")])).toEqual(["sh_2"]);
+  });
+  test("odd input does not throw", () => {
+    expect(pendingJobs(undefined as any)).toEqual([]);
+    expect(pendingJobs([null, {}, { type: "assistant" }])).toEqual([]);
+  });
+});
+

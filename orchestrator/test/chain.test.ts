@@ -524,6 +524,29 @@ describe("runChain", () => {
     expect(st.steps.map((s) => s.status)).toEqual(["done", "done", "done", "skipped"]);
   });
 
+  test("a step is not done while its background shell job runs; the turn the result wakes decides (plan 2026-12-15-background-shell-step-end)", async () => {
+    class BgBackend extends FakeBackend {
+      waits = 0; sleeps = 0;
+      override async wait(s: Session) { this.waits++; this.calls.push({ op: "wait", session: s.id }); }
+      override async messages(s: Session) {
+        if (!this.sessions.get(s.id)?.agent.startsWith("coder")) return super.messages(s, 200);
+        const bg = { type: "assistant", content: [{ type: "tool", name: "shell", state: { status: "completed", metadata: { status: "running", shellID: "sh_1" } } }] };
+        // The job's result lands after two polls; then the woken turn replaces the reply.
+        if (this.sleeps < 2) return [{ type: "assistant", content: [{ type: "text", text: "Waiting on the suite." }] }, bg];
+        const sess = this.sessions.get(s.id)!;
+        if (sess.replies.at(-1) === "Waiting on the suite.") sess.replies.push("Suite: 296 passed. Done.");
+        return [{ type: "assistant", content: [] }, { type: "synthetic", metadata: { shellID: "sh_1" } }, bg];
+      }
+    }
+    const f = chainFile([coder]);
+    const b = new BgBackend(root, () => "Waiting on the suite.");
+    const st = await runChain(f, { ...deps(b), sleep: async () => { b.sleeps++; } });
+    expect(st.steps[0].status).toBe("done");
+    expect(b.prompts("coder-local")).toHaveLength(1);          // no extra prompt: OpenCode wakes the session itself
+    expect(b.waits).toBeGreaterThanOrEqual(2);                 // the turn the result woke was waited for
+    expect(readFileSync(st.steps[0].output!, "utf8")).toContain("Suite: 296 passed. Done.");
+  });
+
   test("an Investigate first gets the reported bugs as the operator's findings; its Coder fixes from the report (plan 2026-12-15-investigate-agent)", async () => {
     const f = chainFile([{ agent: "investigate", model: "local" }, coder], { request: "Villagers stall on hills." });
     const report = "## Bug 1: villagers stall\n- Suggested fix: entities.js:340\n\nNOTES\n- [minor] villagers stall: re-route wait -> slide (entities.js:340)";

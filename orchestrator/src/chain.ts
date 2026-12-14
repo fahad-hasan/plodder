@@ -10,7 +10,7 @@
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { projectPlans, renameRetry } from "./chainfs";
-import { changedFiles, countFindings, plannerMode, turnDecision, type ModelKey, type Step } from "./chainlogic";
+import { changedFiles, pendingJobs, countFindings, plannerMode, turnDecision, type ModelKey, type Step } from "./chainlogic";
 import { OpencodeClient, type Backend, type Session } from "./opencode";
 import { judgePrompt } from "./orchestrator";
 
@@ -29,7 +29,7 @@ export interface StepState {
 /** `step` is the 1-based number of the step in progress (the last one once the chain is done). */
 export interface ChainState { step: number; steps: StepState[]; result?: "done" | "failed" | "stopped" | "waiting"; planOfRecord?: string; stopped?: boolean }
 export interface Output { id: string; label: string; kind: string; task: string; step: number; agent: string; model: string; at: string; path: string }
-export interface ChainDeps { backend: Backend; spawn: (argv: string[], cwd: string) => Promise<number>; now: () => number }
+export interface ChainDeps { backend: Backend; spawn: (argv: string[], cwd: string) => Promise<number>; now: () => number; sleep?: (ms: number) => Promise<void> }
 
 const HERE = import.meta.dir;
 const AGENTS_FILE = join(HERE, "..", "..", "opencode", "agents.json");
@@ -259,6 +259,7 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
         save();
       }
       await b.wait(ses, TURN_TIMEOUT_MS);
+      await settle(b, ses, deps.now() + TURN_TIMEOUT_MS, deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))), deps.now);
       const turn = await b.lastTurn(ses);
       const steps = await stepCount(b, ses, cap);
       const before: string[] = existsSync(turnF) ? readJson(turnF) : tree(dir);
@@ -497,6 +498,21 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
 
 /** Assistant messages in the turn that just ended: messages() comes newest first, so count back to the user message.
  *  A backend without messages() (or a step without a cap) never fires the cap rule. */
+/** A turn is not over while background shell jobs it started are still running: OpenCode wakes the session with each
+ *  result, and the agent works on. Wait for the results, then for the turn they wake, until none is left (plan
+ *  2026-12-15-background-shell-step-end: a finished step's Coder ran on for 30 min beside the next steps). */
+async function settle(b: Backend, s: Session, deadline: number, sleep: (ms: number) => Promise<void>, now: () => number): Promise<void> {
+  if (!b.messages) return;
+  let waited = false;
+  while (now() < deadline) {
+    if (pendingJobs(await b.messages(s, 200)).length) { waited = true; await sleep(5_000); continue; }
+    if (!waited) return;
+    waited = false;
+    await sleep(2_000);                                     // the result has landed: let the turn it wakes start
+    await b.wait(s, Math.max(1_000, deadline - now()));     // and run to its end; it may start new jobs: look again
+  }
+}
+
 async function stepCount(b: Backend, s: Session, cap: number | null): Promise<number> {
   if (cap === null || !b.messages) return 0;
   const msgs = await b.messages(s, Math.max(200, cap + 20));

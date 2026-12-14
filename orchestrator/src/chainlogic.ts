@@ -120,3 +120,19 @@ export function changedFiles(before: string[], after: string[]): string[] {
   for (const p of b.keys()) if (!a.has(p)) out.push(p);
   return out.sort();
 }
+
+/** Background shell jobs whose result has not come back (plan 2026-12-15-background-shell-step-end). A shell call with
+ *  OpenCode's `background: true` returns at once (its metadata says running, with a shellID); the result arrives later
+ *  as a synthetic message naming that shellID, and wakes the session for another turn. Messages newest first; tool
+ *  parts in `content` (or `parts`). */
+export function pendingJobs(messages: any[]): string[] {
+  const started: string[] = [], back = new Set<string>();
+  for (const m of messages ?? []) {
+    if (m?.type === "synthetic") { const id = m.metadata?.shellID ?? m.metadata?.jobID; if (id) back.add(String(id)); continue; }
+    for (const p of [...(m?.content ?? []), ...(m?.parts ?? [])]) {
+      const md = p?.state?.metadata ?? p?.metadata;
+      if (p?.type === "tool" && md?.shellID && md.status === "running") started.push(String(md.shellID));
+    }
+  }
+  return started.filter((id) => !back.has(id));
+}
