@@ -199,6 +199,11 @@ function startEnv() {
     expect('ui6 rows', await rows(t6.id), 'Judge:done Judge:done Coder:done');
     // The skipped Coder says why; "Your note" is only the operator's note at an Approval, not the runner's reason.
     expect('ui5 skipped step text', (await p.locator(`#q-${t5.id} .cstep`).nth(3).locator('.sout').allTextContents()).join(' | '), 'Nothing to fix, so this step was skipped.');
+    // A step row opens its session in Plodder; no link out to OpenCode on the steps.
+    expect('step rows: no Open link to OpenCode', String(await p.locator(`#q-${t5.id} .cstep a.btn`).count()), '0');
+    await p.locator(`#q-${t5.id} .cstep .row.tap`).first().click(); await p.waitForTimeout(600);
+    expect('step row tap opens its session in Projects', /^#projects\/sess%3A/.test(await p.evaluate(() => location.hash)), true);
+    await p.goto(p.url().split('#')[0] + '#queue'); await p.waitForTimeout(800);
     expect('ui2 approval note', (await p.locator(`#q-${t2.id} .cstep`).nth(1).locator('.sout').allTextContents()).join(' | '), 'Your note: Keep the reset button small.');
     expect('ui8 rows after retry', await rows(t8.id), 'Coder:done');
     for (const [id, name] of [[t2.id, 'ui2'], [t5.id, 'ui5'], [t6.id, 'ui6'], [t8.id, 'ui8']]) await shot(`${name}-done`, p.locator(`#q-${id}`));

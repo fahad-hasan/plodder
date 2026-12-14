@@ -501,6 +501,8 @@
   .csteps { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 4px; }
   .cstep { border: 1px solid var(--line-soft); border-radius: 8px; padding: 6px 10px; background: var(--bg); }
   .cstep.now { border-color: var(--brand); }
+  .cstep .row.tap { cursor: pointer; border-radius: 6px; }
+  .cstep .row.tap:hover { background: var(--line-soft); }
   .cstep .row { flex-wrap: wrap; gap: 6px; align-items: center; }
   .cstep .sn { font-family: var(--f-mono); color: var(--muted); font-size: 12px; min-width: 1.4em; }
   .cstep .sout { font-size: 12px; color: var(--ink2); margin-top: 2px; overflow-wrap: anywhere; }
@@ -2007,7 +2009,9 @@ function chainRows(t) {
     const minutes = ss.status === "running" && ss.started ? Math.max(0, ((nowd?.now ?? Date.now()) - ss.started) / 60_000) : ss.minutes;
     const meta = [mins(minutes), ss.findings != null ? `${ss.findings} finding${ss.findings === 1 ? "" : "s"}` : "", money].filter(Boolean).join(" · ");
     const now = !stopped && st && st.step === i + 1 && ["running", "waiting", "failed"].includes(ss.status);
-    return `<li class="cstep${now ? " now" : ""}"><div class="row"><span class="sn">${i + 1}</span><b>${esc(stepName(s))}</b>${s.agent === "approval" ? "" : `<span class="kchip">${esc(modelName(s.model))}${isCloud(s) ? " (cloud)" : ""}</span>`}<span class="grow"></span>${meta ? `<span class="small muted">${esc(meta)}</span>` : ""}${pill(cls, word)}${sess.length ? openBtn(sess.at(-1), "Open") : ""}</div>
+    // A step with a session opens it in Plodder's Projects view (plan 2026-12-14-plodder-notifications: tap the row).
+    const tap = sess.length ? ` tap" data-sel="sess:${esc(sess.at(-1))}" role="button" tabindex="0" title="Show this step's session` : "";
+    return `<li class="cstep${now ? " now" : ""}"><div class="row${tap}"><span class="sn">${i + 1}</span><b>${esc(stepName(s))}</b>${s.agent === "approval" ? "" : `<span class="kchip">${esc(modelName(s.model))}${isCloud(s) ? " (cloud)" : ""}</span>`}<span class="grow"></span>${meta ? `<span class="small muted">${esc(meta)}</span>` : ""}${pill(cls, word)}</div>
       ${ss.status === "skipped" ? `<div class="sout">Nothing to fix, so this step was skipped.</div>` : ""}${ss.output ? outDetails(t, i + 1, ss.output) : ""}${s.agent === "approval" && ss.note ? `<div class="sout">Your note: ${esc(ss.note)}</div>` : ""}${ss.error ? `<div class="serr">${esc(ss.error)}</div>` : ""}</li>`;
   }).join("");
   const from = t.continuesFrom ? `<div class="small muted" style="margin-top:8px;overflow-wrap:anywhere" title="${esc(t.continuesFrom)}">Continues from ${esc(fileName(t.continuesFrom))}</div>` : "";
