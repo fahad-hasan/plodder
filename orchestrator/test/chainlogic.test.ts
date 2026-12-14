@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { changedFiles, chainWarnings, countFindings, expandRounds, plannerMode, turnDecision, withAutoCoders, type Step } from "../src/chainlogic";
+import { changedFiles, chainWarnings, collapseRounds, countFindings, expandRounds, plannerMode, turnDecision, withAutoCoders, type Step } from "../src/chainlogic";
 
 const judge = (model: any = "minimax"): Step => ({ agent: "judge", model });
 const coder = (model: any = "local"): Step => ({ agent: "coder", model });
@@ -184,5 +184,20 @@ describe("fix round 1", () => {
     expect(chainWarnings([{ agent: "quick-review", model: "local" }, coder()], none)).not.toContain(w);
     expect(chainWarnings([approval, judge("local"), coder()], none)).not.toContain(w);
     expect(chainWarnings([planner, judge()], none)).toContain(w);
+  });
+});
+
+describe("collapseRounds (plan 2026-12-14-queue-edit)", () => {
+  const vr = (rounds?: number) => ({ agent: "visual-review", model: "opus", ...(rounds ? { rounds } : {}) }) as Step;
+  test("is the inverse of expandRounds for the chains the form makes", () => {
+    for (const steps of [
+      [{ agent: "planner", model: "opus" }, { agent: "coder", model: "local" }, vr(1), { agent: "judge", model: "local" }, { agent: "coder", model: "local" }],
+      [vr(2), { agent: "approval" }, vr(3)],
+      [{ agent: "coder", model: "local" }, vr(5), { agent: "coder", model: "local" }],
+    ] as Step[][]) expect(collapseRounds(expandRounds(steps))).toEqual(steps);
+  });
+  test("leaves steps that are not round pairs alone", () => {
+    const steps = [vr(), { agent: "judge", model: "local" }, { agent: "coder", model: "local" }] as Step[];
+    expect(collapseRounds(steps)).toEqual(steps);
   });
 });

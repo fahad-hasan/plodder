@@ -62,7 +62,7 @@ function startEnv() {
   let browser;
   try {
     // Projects (made before the page lists folders) and the Planner's questions for config 2.
-    for (const n of ['ui2', 'ui5', 'ui6', 'ui7', 'ui8', 'ui9']) {
+    for (const n of ['ui2', 'ui5', 'ui6', 'ui7', 'ui8', 'ui9', 'ui10']) {
       fs.mkdirSync(path.join(env.code, n, 'src'), { recursive: true });
       fs.writeFileSync(path.join(env.code, n, 'src', 'app.js'), "console.log('hi')\n");
     }
@@ -294,6 +294,31 @@ function startEnv() {
     await waitUntil('ui9 card repainted', async () => (await p.locator(`${c9} .cstep`).count()) === 2 && !(await rows(r9.task.id)).includes('waits'));
     expect('stopped chain rows', await rows(r9.task.id), 'Planner:done Approval:stopped');
     expect('stopped chain: no current step mark', String(await p.locator(`${c9} .cstep.now`).count()), '0');
+
+    // Edit a queued job before it starts (plan 2026-12-14-queue-edit): the form opens filled in, the folder is fixed,
+    // and saving keeps the job's id and place.
+    await p.keyboard.press('Escape'); await p.waitForTimeout(300);
+    const post = async (a, b) => (await fetch(`${DASH}/api/queue/${a}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-harness': '1' }, body: JSON.stringify(b) })).json();
+    await post('pause', { paused: true });
+    const r10 = await post('add', { kind: 'chain', dir: path.join(env.code, 'ui10'), text: 'Tint the sky.', priority: 'low', model: 'default',
+      steps: [{ agent: 'coder', model: 'local' }, { agent: 'visual-review', model: 'opus', rounds: 2 }],
+      images: ['data:image/png;base64,' + png1.toString('base64')], imageNames: ['sky-ref.png'] });
+    const c10 = `#q-${r10.task.id}`;
+    await p.goto(`${DASH}/#queue`); await p.waitForTimeout(2500);
+    await p.locator(`${c10} [data-qedit]`).click(); await p.waitForTimeout(1500);
+    expect('edit: form title', /^Edit queued job in /.test(await p.locator('#at-title').textContent()), true);
+    expect('edit: text, steps and image filled in', `${await p.inputValue('#at-text')} | ${await chips()} | ${await p.locator('#at-thumbs img').count()}`,
+      'Tint the sky. | Coder (Local) > Visual Review (2 rounds) | 1');
+    expect('edit: folder fixed, priority kept', `${await p.locator('#at-dir').isDisabled()} ${await p.locator('#atform input[name="priority"]:checked').inputValue()}`, 'true low');
+    await p.fill('#at-text', 'Tint the sky orange.');
+    await p.selectOption('#at-chain [data-srounds="1"]', '1'); await p.waitForTimeout(300);
+    expect('edit: save button', await p.locator('#at-submit').textContent(), 'Save changes');
+    await p.click('#at-submit'); await p.waitForTimeout(1500);
+    expect('edit: dialog closed', String(await p.locator('#addtask').evaluate((d) => d.open)), 'false');
+    const e10 = (await (await fetch(`${DASH}/api/queue`)).json()).tasks.find((t) => t.id === r10.task.id);
+    expect('edit: same job, new text and steps, image kept', `${e10?.text} | ${(e10?.chain ?? []).map((x) => x.agent).join(',')} | ${(e10?.images ?? []).map((f) => path.basename(f)).join(',')}`,
+      'Tint the sky orange. | coder,visual-review,coder | sky-ref.png');
+    await post('cancel', { id: r10.task.id }); await post('pause', { paused: false });
 
     // New project (plan 2026-12-12-new-project-button; its own popup since plan 2026-12-14-new-project-popup):
     // name, a folder that follows it until edited, Create.

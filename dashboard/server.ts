@@ -920,7 +920,7 @@ Bun.serve({
     }
     if (url.pathname === "/api/whoami") return json({ ...who(req), owner: owner ? owner.replace(/^(.).*(@.*)$/, "$1...$2") : "" });
     if (url.pathname === "/api/queue") return json({ ...queue.view(), canEdit: who(req).canEdit, now: Date.now() });
-    if (url.pathname === "/api/queue/plan" || url.pathname === "/api/queue/log" || url.pathname === "/api/queue/outputs" || url.pathname === "/api/queue/chain" || url.pathname === "/api/queue/output") {
+    if (url.pathname === "/api/queue/plan" || url.pathname === "/api/queue/log" || url.pathname === "/api/queue/outputs" || url.pathname === "/api/queue/chain" || url.pathname === "/api/queue/output" || url.pathname === "/api/queue/job") {
       const r = await queueCall(`${url.pathname.slice("/api/queue".length)}${url.search}`);
       return json(r.data, r.status);
     }
@@ -933,8 +933,8 @@ Bun.serve({
       let body: any;
       try { body = await req.json(); } catch { return json({ error: "bad body" }, 400); }
       const action = url.pathname.slice("/api/queue/".length);
-      if (!["add", "cancel", "answer", "approve", "pause", "retry"].includes(action)) return json({ error: "unknown action" }, 404);
-      const r = await queueCall(`/${action}`, action === "add" ? { task: body, by: w.login } : body);
+      if (!["add", "edit", "cancel", "answer", "approve", "pause", "retry"].includes(action)) return json({ error: "unknown action" }, 404);
+      const r = await queueCall(`/${action}`, action === "add" ? { task: body, by: w.login } : action === "edit" ? { id: body?.id, task: body?.task, by: w.login } : body);
       await pollQueue();
       return json(r.data, r.status);
     }

@@ -12,10 +12,10 @@
 // tasks stay in queue.json as history, and one left unfinished is failed when the queue starts, never run.
 // PLODDER_QUEUE_LAUNCH=spawn (dry runs off the PC): jobs run as `bun run` children instead of the scheduled task.
 
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { ChainFile, ChainState } from "../orchestrator/src/chain";
-import { expandRounds, withAutoCoders, type Step } from "../orchestrator/src/chainlogic";
+import { collapseRounds, expandRounds, withAutoCoders, type Step } from "../orchestrator/src/chainlogic";
 import { chainTaskState, editChainState, nextTask, planLabel, queueOrder, readOutputs } from "./chainq";
 
 export type Kind = "chain";
@@ -297,14 +297,11 @@ export function createQueue(d: QueueDeps) {
   }
   if (d.timer !== false) setInterval(tick, TICK_MS);
 
-  return {
-    view() {
-      const order = queueOrder(db.tasks).map((t) => t.id);   // held tasks (an earlier task in the project waits) last
-      // Model labels lose a trailing config file name: "Live coder (llm-stack.json)" reads "Live coder".
-      const recent = Date.now() - 7 * 86400_000;
-      return { paused: db.paused, status, idleSince, order, models: models().map(({ id, label }) => ({ id, label: label.replace(/\s*\([\w.-]+\.json\)$/, "") })), loaded: db.loaded ?? "default", loading: db.modelJob?.target ?? null, tasks: db.tasks.filter((t) => !["done", "failed", "cancelled"].includes(t.state) || (t.finished ?? t.updated) > recent).sort((a, b) => b.created - a.created) };
-    },
-    add(body: any, by: string): Task | string {
+  /** Queued and never launched: no state.json yet (a chain back in the queue after questions or an approval has one). */
+  const notStarted = (t: Task) => t.state === "queued" && !existsSync(join(chainDir(t), "state.json"));
+
+  /** A chain job from the Add form's body, checked; with `prev` it replaces that job in place (plan 2026-12-14-queue-edit). */
+  function make(body: any, by: string, prev?: Task): Task | string {
       const dir = projectDir(body?.dir);
       if (!dir) return "unknown project folder";
       if (typeof body?.text !== "string") return "describe the task (text must be a string)";
@@ -337,9 +334,11 @@ export function createQueue(d: QueueDeps) {
       if (body?.model && body.model !== "default" && !model) return "unknown model";
       const labels = () => { const ag = registry().agents; return chain.map((s) => (s.agent === "approval" ? "Approval" : ag.find((a) => a.key === s.agent)!.label)).join(" > "); };
       const first = text ? text.split("\n")[0] : `${labels()}: ${basename(dir)}`;
-      const t: Task = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), dir, text, kind: "chain", priority, state: "queued",
-        title: first.length > 80 ? first.slice(0, 77) + "..." : first, created: Date.now(), updated: Date.now(), by,
+      const t: Task = { id: prev?.id ?? Date.now().toString(36) + Math.random().toString(36).slice(2, 6), dir, text, kind: "chain", priority, state: "queued",
+        title: first.length > 80 ? first.slice(0, 77) + "..." : first, created: prev?.created ?? Date.now(), updated: Date.now(), by: prev?.by ?? by,
         ...(model ? { model } : {}), chain, ...(continuesFrom ? { continuesFrom } : {}) };
+      // An edit replaces the job's images with the ones sent (the form sends back the ones kept).
+      if (prev) rmSync(join(jobsDir, `${prev.id}.images`), { recursive: true, force: true });
       // Each image keeps its file name (plan 2026-12-14-image-names), so a request can name the images it sends.
       if (imgs.length) {
         const folder = join(jobsDir, `${t.id}.images`), used = new Set<string>();
@@ -357,7 +356,36 @@ export function createQueue(d: QueueDeps) {
       const cf: ChainFile = { task: t.id, dir, request: text, images: t.images ?? [], ...(continuesFrom ? { input: continuesFrom } : {}), steps: chain };
       mkdirSync(chainDir(t), { recursive: true });
       writeFileSync(join(chainDir(t), "chain.json"), JSON.stringify(cf, null, 1));
-      db.tasks.push(t); save(); return t;
+      if (prev) db.tasks[db.tasks.indexOf(prev)] = t; else db.tasks.push(t);
+      save(); return t;
+  }
+
+  return {
+    view() {
+      const order = queueOrder(db.tasks).map((t) => t.id);   // held tasks (an earlier task in the project waits) last
+      // Model labels lose a trailing config file name: "Live coder (llm-stack.json)" reads "Live coder".
+      const recent = Date.now() - 7 * 86400_000;
+      return { paused: db.paused, status, idleSince, order, models: models().map(({ id, label }) => ({ id, label: label.replace(/\s*\([\w.-]+\.json\)$/, "") })), loaded: db.loaded ?? "default", loading: db.modelJob?.target ?? null, tasks: db.tasks.filter((t) => !["done", "failed", "cancelled"].includes(t.state) || (t.finished ?? t.updated) > recent).sort((a, b) => b.created - a.created)
+        .map((t) => (notStarted(t) ? { ...t, editable: true } : t)) };
+    },
+    add(body: any, by: string): Task | string { return make(body, by); },
+    /** Replaces a job that has not started (plan 2026-12-14-queue-edit): checked like add; keeps id, place and folder. */
+    edit(id: string, body: any, by: string): Task | string {
+      const t = find(id);
+      if (!t || !notStarted(t)) return "only a job that has not started can be edited (it may have started meanwhile)";
+      return make({ ...body, dir: t.dir }, by, t);   // the folder never changes (the form fixes it; its spelling may differ)
+    },
+    /** What the edit form needs to show a job that has not started: its request as the Add form sends it. */
+    job(id: string): Record<string, unknown> | null {
+      const t = find(id);
+      if (!t || !notStarted(t)) return null;
+      let cf: ChainFile | null = null;
+      try { cf = JSON.parse(readFileSync(join(chainDir(t), "chain.json"), "utf8")); } catch { /* none */ }
+      const from = t.continuesFrom ? readOutputs(t.dir).find((o) => resolve(o.path) === resolve(t.continuesFrom!)) : undefined;
+      const mime = (f: string) => (/\.jpe?g$/i.test(f) ? "jpeg" : /\.webp$/i.test(f) ? "webp" : "png");
+      const images = (t.images ?? []).filter((f) => existsSync(f)).map((f) => ({ name: basename(f), data: `data:image/${mime(f)};base64,${readFileSync(f).toString("base64")}` }));
+      return { id: t.id, dir: t.dir, text: t.text, priority: t.priority, model: t.model ?? "default", steps: collapseRounds(cf?.steps ?? t.chain ?? []),
+        continuesFrom: from?.id ?? null, continuesLost: !!t.continuesFrom && !from, images };
     },
     async cancel(id: string): Promise<string | null> {
       const t = find(id);

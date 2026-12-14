@@ -2047,13 +2047,14 @@ function qCard(t) {
   const links = (t.session ? openBtn(t.session) : "") + (t.runId ? `<button class="btn" data-sel-run="${esc(dirName(t.dir))}|${esc(t.runId)}">Open the run</button>` : "");
   const retry = edit && chain && t.state === "failed" ? `<button class="btnp" data-retry="${esc(t.id)}" title="Finished steps are not run again">Retry from step ${esc(t.step ?? 1)}</button>` : "";
   const stop = edit && qActive(t) && t.state !== "plan_ready" ? `<button class="btn ghost" data-stop="${esc(t.id)}">Stop</button>` : "";
+  const editB = edit && chain && t.editable ? `<button class="btn" data-qedit="${esc(t.id)}" title="Change this job before it starts; it keeps its place">Edit</button>` : "";
   return `<div class="card qcard ${highlightTask === t.id ? "hl" : ""}" id="q-${esc(t.id)}">
     <div class="row nowrap"><span class="kchip">${esc(t.kind)}</span><b class="grow clamp2">${esc(t.title)}</b>${pill(cls, word)}</div>
     <div class="small muted qmeta">${esc(dirName(t.dir))} · ${esc(t.priority)} priority · added ${fmtWhen(t.created)}${t.model ? ` · local model ${esc((nowd?.queue?.models ?? []).find((m) => m.id === t.model)?.label ?? t.model)}` : ""}${chain && costCache[t.id]?.cost > 0 ? ` · cloud ${usd(costCache[t.id].cost)}` : ""}${t.finished ? ` · finished ${fmtWhen(t.finished)}` : ""}</div>
     ${t.text.trim() !== t.title.trim() ? `<div class="clamp small ${opened.has("qt-" + t.id) ? "open" : ""}" data-k="qt-${esc(t.id)}">${esc(t.text)}</div>` : ""}
     ${chain ? chainRows(t) : ""}
     ${body}
-    ${links || retry || stop ? `<div class="row qact">${links}<span class="grow"></span>${retry}${stop}</div>` : ""}
+    ${links || retry || stop || editB ? `<div class="row qact">${links}<span class="grow"></span>${retry}${editB}${stop}</div>` : ""}
   </div>`;
 }
 function queueSentence(q) {
@@ -2141,7 +2142,7 @@ function agentLabel(id) {
   return id;
 }
 const isCloud = (s) => s.agent !== "approval" && !!agentsReg?.models?.[s.model]?.cloud;
-let atSteps = [], atDrag = null, atOutputs = { dir: null, list: [] };
+let atSteps = [], atDrag = null, atOutputs = { dir: null, list: [] }, atEditId = null;   // atEditId: the queued job being edited (plan 2026-12-14-queue-edit)
 
 /** Project folders (the roots' children) and display names, fetched once per page or again after a new project. */
 async function loadFolders(force) {
@@ -2209,6 +2210,7 @@ async function openAddTask(dir) {
     .map(([k, l, d]) => `<button type="button" role="menuitem" data-sadd="${esc(k)}"><b>${esc(l)}</b><span>${esc(d ?? "")}</span></button>`).join("");
   $("#at-menu").hidden = true;
   atOutputs = { dir: null, list: [] };
+  atEditId = null; $("#at-dir").disabled = false; $("#at-newp").hidden = false; $("#at-submit").textContent = "Add to queue";
   $("#at-text").value = "";
   atImages = []; atNames = []; atThumbs();
   const missing = !agentsReg ? "the list of agents" : !chainRules ? "the step rules" : "";
@@ -2218,6 +2220,26 @@ async function openAddTask(dir) {
   atTemplate();
   $("#addtask").showModal();
   setTimeout(() => $("#at-text").focus(), 30);
+}
+/** The Add form filled with a queued job that has not started; saving replaces it in place (plan 2026-12-14-queue-edit). */
+async function openEditTask(id) {
+  let j = null;
+  try { const r = await api(`/api/queue/job?id=${encodeURIComponent(id)}`); j = r.ok ? await r.json() : null; } catch { /* below */ }
+  if (!j) { alert("That job has started or is gone, so it can no longer be edited."); refresh(); return; }
+  await openAddTask(j.dir);
+  atEditId = id;
+  $("#at-dir").disabled = true; $("#at-newp").hidden = true; $("#at-submit").textContent = "Save changes";
+  const f = $("#atform");
+  $("#at-text").value = j.text ?? "";
+  const pr = f.querySelector(`input[name="priority"][value="${j.priority}"]`); if (pr) pr.checked = true;
+  if ([...f.model.options].some((o) => o.value === j.model)) f.model.value = j.model;
+  atSteps = (j.steps ?? []).map((s) => ({ ...s }));
+  atImages = (j.images ?? []).map((x) => x.data); atNames = (j.images ?? []).map((x) => x.name); atThumbs();
+  atRender();
+  await atLoadOutputs(j.dir);
+  f.from.value = j.continuesFrom ?? "";
+  if (j.continuesLost) { $("#at-err").textContent = "The output this job continued from is gone; choose another or start clean."; $("#at-err").hidden = false; }
+  addTaskInfo();
 }
 /** The chosen template's steps, with the Coders the rules add after a Judge or Quick Review. */
 const atTpl = () => TEMPLATES.find(([k]) => k === $("#at-tpl").value) ?? TEMPLATES[0];
@@ -2247,9 +2269,12 @@ function atRender() {
   addTaskInfo();
 }
 /** "Continues from": the project's outputs, newest first and preselected; the queue leaves out any whose file is gone. */
-async function atLoadOutputs(dir) {
-  if (atOutputs.dir === dir) return;
+function atLoadOutputs(dir) {
+  if (atOutputs.dir === dir) return atOutputs.p;
   atOutputs = { dir, list: [] };
+  return (atOutputs.p = atFetchOutputs(dir));
+}
+async function atFetchOutputs(dir) {
   $("#at-from").innerHTML = `<option value="">Loading...</option>`;
   let list = [];
   try { const r = await api(`/api/queue/outputs?dir=${encodeURIComponent(dir)}`); if (r.ok) list = await r.json(); } catch { /* none */ }
@@ -2275,12 +2300,13 @@ function addTaskInfo() {
   const warns = atSteps.length ? rules().chainWarnings(atSteps, { hasInput: !!f.from.value, hasText: f.text.value.trim().length > 0 }) : [];
   if (!atSteps.length) warns.push("No steps yet: add at least one.");
   $("#at-warn").innerHTML = warns.map((w) => `<li>${esc(WARN_TEXT[w] ?? w)}</li>`).join("");
-  $("#at-title").textContent = dir ? `Add a task to ${dirName(dir)}` : "Add a task";
+  $("#at-title").textContent = atEditId ? `Edit queued job in ${dirName(dir)}` : dir ? `Add a task to ${dirName(dir)}` : "Add a task";
   const rank = { high: 0, normal: 1, low: 2 };
   const ahead = (q?.tasks ?? []).filter((t) => t.state === "queued" && rank[t.priority] <= rank[prio]).length;
   const running = (q?.tasks ?? []).find((t) => t.state === "running");
   let txt = `${ordinal(ahead + 1)} in the queue.`;
   txt += running ? ` Starts after the current task (${running.title}) and the ones ahead.` : ahead ? " Starts after the tasks ahead of it." : " Starts when the stack has been idle for 1 minute.";
+  if (atEditId) txt = "It keeps its place in the queue. Saving is refused if it starts meanwhile.";
   if (q?.paused) txt += " The queue is paused.";
   if (atSteps.some((s, i) => s.agent === "planner" && rules().plannerMode(atSteps, i) === "ask")) txt += " The Planner stops to ask you its questions.";
   if (atSteps.some((s) => s.agent === "approval")) txt += " It waits for you at each Approval.";
@@ -2297,7 +2323,7 @@ async function submitAddTask(e) {
   if (!atSteps.length) return err("Add at least one step.");
   $("#at-submit").disabled = true;
   try {
-    const r = await fetch("/api/queue/add", { method: "POST", headers: { "content-type": "application/json", "x-harness": "1" }, body: JSON.stringify(body) });
+    const r = await fetch(atEditId ? "/api/queue/edit" : "/api/queue/add", { method: "POST", headers: { "content-type": "application/json", "x-harness": "1" }, body: JSON.stringify(atEditId ? { id: atEditId, task: body } : body) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) return err(j.error ?? `Failed (${r.status})`);
     $("#addtask").close();
@@ -2522,6 +2548,8 @@ $("#main").addEventListener("click", (e) => {
   if (ca) { const id = ca.dataset.capprove, note = (noteDraft[id] ?? "").trim(); queueAction("approve", note ? { id, note } : { id }).then((ok) => { if (ok) delete noteDraft[id]; }); return; }
   const rt = e.target.closest("[data-retry]");
   if (rt) { queueAction("retry", { id: rt.dataset.retry }); return; }
+  const qe = e.target.closest("[data-qedit]");
+  if (qe) { openEditTask(qe.dataset.qedit); return; }
   const sr = e.target.closest("[data-sel-run]");
   if (sr) { selected = sr.dataset.selRun; dtab = "overview"; mobileDetail = true; go("projects"); return; }
   const gr = e.target.closest("[data-goto-repo]");

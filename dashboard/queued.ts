@@ -61,6 +61,7 @@ export const handler = (queue: Queue) => async (req: Request): Promise<Response>
     if (p === "/log") return json({ log: queue.log(q("id")) });
     if (p === "/outputs") return json(queue.outputs(q("dir")));
     if (p === "/output") { const o = queue.output(q("id"), q("step")); return "text" in o ? json(o) : json({ error: o.error }, o.status); }
+    if (p === "/job") { const j = queue.job(q("id")); return j ? json(j) : json({ error: "that job has started or is gone" }, 404); }
     if (p === "/chain") { const c = queue.chain(q("id")); return c ? json(c) : json({ error: "no such chain" }, 404); }
     return json({ error: "not found" }, 404);
   }
@@ -69,6 +70,7 @@ export const handler = (queue: Queue) => async (req: Request): Promise<Response>
   try { body = await req.json(); } catch { return json({ error: "bad body" }, 400); }
   let err: string | null = null;
   if (p === "/add") { const t = queue.add(body?.task, String(body?.by ?? "")); if (typeof t === "string") err = t; else { queue.tick(); return json({ ok: true, task: t }); } }
+  else if (p === "/edit") { const t = queue.edit(String(body?.id ?? ""), body?.task, String(body?.by ?? "")); if (typeof t === "string") err = t; else { queue.tick(); return json({ ok: true, task: t }); } }
   else if (p === "/cancel") err = await queue.cancel(String(body?.id ?? ""));
   else if (p === "/answer") err = queue.answer(String(body?.id ?? ""), body?.answers ?? {});
   else if (p === "/approve") err = queue.approve(String(body?.id ?? ""), body?.note);

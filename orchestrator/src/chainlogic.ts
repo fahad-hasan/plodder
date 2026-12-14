@@ -31,6 +31,22 @@ export function expandRounds(steps: Step[]): Step[] {
   });
 }
 
+/** The inverse of expandRounds, for editing a queued chain (plan 2026-12-14-queue-edit): each run of
+ *  Visual Review + local Coder pairs with one model becomes one Visual Review with that many rounds. */
+export function collapseRounds(steps: Step[]): Step[] {
+  const out: Step[] = [];
+  for (let i = 0; i < steps.length; i++) {
+    const s = steps[i];
+    if (s.agent !== "visual-review" || steps[i + 1]?.agent !== "coder" || steps[i + 1]?.model !== "local") { out.push(s); continue; }
+    let n = 1;
+    while (n < 5 && steps[i + 2 * n]?.agent === "visual-review" && steps[i + 2 * n].model === s.model
+      && steps[i + 2 * n + 1]?.agent === "coder" && steps[i + 2 * n + 1]?.model === "local") n++;
+    out.push({ agent: "visual-review", model: s.model, rounds: n } as Step);
+    i += 2 * n - 1;
+  }
+  return out;
+}
+
 export function chainWarnings(steps: Step[], o: { hasInput: boolean; hasText: boolean }): string[] {
   const w: string[] = [];
   const list = Array.isArray(steps) ? steps : [];

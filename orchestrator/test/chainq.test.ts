@@ -407,4 +407,40 @@ describe("queue: old task kinds", () => {
     expect(q.view().status).toBe("idle: nothing queued");
     expect(readdirSync(join(harness, "queue", "jobs")).filter((f) => f.endsWith(".args.json"))).toEqual([]);   // nothing was launched
   });
+  describe("edit a job that has not started (plan 2026-12-14-queue-edit)", () => {
+    const png = "data:image/png;base64," + Buffer.from("png-bytes").toString("base64");
+    const steps: Step[] = [{ agent: "coder", model: "local" }, { agent: "visual-review", model: "opus", rounds: 2 } as Step];
+    test("keeps its id, place, created time and author; replaces text, steps and images", () => {
+      const q = queue();
+      const a = q.add({ dir: proj, text: "First.", kind: "chain", steps, images: [png], imageNames: ["ref.png"] }, "me") as Task;
+      const b = q.add({ dir: proj, text: "Second.", kind: "chain", steps: [{ agent: "coder", model: "local" }] }, "me") as Task;
+      const j = q.job(a.id)!;
+      expect(j).toMatchObject({ id: a.id, dir: proj, text: "First.", priority: "normal", model: "default", steps, continuesFrom: null });
+      expect((j.images as any[]).map((x) => x.name)).toEqual(["ref.png"]);
+      expect((j.images as any[])[0].data).toBe(png);
+      const e = q.edit(a.id, { dir: proj, text: "First, changed.", kind: "chain", steps: [{ agent: "judge", model: "local" }], priority: "high" }, "other") as Task;
+      expect(typeof e).toBe("object");
+      expect(e).toMatchObject({ id: a.id, created: a.created, by: "me", text: "First, changed.", priority: "high", chain: [{ agent: "judge", model: "local" }] });
+      expect(e.images).toBeUndefined();
+      expect(existsSync(join(harness, "queue", "jobs", `${a.id}.images`))).toBe(false);
+      expect(readJ(join(proj, ".harness", "chains", a.id, "chain.json"))).toMatchObject({ request: "First, changed.", images: [], steps: [{ agent: "judge", model: "local" }] });
+      const ids = readJ(join(harness, "queue", "queue.json")).tasks.map((t: Task) => t.id);
+      expect(ids).toEqual([a.id, b.id]);
+    });
+    test("is refused once the job has started, and checked like add", () => {
+      const q = queue();
+      const a = q.add({ dir: proj, text: "First.", kind: "chain", steps }, "me") as Task;
+      expect(q.edit(a.id, { dir: proj, text: "x", kind: "chain", steps: [{ agent: "wizard", model: "local" }] }, "me")).toBe("step 1: unknown agent wizard");
+      expect(readJ(join(proj, ".harness", "chains", a.id, "chain.json")).request).toBe("First.");
+      expect((q.edit(a.id, { dir: join(root, "code", "other"), text: "Kept folder.", kind: "chain", steps }, "me") as Task).dir).toBe(proj);
+      writeFileSync(join(proj, ".harness", "chains", a.id, "state.json"), JSON.stringify({ steps: [] }));   // launched once: back in the queue after an approval
+      expect(q.edit(a.id, { dir: proj, text: "x", kind: "chain", steps }, "me")).toMatch(/has not started/);
+      expect(q.job(a.id)).toBeNull();
+      const view = (id: string) => q.view().tasks.find((t: Task) => t.id === id) as Task & { editable?: boolean };
+      expect(view(a.id).editable).toBeUndefined();
+      const b = q.add({ dir: proj, text: "Second.", kind: "chain", steps }, "me") as Task;
+      expect(view(b.id).editable).toBe(true);
+      expect(q.edit("nope", { dir: proj, text: "x", kind: "chain", steps }, "me")).toMatch(/has not started/);
+    });
+  });
 });
