@@ -419,6 +419,47 @@ describe("runChain", () => {
     expect(st.steps[0].sessions).toEqual(["p7", "p8"]);
   });
 
+  // Plan 2026-12-14-art-review-agent: Visual Review rounds (Visual Review > Coder, repeated).
+  const vr: Step = { agent: "visual-review", model: "opus" };
+  test("visual review: findings go to its Coder, which is told to end with fresh screenshots; the request stays the spec", async () => {
+    const f = chainFile([coder, vr, coder]);
+    const b = new FakeBackend(root, ({ agent }) => agent === "visual-review-opus" ? "NOTES\n- [critical] VIS-A roofs are flat slabs (shots/1.png)" : "Done, screenshots in shots/.");
+    const st = await runChain(f, deps(b));
+    expect(st.result).toBe("done");
+    expect(st.steps[1].findings).toBe(1);
+    const [first, second] = b.prompts("coder-local").map((x) => x.text!);
+    expect(first).toContain("Visual Review follows");
+    expect(second).toContain("VIS-A");
+    expect(second).not.toContain("Visual Review follows");
+    expect(b.prompts("visual-review-opus")[0].text).toContain("Build a counter page.");
+    expect(b.prompts("visual-review-opus")[0].text).not.toContain("Operator's findings");
+  });
+
+  test("visual review first: the request is what to match, not the operator's findings", async () => {
+    const f = chainFile([vr, coder]);
+    const b = new FakeBackend(root, ({ agent }) => agent === "visual-review-opus" ? "NOTES\n- [critical] no screenshot of the main view" : "Done.");
+    await runChain(f, deps(b));
+    expect(b.prompts("visual-review-opus")[0].text).not.toContain("Operator's findings");
+  });
+
+  test("a clean visual review ends the rounds: later reviews and Coders are skipped, no paid call", async () => {
+    const f = chainFile([coder, vr, coder, vr, coder, vr, coder]);
+    let reviews = 0;
+    const b = new FakeBackend(root, ({ agent }) => agent === "visual-review-opus" ? (++reviews === 1 ? "NOTES\n- [major] VIS-B grass is flat" : "NOTES\nnone") : "Done.");
+    const st = await runChain(f, deps(b));
+    expect(st.result).toBe("done");
+    expect(st.steps.map((x) => x.status)).toEqual(["done", "done", "done", "done", "skipped", "skipped", "skipped"]);
+    expect(st.steps[5].note).toBe("no change since a clean review");
+    expect(b.prompts("visual-review-opus").length).toBe(2);
+  });
+
+  test("a different review after a clean review still runs (Judge after a clean Quick Review)", async () => {
+    const f = chainFile([coder, { agent: "quick-review", model: "local" }, coder, { agent: "judge", model: "local" }, coder]);
+    const b = new FakeBackend(root, ({ agent }) => agent === "quick-review-local" ? "NOTES\nnone" : agent === "judge-local" ? "NOTES\n- [major] J-1 broken" : "Done.");
+    const st = await runChain(f, deps(b));
+    expect(st.steps.map((x) => x.status)).toEqual(["done", "done", "skipped", "done", "done"]);
+  });
+
   test("two judges in a row feed one coder with both findings", async () => {
     const f = chainFile([{ agent: "judge", model: "local" }, { agent: "judge", model: "minimax" }, coder]);
     onSpawn = (argv) => { const m = argv.join(" ").match(/-Out '([^']+)'/); if (m) writeFileSync(m[1], "PACK"); return 0; };

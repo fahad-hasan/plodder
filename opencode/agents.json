@@ -46,6 +46,13 @@
       "models": { "local": {} }
     },
     {
+      "key": "visual-review", "label": "Visual Review",
+      "description": "Compares screenshots of the product with the reference images and reports the biggest visible differences (read-only); a Coder fixes them each round",
+      "prompt": "agents/visual-review.md", "steps": 20,
+      "tools": ["read", "glob", "grep", "list"],
+      "models": { "opus": {} }
+    },
+    {
       "key": "research", "label": "Research",
       "description": "Answers questions from code and the web, with sources (no edits)",
       "prompt": "modes/research.md", "web": ["webfetch"], "steps": 30,

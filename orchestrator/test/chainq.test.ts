@@ -272,6 +272,17 @@ describe("queue: chain tasks", () => {
     expect(t.images!.map((p) => basename(p))).toEqual(["image-1.png"]);
   });
 
+  // Plan 2026-12-14-art-review-agent: the form's Visual Review with a rounds dropdown.
+  test("add expands a Visual Review's rounds into Visual Review > Coder pairs, and checks the rounds", () => {
+    const q = queue();
+    const t = q.add({ dir: proj, text: "Match the reference.", kind: "chain", steps: [{ agent: "coder", model: "local" }, { agent: "visual-review", model: "opus", rounds: 3 }] }, "me") as Task;
+    expect(t.chain).toEqual([{ agent: "coder", model: "local" }, ...Array.from({ length: 3 }, () => [{ agent: "visual-review", model: "opus" }, { agent: "coder", model: "local" }]).flat()]);
+    expect(q.add({ dir: proj, text: "x", kind: "chain", steps: [{ agent: "visual-review", model: "opus", rounds: 9 }] }, "me")).toBe("step 1: Visual Review rounds must be 1 to 5");
+    expect(q.add({ dir: proj, text: "x", kind: "chain", steps: [{ agent: "visual-review", model: "local" }] }, "me")).toBe("step 1: Visual Review has no local model");
+    const t2 = q.add({ dir: proj, text: "x", kind: "chain", steps: [{ agent: "visual-review", model: "opus" }], autoCoders: true }, "me") as Task;
+    expect(t2.chain).toEqual([{ agent: "visual-review", model: "opus" }, { agent: "coder", model: "local" }]);
+  });
+
   test("add takes any number of steps", () => {
     const steps = Array.from({ length: 25 }, () => ({ agent: "coder", model: "local" }));
     expect(typeof queue().add({ dir: proj, text: "Build it.", kind: "chain", steps }, "me")).toBe("object");

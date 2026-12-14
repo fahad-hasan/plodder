@@ -3,6 +3,7 @@
 export type ModelKey = "local" | "opus" | "minimax";
 export type Step =
   | { agent: "planner" | "coder" | "task-coder" | "judge" | "quick-review" | "research" | "general"; model: ModelKey }
+  | { agent: "visual-review"; model: ModelKey; rounds?: number }   // rounds: the form's dropdown, expanded on add
   | { agent: "approval" };
 
 const isReview = (s: Step) => s.agent === "judge" || s.agent === "quick-review";
@@ -18,6 +19,16 @@ export function withAutoCoders(steps: Step[]): Step[] {
     }
   });
   return out;
+}
+
+/** A Visual Review with `rounds` is that many rounds of Visual Review then Coder (plan 2026-12-14-art-review-agent):
+ *  the form shows one step with a dropdown, the chain runs ordinary steps. */
+export function expandRounds(steps: Step[]): Step[] {
+  return steps.flatMap((s) => {
+    if (s.agent !== "visual-review") return [s];
+    const n = Math.max(1, Math.min(5, Math.floor(Number(s.rounds ?? 1)) || 1));
+    return Array.from({ length: n }, () => [{ agent: "visual-review", model: s.model } as Step, { agent: "coder", model: "local" } as Step]).flat();
+  });
 }
 
 export function chainWarnings(steps: Step[], o: { hasInput: boolean; hasText: boolean }): string[] {

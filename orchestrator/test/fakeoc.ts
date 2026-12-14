@@ -66,7 +66,7 @@ export function defaultReply(c: PromptCall, fake: FakeOC): Reply {
     const f = `src/${c.agent}-${c.session}-${c.turn}.txt`;
     return { text: `Done (${c.agent} turn ${c.turn}): wrote ${f}.`, write: { [f]: `turn ${c.turn}\n` }, ...(v === "slow" ? { delayMs: 3000 } : {}) };
   }
-  if (c.key === "judge" || c.key === "quick-review") {
+  if (c.key === "judge" || c.key === "quick-review" || c.key === "visual-review") {
     if (v === "nonotes") return { text: "I read the code and it looks fine to me." };
     const n = Number(v ?? 0) || 0;
     const lines = Array.from({ length: n }, (_, k) => `- [${k % 2 ? "major" : "critical"}] ${c.agent} finding ${k + 1}: something is broken in src/app.js`);

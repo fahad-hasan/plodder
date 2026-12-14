@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { changedFiles, chainWarnings, countFindings, plannerMode, turnDecision, withAutoCoders, type Step } from "../src/chainlogic";
+import { changedFiles, chainWarnings, countFindings, expandRounds, plannerMode, turnDecision, withAutoCoders, type Step } from "../src/chainlogic";
 
 const judge = (model: any = "minimax"): Step => ({ agent: "judge", model });
 const coder = (model: any = "local"): Step => ({ agent: "coder", model });
@@ -25,6 +25,27 @@ describe("withAutoCoders", () => {
     const s: Step[] = [judge()];
     withAutoCoders(s);
     expect(s.length).toBe(1);
+  });
+});
+
+// Plan 2026-12-14-art-review-agent: Visual Review with rounds, a Coder built into each round.
+describe("expandRounds", () => {
+  const vr = (rounds?: number): Step => ({ agent: "visual-review", model: "opus", ...(rounds === undefined ? {} : { rounds }) }) as Step;
+  test("each round is a Visual Review and its Coder", () => {
+    expect(expandRounds([{ agent: "planner", model: "opus" }, { agent: "coder", model: "local" }, vr(2)])).toEqual([
+      { agent: "planner", model: "opus" }, { agent: "coder", model: "local" },
+      { agent: "visual-review", model: "opus" }, { agent: "coder", model: "local" },
+      { agent: "visual-review", model: "opus" }, { agent: "coder", model: "local" },
+    ]);
+  });
+  test("no rounds given is one round", () => {
+    expect(expandRounds([vr()])).toEqual([{ agent: "visual-review", model: "opus" }, { agent: "coder", model: "local" }]);
+  });
+  test("other steps pass through untouched, and auto Coders never add a second Coder after a Visual Review", () => {
+    const s: Step[] = [{ agent: "judge", model: "opus" }, { agent: "approval" }];
+    expect(expandRounds(s)).toEqual(s);
+    expect(withAutoCoders(expandRounds([vr(1)]))).toEqual([{ agent: "visual-review", model: "opus" }, { agent: "coder", model: "local" }]);
+    expect(withAutoCoders([vr(1)])).toEqual([vr(1)]);
   });
 });
 

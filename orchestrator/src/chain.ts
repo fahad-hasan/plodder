@@ -71,7 +71,7 @@ export function hasCode(dir: string): boolean {
   });
 }
 
-const isReview = (s?: Step) => s?.agent === "judge" || s?.agent === "quick-review";
+const isReview = (s?: Step) => s?.agent === "judge" || s?.agent === "quick-review" || s?.agent === "visual-review";
 const readJson = (f: string) => JSON.parse(readFileSync(f, "utf8"));
 const readText = (f: string) => readFileSync(f, "utf8");
 
@@ -162,7 +162,8 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
   // ---- what a step gets ----
   const firstWork = chain.steps.findIndex((s) => s.agent !== "approval");
   /** A chain that starts with a Judge or Quick Review: the operator's text is their own findings, not a spec. */
-  const opFindings = isReview(chain.steps[firstWork]);
+  // A Visual Review first compares with the reference: the request says what to match (plan 2026-12-14-art-review-agent).
+  const opFindings = isReview(chain.steps[firstWork]) && chain.steps[firstWork].agent !== "visual-review";
   const requestText = () => {
     const r = chain.request.trim();
     return r && opFindings ? `Operator's findings (seen while using the product; treat them as real):\n${r}` : r;
@@ -203,8 +204,15 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
   const imagesText = () => (images.length ? `Images (the operator's screenshots):\n${images.map((p) => `- ${p}`).join("\n")}` : "");
   const noteText = (i: number) => (noteFor(i) ? `Note from the operator: ${noteFor(i)}` : "");
   const blocksText = (b: Block[]) => b.map((x) => `Input (${x.label}): ${x.path}\n${x.text.trim()}`).join("\n\n");
+  /** A Coder whose next step is a Visual Review must leave it fresh screenshots to compare. */
+  const shotsText = (i: number) => {
+    const next = chain.steps.slice(i + 1).find((x) => x.agent !== "approval");
+    return chain.steps[i].agent === "coder" && next?.agent === "visual-review"
+      ? "A Visual Review follows this step and compares screenshots with the reference images. Before you finish, save fresh screenshots of the product showing the same kind of views as the references, and list their paths in your report."
+      : "";
+  };
   const stepInput = (i: number) => [
-    requestText(), blocksText(inputBlocks(i)), st.planOfRecord ? `Plan of record: ${st.planOfRecord}` : "", noteText(i), imagesText(),
+    requestText(), blocksText(inputBlocks(i)), st.planOfRecord ? `Plan of record: ${st.planOfRecord}` : "", noteText(i), imagesText(), shotsText(i),
   ].filter(Boolean).join("\n\n");
   const earlierFindings = (i: number) => {
     const b = reviewsBefore(i).flatMap(blockOf);
@@ -280,6 +288,15 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     const revs = reviewsBefore(i);
     // The reviews that open the chain come with the operator's own findings (the request): the Coder fixes those too.
     const opToFix = opFindings && revs[0] === firstWork && !!chain.request.trim();
+    // Visual Review rounds end at a clean review: the next round would look at an unchanged product (no paid call).
+    // Only after a clean Visual Review: a different review (a Judge after a Quick Review) still runs.
+    const prev = chain.steps.slice(0, i).map((x, j) => j).reverse().find((j) => chain.steps[j].agent !== "approval");
+    if (step.agent === "visual-review" && prev !== undefined && chain.steps[prev].agent === "coder" && st.steps[prev].status === "skipped"
+      && st.steps[prev].note === "nothing to fix" && reviewsBefore(prev).some((j) => chain.steps[j].agent === "visual-review")) {
+      s.status = "skipped";
+      s.note = "no change since a clean review";
+      return "next";
+    }
     if (step.agent === "coder" && revs.length && !opToFix && revs.reduce((a, j) => a + (st.steps[j].findings ?? 0), 0) === 0) {
       s.status = "skipped";
       s.note = "nothing to fix";

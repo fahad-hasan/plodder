@@ -2229,7 +2229,11 @@ function atChip(s, i) {
   const model = s.agent === "approval" ? "" : ms.length > 1
     ? `<select data-smodel="${i}" aria-label="Model for step ${i + 1}, ${esc(name)}">${ms.map((m) => `<option value="${esc(m)}" ${m === s.model ? "selected" : ""}>${esc(modelName(m))}${agentsReg.models?.[m]?.cloud ? " (cloud)" : ""}</option>`).join("")}</select>`
     : `<span class="smodel">${esc(modelName(s.model))}</span>`;
-  return `<div class="stepchip${isCloud(s) ? " cloud" : ""}${s.agent === "approval" ? " appr" : ""}" draggable="true" data-si="${i}" title="Drag to move"><b>${esc(name)}</b>${model}<button type="button" data-sdel="${i}" aria-label="Remove step ${i + 1}, ${esc(name)}" title="Remove">&times;</button></div>`;
+  // A Visual Review is rounds of review then Coder (plan 2026-12-14-art-review-agent): the chip carries the rounds.
+  const rounds = s.agent === "visual-review"
+    ? `<select data-srounds="${i}" aria-label="Rounds for step ${i + 1}, ${esc(name)}">${[1, 2, 3, 4, 5].map((n) => `<option value="${n}" ${n === (s.rounds ?? 1) ? "selected" : ""}>${n} round${n === 1 ? "" : "s"}</option>`).join("")}</select><span class="smodel">+ Coder</span>`
+    : "";
+  return `<div class="stepchip${isCloud(s) ? " cloud" : ""}${s.agent === "approval" ? " appr" : ""}" draggable="true" data-si="${i}" title="Drag to move"><b>${esc(name)}</b>${model}${rounds}<button type="button" data-sdel="${i}" aria-label="Remove step ${i + 1}, ${esc(name)}" title="Remove">&times;</button></div>`;
 }
 function atRender() {
   $("#at-chain").innerHTML = atSteps.map(atChip).join(`<span class="sarrow" aria-hidden="true">&rsaquo;</span>`)
@@ -2257,13 +2261,13 @@ function addTaskInfo() {
   const review = ["judge", "quick-review"].includes(atSteps.find((s) => s.agent !== "approval")?.agent);
   $("#at-textlabel").textContent = review ? "Your findings (optional)" : "What should happen?";
   $("#at-text").placeholder = review ? "What you saw while playing: what you did, what happened, what you expected. Fixed with the review's findings." : "Describe the bug as you see it, or the change you want.";
-  $("#at-modelrow").hidden = (q?.models ?? []).length < 2 || !atSteps.some((s) => s.model === "local");
+  $("#at-modelrow").hidden = (q?.models ?? []).length < 2 || !atSteps.some((s) => s.model === "local" || s.agent === "visual-review");
   $("#at-fromrow").hidden = !dir;
   if (dir) atLoadOutputs(dir);
   $("#at-fromx").hidden = !f.from.value;
   const cloud = atSteps.filter(isCloud);
   $("#at-cloud").hidden = !cloud.length;
-  $("#at-cloud").textContent = cloud.length ? `Cloud steps: ${cloud.map((s) => `${stepName(s)} (${modelName(s.model)})`).join(", ")}. Each one is a paid call.` : "";
+  $("#at-cloud").textContent = cloud.length ? `Cloud steps: ${cloud.map((s) => `${stepName(s)} (${modelName(s.model)})${(s.rounds ?? 1) > 1 ? ` x${s.rounds}` : ""}`).join(", ")}. Each one is a paid call${cloud.some((s) => (s.rounds ?? 1) > 1) ? "; Visual Review rounds stop early once a review finds nothing" : ""}.` : "";
   const warns = atSteps.length ? rules().chainWarnings(atSteps, { hasInput: !!f.from.value, hasText: f.text.value.trim().length > 0 }) : [];
   if (!atSteps.length) warns.push("No steps yet: add at least one.");
   $("#at-warn").innerHTML = warns.map((w) => `<li>${esc(WARN_TEXT[w] ?? w)}</li>`).join("");
@@ -2310,13 +2314,17 @@ async function submitAddTask(e) {
   row.addEventListener("change", (e) => {
     const m = e.target.closest("[data-smodel]");
     if (m) { const i = Number(m.dataset.smodel); atSteps[i] = { ...atSteps[i], model: m.value }; atRender(); }
+    const r = e.target.closest("[data-srounds]");
+    if (r) { const i = Number(r.dataset.srounds); atSteps[i] = { ...atSteps[i], rounds: Number(r.value) }; atRender(); }
   });
   $("#at-menu").addEventListener("click", (e) => {
     const b = e.target.closest("[data-sadd]");
     if (!b) return;
     // A Judge or Quick Review brings its Coder (the operator can remove it); added at the end, so nothing follows it yet.
     const k = b.dataset.sadd;
-    atSteps.push(...rules().withAutoCoders([stp(k, Object.keys(regAgent(k)?.models ?? {})[0] ?? "local")]));
+    const ns = stp(k, Object.keys(regAgent(k)?.models ?? {})[0] ?? "local");
+    if (k === "visual-review") ns.rounds = 2;   // its Coder is built into each round
+    atSteps.push(...rules().withAutoCoders([ns]));
     $("#at-menu").hidden = true;
     atRender();
   });

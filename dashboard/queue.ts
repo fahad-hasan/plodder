@@ -15,7 +15,7 @@
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { ChainFile, ChainState } from "../orchestrator/src/chain";
-import { withAutoCoders, type Step } from "../orchestrator/src/chainlogic";
+import { expandRounds, withAutoCoders, type Step } from "../orchestrator/src/chainlogic";
 import { chainTaskState, editChainState, nextTask, planLabel, queueOrder, readOutputs } from "./chainq";
 
 export type Kind = "chain";
@@ -168,9 +168,12 @@ export function createQueue(d: QueueDeps) {
       const a = agents.find((x) => x.key === s?.agent);
       if (!a) return `step ${i + 1}: unknown agent ${String(s?.agent)}`;
       if (typeof s?.model !== "string" || !Object.hasOwn(a.models ?? {}, s.model)) return `step ${i + 1}: ${a.label} has no ${String(s?.model)} model`;
-      steps.push({ agent: a.key, model: s.model } as Step);
+      if (a.key === "visual-review" && s.rounds !== undefined && !(Number.isInteger(s.rounds) && s.rounds >= 1 && s.rounds <= 5)) return `step ${i + 1}: ${a.label} rounds must be 1 to 5`;
+      steps.push(a.key === "visual-review" && s.rounds !== undefined ? ({ agent: a.key, model: s.model, rounds: s.rounds } as Step) : ({ agent: a.key, model: s.model } as Step));
     }
-    return autoCoders ? withAutoCoders(steps) : steps;
+    // A Visual Review's rounds become ordinary steps (plan 2026-12-14-art-review-agent).
+    const flat = expandRounds(steps);
+    return autoCoders ? withAutoCoders(flat) : flat;
   }
 
   /** The Planner's open questions at a chain's step: the ones its scope.json has no answer for yet. */

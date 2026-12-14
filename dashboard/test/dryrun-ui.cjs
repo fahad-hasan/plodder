@@ -62,7 +62,7 @@ function startEnv() {
   let browser;
   try {
     // Projects (made before the page lists folders) and the Planner's questions for config 2.
-    for (const n of ['ui2', 'ui5', 'ui6', 'ui8', 'ui9']) {
+    for (const n of ['ui2', 'ui5', 'ui6', 'ui7', 'ui8', 'ui9']) {
       fs.mkdirSync(path.join(env.code, n, 'src'), { recursive: true });
       fs.writeFileSync(path.join(env.code, n, 'src', 'app.js'), "console.log('hi')\n");
     }
@@ -129,6 +129,17 @@ function startEnv() {
         await p.setInputFiles('#at-files', { name: '1-target-world-style.png', mimeType: 'image/png', buffer: png1 }); await p.waitForTimeout(500);
       });
     expect('image keeps its file name', (t2?.images ?? []).map((f) => path.basename(f)).join(','), '1-target-world-style.png');
+    // Visual Review with rounds (plan 2026-12-14-art-review-agent): one chip with a rounds dropdown, a Coder built into
+    // each round; the queue stores the rounds as ordinary steps.
+    const t7 = await addChain('ui7', 'change', 'Match the look of the reference. dry:visual-review-opus=1',
+      'Coder (Local) > Visual Review (3 rounds)', async () => {
+        await p.click('#at-plus'); await p.click('#at-menu [data-sadd="visual-review"]'); await p.waitForTimeout(300);
+        expect('visual review: added with 2 rounds, no separate Coder', await chips(), 'Coder (Local) > Visual Review (2 rounds)');
+        await p.selectOption('#at-chain [data-srounds="1"]', '3'); await p.waitForTimeout(300);
+        expect('visual review: cloud note counts the rounds', /Visual Review \(Opus\) x3.*stop early/.test(await p.locator('#at-cloud').textContent()), true);
+      });
+    expect('visual review: queued as 3 review + Coder rounds', (t7?.chain ?? []).map((s) => s.agent).join(','), 'coder,visual-review,coder,visual-review,coder,visual-review,coder');
+
     // Config 5: Feature (auto), + Quick Review, two drags, Planner on the local model.
     const t5 = await addChain('ui5', 'feature-auto', 'Add dark mode. dry:quick-review-local=0 dry:judge-minimax=1',
       'Planner (Local) > Coder (Local) > Quick Review (Local) > Coder (Local) > Judge (MiniMax (cloud)) > Coder (Local)', async () => {
