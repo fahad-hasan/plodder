@@ -2189,7 +2189,7 @@ async function openAddTask(dir) {
   $("#at-menu").hidden = true;
   atOutputs = { dir: null, list: [] };
   $("#at-text").value = "";
-  atImages = []; atThumbs();
+  atImages = []; atNames = []; atThumbs();
   const missing = !agentsReg ? "the list of agents" : !chainRules ? "the step rules" : "";
   $("#at-err").textContent = missing ? `Could not load ${missing} from the PC; adding steps may not work. Try again in a moment.` : "";
   $("#at-err").hidden = !missing;
@@ -2267,7 +2267,7 @@ async function submitAddTask(e) {
   e.preventDefault();
   const f = $("#atform");
   const err = (m) => { $("#at-err").textContent = m; $("#at-err").hidden = false; $("#at-submit").disabled = false; };
-  const body = { dir: f.dir.value, text: f.text.value, kind: "chain", steps: atSteps, continuesFrom: f.from.value || undefined, priority: f.priority.value, model: $("#at-modelrow").hidden ? "default" : f.model.value || "default", images: atImages };
+  const body = { dir: f.dir.value, text: f.text.value, kind: "chain", steps: atSteps, continuesFrom: f.from.value || undefined, priority: f.priority.value, model: $("#at-modelrow").hidden ? "default" : f.model.value || "default", images: atImages, imageNames: atNames };
   if (!body.dir) return err("Choose a project.");
   if (!atSteps.length) return err("Add at least one step.");
   $("#at-submit").disabled = true;
@@ -2332,12 +2332,12 @@ async function submitAddTask(e) {
   row.addEventListener("dragend", () => { atDrag = null; clear(); row.querySelector(".dragging")?.classList.remove("dragging"); });
 }
 // Screenshots for any task (plan 2026-12-12-judge-fix-button): at most 8, large ones scaled to 1920 px wide.
-let atImages = [];
+let atImages = [], atNames = [];   // each attached image's data URL and its file name (plan 2026-12-14-image-names)
 function atThumbs() {
   $("#at-thumbs").innerHTML = atImages.map((u, i) => `<div class="at-thumb"><img src="${u}" alt="Screenshot ${i + 1}"><button type="button" data-atdel="${i}" aria-label="Remove screenshot ${i + 1}">&times;</button></div>`).join("")
     + (atImages.length < 8 ? `<button type="button" class="btn2" id="at-addimg">${ic(ICON.plus)} Attach images</button>` : "");
   $("#at-addimg")?.addEventListener("click", () => $("#at-files").click());
-  $("#at-thumbs").querySelectorAll("[data-atdel]").forEach((b) => b.addEventListener("click", () => { atImages.splice(Number(b.dataset.atdel), 1); atThumbs(); }));
+  $("#at-thumbs").querySelectorAll("[data-atdel]").forEach((b) => b.addEventListener("click", () => { atImages.splice(Number(b.dataset.atdel), 1); atNames.splice(Number(b.dataset.atdel), 1); atThumbs(); }));
 }
 async function atAddFiles(files) {
   for (const f of [...files]) {
@@ -2346,11 +2346,11 @@ async function atAddFiles(files) {
     const url = await new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(f); });
     const img = await new Promise((ok) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = url; });
     if (!img) continue;
-    if (img.naturalWidth <= 1920 && f.size <= 3_000_000) { atImages.push(url); continue; }
+    if (img.naturalWidth <= 1920 && f.size <= 3_000_000) { atImages.push(url); atNames.push(f.name); continue; }
     const k = Math.min(1, 1920 / img.naturalWidth), c = document.createElement("canvas");
     c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
     c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-    atImages.push(c.toDataURL("image/jpeg", 0.9));
+    atImages.push(c.toDataURL("image/jpeg", 0.9)); atNames.push(f.name);
   }
   atThumbs();
 }

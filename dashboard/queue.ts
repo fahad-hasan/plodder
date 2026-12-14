@@ -337,7 +337,19 @@ export function createQueue(d: QueueDeps) {
       const t: Task = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), dir, text, kind: "chain", priority, state: "queued",
         title: first.length > 80 ? first.slice(0, 77) + "..." : first, created: Date.now(), updated: Date.now(), by,
         ...(model ? { model } : {}), chain, ...(continuesFrom ? { continuesFrom } : {}) };
-      if (imgs.length) t.images = imgs.map((im, i) => { const f = join(jobsDir, `${t.id}.img-${i + 1}.${im.ext}`); writeFileSync(f, im.data); return f; });
+      // Each image keeps its file name (plan 2026-12-14-image-names), so a request can name the images it sends.
+      if (imgs.length) {
+        const folder = join(jobsDir, `${t.id}.images`), used = new Set<string>();
+        mkdirSync(folder, { recursive: true });
+        t.images = imgs.map((im, i) => {
+          const raw = Array.isArray(body?.imageNames) ? String(body.imageNames[i] ?? "") : "";
+          const stem = raw.split(/[\\/]/).pop()!.replace(/\.[A-Za-z0-9]{1,5}$/, "").replace(/[^A-Za-z0-9 ._-]+/g, "-").trim().slice(0, 80) || `image-${i + 1}`;
+          let name = `${stem}.${im.ext}`;
+          for (let n = 2; used.has(name.toLowerCase()); n++) name = `${stem}-${n}.${im.ext}`;
+          used.add(name.toLowerCase());
+          const f = join(folder, name); writeFileSync(f, im.data); return f;
+        });
+      }
       // The snapshot chain.ts runs: editing a template later never changes this chain.
       const cf: ChainFile = { task: t.id, dir, request: text, images: t.images ?? [], ...(continuesFrom ? { input: continuesFrom } : {}), steps: chain };
       mkdirSync(chainDir(t), { recursive: true });

@@ -122,9 +122,13 @@ function startEnv() {
       return t;
     }
 
-    // Config 2: Feature as the template gives it.
+    // Config 2: Feature as the template gives it, with a named image attached (plan 2026-12-14-image-names).
+    const png1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
     const t2 = await addChain('ui2', 'feature', 'Add a reset button. dry:judge-minimax=2',
-      'Planner (MiniMax (cloud)) > Approval > Coder (Local) > Judge (MiniMax (cloud)) > Coder (Local)');
+      'Planner (MiniMax (cloud)) > Approval > Coder (Local) > Judge (MiniMax (cloud)) > Coder (Local)', async () => {
+        await p.setInputFiles('#at-files', { name: '1-target-world-style.png', mimeType: 'image/png', buffer: png1 }); await p.waitForTimeout(500);
+      });
+    expect('image keeps its file name', (t2?.images ?? []).map((f) => path.basename(f)).join(','), '1-target-world-style.png');
     // Config 5: Feature (auto), + Quick Review, two drags, Planner on the local model.
     const t5 = await addChain('ui5', 'feature-auto', 'Add dark mode. dry:quick-review-local=0 dry:judge-minimax=1',
       'Planner (Local) > Coder (Local) > Quick Review (Local) > Coder (Local) > Judge (MiniMax (cloud)) > Coder (Local)', async () => {

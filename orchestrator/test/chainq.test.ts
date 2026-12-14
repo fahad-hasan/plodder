@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { chainTaskState, nextTask, planLabel, readOutputs } from "../../dashboard/chainq";
 import { createQueue, type Task } from "../../dashboard/queue";
 import type { ChainState } from "../src/chain";
@@ -254,6 +254,22 @@ describe("queue: chain tasks", () => {
     expect(st.steps.map((s) => s.status)).toEqual(["done", "running"]);
     expect(st.steps[0].sessions).toEqual(["s1"]);
     expect(JSON.parse(readFileSync(stateF("t0"), "utf8")).steps[0].next).toHaveLength(1000);
+  });
+
+  // Plan 2026-12-14-image-names: attached images keep their file names, so a request can name them.
+  test("add keeps attached images' names, cleaned and unique, with the extension of their real type", () => {
+    const q = queue();
+    const png = "data:image/png;base64,iVBORw0KGgo=", jpg = "data:image/jpeg;base64,/9j/4AA=", webp = "data:image/webp;base64,UklGRg==";
+    const t = q.add({ dir: proj, text: "Restyle.", kind: "chain", steps: [{ agent: "coder", model: "local" }],
+      images: [png, jpg, webp, png, png], imageNames: ["1-target-world-style.png", "C:\\shots\\Big Shot!.png", "ref.webp", "1-target-world-style.png", ""] }, "me") as Task;
+    expect(typeof t).toBe("object");
+    expect(t.images!.map((p) => basename(p))).toEqual(["1-target-world-style.png", "Big Shot-.jpg", "ref.webp", "1-target-world-style-2.png", "image-5.png"]);
+    expect(t.images!.every((p) => existsSync(p) && basename(dirname(p)) === `${t.id}.images`)).toBe(true);
+    expect(readJ(join(proj, ".harness", "chains", t.id, "chain.json")).images).toEqual(t.images);
+  });
+  test("add without image names numbers them", () => {
+    const t = queue().add({ dir: proj, text: "Fix.", kind: "chain", steps: [{ agent: "coder", model: "local" }], images: ["data:image/png;base64,iVBORw0KGgo="] }, "me") as Task;
+    expect(t.images!.map((p) => basename(p))).toEqual(["image-1.png"]);
   });
 
   test("add takes any number of steps", () => {
