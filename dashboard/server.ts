@@ -9,10 +9,12 @@
 
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { createResolver, strataSlot, strataTimings } from "./modelserver";
 import { chainCost, chainSessionIds, transpileTs } from "./chaincost";
 import { createProject } from "./newproject";
+import { DownWatch, taskNotes, type Note, type TaskSnap } from "./notify";
+import { newVapidKeys, sendPush, validSub, type PushSub, type VapidKeys } from "./webpush";
 
 const here = import.meta.dir;
 const startedAt = Date.now();
@@ -888,12 +890,33 @@ Bun.serve({
     if (url.pathname === "/api/chain-cost") {
       const t = (queueView?.tasks ?? []).find((x: any) => x.id === url.searchParams.get("id"));
       if (!t) return json({ error: "no such task" }, 404);
-      // The sessions come from the chain's state.json too: the task lists them only when a launch ends.
-      const c = await queueCall(`/chain?id=${encodeURIComponent(t.id)}`).catch(() => null);
-      const ids = chainSessionIds(c?.status === 200 ? c.data?.state : null, t.sessions);
-      const all = await sessions();
-      const byId = new Map(all.map((s) => [s.id, s]));
-      return json(chainCost(ids, (id) => { const s = byId.get(id); return s ? sumOf(s) : sums[id] ?? null; }));
+      return json(await costOfTask(t));
+    }
+    if (url.pathname === "/api/push/key") return json({ publicKey: pushData().keys.publicKey, devices: pushData().subs.length });
+    if (url.pathname.startsWith("/api/push/")) {
+      // Notifications (plan 2026-12-14-plodder-notifications): same guard as the queue.
+      if (req.method !== "POST" || req.headers.get("x-harness") !== "1") return json({ error: "POST from the dashboard only" }, 403);
+      const w = who(req);
+      if (!w.canEdit) return json({ error: `only the PC's owner can turn on notifications (you are ${w.login || "unknown"})` }, 403);
+      let body: any;
+      try { body = await req.json(); } catch { return json({ error: "bad body" }, 400); }
+      const d = pushData(), action = url.pathname.slice("/api/push/".length);
+      if (action === "subscribe") {
+        if (!validSub(body?.subscription)) return json({ error: "not a push subscription" }, 400);
+        const sub: PushSub = { endpoint: body.subscription.endpoint, keys: { p256dh: body.subscription.keys.p256dh, auth: body.subscription.keys.auth } };
+        d.subs = [...d.subs.filter((x) => x.endpoint !== sub.endpoint), sub].slice(-20);
+        savePush(d);
+        return json({ ok: true, devices: d.subs.length });
+      }
+      if (action === "unsubscribe") { d.subs = d.subs.filter((x) => x.endpoint !== String(body?.endpoint ?? "")); savePush(d); return json({ ok: true, devices: d.subs.length }); }
+      if (action === "test") {
+        const sub = d.subs.find((x) => x.endpoint === String(body?.endpoint ?? ""));
+        if (!sub) return json({ error: "this device has no notifications turned on" }, 404);
+        const r = await sendPush(sub, { title: "Plodder", body: "Notifications work on this device.", tag: "test" }, d.keys);
+        if (r.gone) { d.subs = d.subs.filter((x) => x !== sub); savePush(d); }
+        return r.ok ? json({ ok: true }) : json({ error: `the push service refused it (${r.status || "no answer"})` }, 502);
+      }
+      return json({ error: "unknown action" }, 404);
     }
     if (url.pathname === "/api/whoami") return json({ ...who(req), owner: owner ? owner.replace(/^(.).*(@.*)$/, "$1...$2") : "" });
     if (url.pathname === "/api/queue") return json({ ...queue.view(), canEdit: who(req).canEdit, now: Date.now() });
@@ -1098,5 +1121,74 @@ Bun.serve({
     return new Response("not found", { status: 404 });
   },
 });
+
+// ---- notifications (plan 2026-12-14-plodder-notifications) ----
+// Keys and devices live in the harness state folder (not secrets: the key signs pushes and logs in nowhere).
+const pushFile = (cfg as any).pushFile || join(here, "..", "state", "push.json");
+let pushCache: { keys: VapidKeys; subs: PushSub[] } | null = null;
+function pushData() {
+  if (pushCache) return pushCache;
+  const d = readJson(pushFile);
+  pushCache = d?.keys?.publicKey ? { keys: d.keys, subs: Array.isArray(d.subs) ? d.subs : [] } : { keys: newVapidKeys(), subs: [] };
+  if (!d?.keys?.publicKey) savePush(pushCache);
+  return pushCache;
+}
+function savePush(d: { keys: VapidKeys; subs: PushSub[] }) { pushCache = d; mkdirSync(dirname(pushFile), { recursive: true }); writeFileSync(pushFile, JSON.stringify(d, null, 1)); }
+async function costOfTask(t: any) {
+  // The sessions come from the chain's state.json too: the task lists them only when a launch ends.
+  const c = await queueCall(`/chain?id=${encodeURIComponent(t.id)}`).catch(() => null);
+  const ids = chainSessionIds(c?.status === 200 ? c.data?.state : null, t.sessions);
+  const all = await sessions();
+  const byId = new Map(all.map((s) => [s.id, s]));
+  return chainCost(ids, (id) => { const s = byId.get(id); return s ? sumOf(s) : sums[id] ?? null; });
+}
+const agentLabel = (key: string) => (readJson(join(here, "..", "opencode", "agents.json"))?.agents ?? []).find((a: any) => a.key === key)?.label ?? key.replace(/^./, (c) => c.toUpperCase());
+const projectName = (dir: string) => { const f = basename(String(dir).replace(/\\/g, "/")); return names()[f] ?? f; };
+const shortT = (s: string) => { const one = String(s ?? "").split(/\n/)[0].trim(); return one.length > 70 ? one.slice(0, 69).replace(/\s+\S*$/, "") + "..." : one; };
+let lastSnaps: Map<string, TaskSnap> | null = null;
+const downs = new DownWatch(120_000);
+let notifying = false;
+async function notifyTick() {
+  if (notifying) return;
+  notifying = true;
+  try {
+    const now = Date.now(), notes: Note[] = [];
+    if (!queueView.down) {
+      const snaps: TaskSnap[] = [];
+      for (const t of (queueView.tasks ?? []).filter((x: any) => x.kind === "chain")) {
+        const p = lastSnaps?.get(t.id);
+        const live = ["running", "questions", "plan_ready"].includes(t.state) || (p && !["done", "failed", "cancelled"].includes(p.state)) || (!p && lastSnaps && now - (t.finished ?? 0) < 60_000);
+        if (!live && p) { snaps.push({ ...p, state: t.state }); continue; }
+        let steps = (t.chain ?? []).map((c: any) => ({ agent: c.agent, status: "pending" }));
+        if (live) {
+          const c = await queueCall(`/chain?id=${encodeURIComponent(t.id)}`);
+          const st = c.status === 200 ? c.data?.state : null;
+          if (st?.steps) steps = st.steps.map((s: any, i: number) => ({ agent: t.chain?.[i]?.agent ?? "step", status: s.status, minutes: s.minutes, findings: s.findings, error: s.error }));
+        }
+        const ended = ["done", "failed", "cancelled"].includes(t.state) && p && !["done", "failed", "cancelled"].includes(p.state);
+        const cost = ended && t.state === "done" ? (await costOfTask(t).catch(() => null))?.cost ?? null : undefined;
+        snaps.push({ id: t.id, project: projectName(t.dir), title: shortT(t.title ?? t.text), state: t.state, steps, error: t.error,
+          minutes: t.finished && t.started ? (t.finished - t.started) / 60_000 : undefined, cost });
+      }
+      notes.push(...taskNotes(lastSnaps, snaps, agentLabel));
+      lastSnaps = new Map(snaps.map((x) => [x.id, x]));
+    }
+    for (const [name, up, hold] of [["The model server", modelUp, !!queueView.loading], ["OpenCode", ocUp, false], ["The queue service", !queueView.down, false]] as const) {
+      const n = downs.update(name, up, now, hold);
+      if (n) notes.push(n);
+    }
+    const d = pushData();
+    for (const n of notes) {
+      console.log(`notify: ${n.title}: ${n.body}`);
+      for (const sub of [...d.subs]) {
+        const r = await sendPush(sub, { ...n, url: n.task ? `/?task=${encodeURIComponent(n.task)}#queue` : "/#now" }, d.keys);
+        if (r.gone) { d.subs = d.subs.filter((x) => x !== sub); savePush(d); }
+        else if (!r.ok) console.log(`notify: push failed (${r.status}) for one device`);
+      }
+    }
+  } catch (e) { console.log(`notify: ${(e as Error).message}`); }
+  finally { notifying = false; }
+}
+setTimeout(() => { notifyTick(); setInterval(notifyTick, 15_000); }, 20_000);   // after the first health checks
 
 console.log(`harness dashboard on http://127.0.0.1:${cfg.port} (roots: ${cfg.roots.join(", ")})`);

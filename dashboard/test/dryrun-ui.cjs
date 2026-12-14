@@ -338,6 +338,39 @@ function startEnv() {
     expect('prompt chart: the lone point is drawn', pc.dots, 1);
     expect('prompt chart: note names no fixed speed', /1,000/.test(pc.note), false);
 
+    // Notifications (plan 2026-12-14-plodder-notifications): the bell, device sign-up rules, the tap link, the notifier.
+    await p.goto(`${DASH}/#queue`); await p.waitForTimeout(1500);
+    expect('bell in the header', await p.locator('#bell').isVisible(), true);
+    await p.click('#bell'); await p.waitForTimeout(500);
+    expect('bell opens the notifications dialog', await p.locator('#notif').isVisible(), true);
+    const ntState = await p.locator('#nt-state').textContent();
+    console.log('notifications dialog says:', JSON.stringify(ntState), await p.evaluate(async () => ({ push: 'PushManager' in window, perm: window.Notification?.permission, reg: !!(await navigator.serviceWorker?.getRegistration()) })));
+    expect('dialog says it is off here', /^Off for this device|cannot receive|blocked/.test(ntState), true);
+    await shot('notifications', p.locator('#notif'));
+    await p.click('#nt-close');
+    const errsBefore = errs.length;
+    const pushApi = await p.evaluate(async () => {
+      const post = async (a, b) => { const r = await fetch(`/api/push/${a}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-harness': '1' }, body: JSON.stringify(b) }); return [r.status, await r.json()]; };
+      const keys = { p256dh: 'B' + 'A'.repeat(86), auth: 'A'.repeat(22) };
+      const key = await (await fetch('/api/push/key')).json();
+      const ok = await post('subscribe', { subscription: { endpoint: 'https://push.invalid/x', keys } });
+      const local = await post('subscribe', { subscription: { endpoint: 'https://127.0.0.1:4097/x', keys } });
+      const plain = await post('subscribe', { subscription: { endpoint: 'http://push.invalid/x', keys } });
+      const off = await post('unsubscribe', { endpoint: 'https://push.invalid/x' });
+      return { keyLen: key.publicKey.length, ok, local: local[0], plain: plain[0], off: off[1].devices };
+    });
+    errs.splice(errsBefore);   // the refused subscriptions above are this check's own 400s
+    expect('push key is a P-256 point', pushApi.keyLen, 87);
+    expect('a push service subscription is kept', `${pushApi.ok[0]} ${pushApi.ok[1].devices}`, '200 1');
+    expect('a local endpoint is refused', pushApi.local, 400);
+    expect('a plain http endpoint is refused', pushApi.plain, 400);
+    expect('unsubscribe forgets the device', pushApi.off, 0);
+    await p.goto(`${DASH}/?task=${t2.id}#queue`); await p.waitForTimeout(2500);
+    expect('a notification link opens that chain', `${await p.evaluate(() => location.search)}|${await p.locator(`#q-${t2.id}`).getAttribute('class')}`.replace(/card qcard\s*/, ''), '|hl');
+    const slog = fs.readFileSync(path.join(env.tmp, 'logs', 'server.log'), 'utf8');
+    console.log('notifier log:', slog.split('\n').filter((l) => l.startsWith('notify:')).join(' / ') || '(none)');
+    expect('notifier announced a step or a chain end', /notify: .*(done|failed|stopped)/.test(slog), true);
+
     const trace = path.join(env.calls, 'trace.jsonl');
     expect('nothing read opencode.json', fs.existsSync(trace) ? fs.readFileSync(trace, 'utf8').trim() : '', '');
     expect('page errors', errs.join(' | ') || 'none', 'none');

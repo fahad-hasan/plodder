@@ -192,6 +192,7 @@
     header { row-gap: 8px; padding: 10px 12px 8px; }
     #mascot { order: 1; flex: 1; min-width: 0; }
     #live { order: 2; align-self: center; }
+    #bell { order: 2; }
     .tabs { order: 3; flex: 1 0 100%; gap: 6px; }
     .tabs a { flex: 1; text-align: center; padding: 7px 0; border: 1px solid transparent; }
     #conn { order: 4; }
@@ -440,6 +441,12 @@
   dialog#ask { width: min(440px, calc(100vw - 24px)); border: 1px solid var(--line); border-radius: 16px; background: var(--card); color: var(--ink); padding: 0; box-shadow: 0 30px 80px rgba(0, 0, 0, .5); }
   dialog#ask::backdrop { background: rgba(5, 6, 15, .72); backdrop-filter: blur(2px); }
   #askform { padding: 24px; }
+  .hbell { display: inline-grid; place-items: center; width: 36px; height: 36px; flex: none; padding: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--muted); cursor: pointer; }
+  .hbell:hover, .hbell.on { color: var(--brand-ink); border-color: var(--brand); }
+  dialog#notif { width: min(440px, calc(100vw - 24px)); border: 1px solid var(--line); border-radius: 16px; background: var(--card); color: var(--ink); padding: 24px; box-shadow: 0 30px 80px rgba(0, 0, 0, .5); }
+  dialog#notif::backdrop { background: rgba(5, 6, 15, .72); backdrop-filter: blur(2px); }
+  #nt-state { margin: 10px 0 0; font-size: 14px; line-height: 1.5; }
+  #notif .row.end { margin-top: 20px; }
   #ask-text { margin: 0; font-size: 15px; line-height: 1.5; white-space: pre-wrap; }
   #ask-field { width: 100%; margin-top: 14px; font: 14px/1.5 var(--f-ui); color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
   #ask-field:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
@@ -550,6 +557,7 @@
   <nav class="tabs"><a href="#projects" data-view="projects">Projects</a><a href="#queue" data-view="queue">Queue <span class="count qcount"></span></a><a href="#stats" data-view="stats">Stats</a></nav>
   <div id="nowbar" class="nowbar" role="button" tabindex="0" title="What the stack is doing now"></div>
   <span id="live"></span>
+  <button type="button" id="bell" class="hbell" aria-label="Notifications" title="Notifications"></button>
   <div id="conn" role="status" hidden></div>
 </header>
 <nav class="bottom" id="bottom" aria-label="Pages"></nav>
@@ -588,6 +596,12 @@
   <div class="problem" id="np-err" role="alert"></div>
   <div class="row end"><button type="button" class="btn2" id="np-cancel">Cancel</button><button type="submit" class="btnp" id="np-create">Create</button></div>
 </form></dialog>
+<dialog id="notif" aria-labelledby="nt-title">
+  <h2 class="dtitle" id="nt-title">Notifications</h2>
+  <p id="nt-state" aria-live="polite"></p>
+  <div class="problem" id="nt-err" role="alert"></div>
+  <div class="row end"><button type="button" class="btn2" id="nt-close">Close</button><button type="button" class="btn2" id="nt-test" hidden>Send a test</button><button type="button" class="btnp" id="nt-toggle">Turn on</button></div>
+</dialog>
 <dialog id="ask" aria-labelledby="ask-text"><form id="askform" method="dialog">
   <p id="ask-text"></p>
   <input id="ask-field" type="text" autocomplete="off" hidden>
@@ -1830,6 +1844,7 @@ const ICON = {
   queue: '<path d="M10 12h11M10 18h11M10 6h11M4 10h2M4 6h1v4M6 18H4c0-1 2-2 2-3s-1-1.5-2-1"/>',
   chart: '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="m7 16 4-4 4 4 6-6"/>',
   plus: '<path d="M5 12h14M12 5v14"/>',
+  bell: '<path d="M10.27 21a2 2 0 0 0 3.46 0"/><path d="M3.26 15.33A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.67C19.41 13.96 18 12.5 18 8A6 6 0 0 0 6 8c0 4.5-1.41 5.96-2.74 7.33"/>',
   pause: '<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>',
   play: '<path d="M6 3l14 9-14 9z"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
@@ -1908,6 +1923,8 @@ const qItem = (t) => `<div class="qitem" data-qtask="${esc(t.id)}" role="button"
 // ---------------- Queue page ----------------
 const planCache = {}, logCache = {}, qDraft = {};
 let highlightTask = null;
+// A tapped notification opens /?task=<id>#queue (plan 2026-12-14-plodder-notifications): show that chain, then drop the query.
+{ const qt = new URLSearchParams(location.search).get("task"); if (qt) { highlightTask = qt; history.replaceState(null, "", location.pathname + location.hash); } }
 function md(src) {
   const out = [], inline = (x) => esc(x).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>");
   let list = false;
@@ -2640,6 +2657,53 @@ $("#ask").addEventListener("click", (e) => { if (e.target === e.currentTarget) a
 $("#bottom").innerHTML = [["now", "Now", ICON.now], ["projects", "Projects", ICON.folder], ["queue", "Queue", ICON.queue], ["stats", "Stats", ICON.chart]].map(([v, l, i]) => `<a href="#${v}" data-view="${v}">${ic(i, 22)}<span>${l}</span>${v === "queue" ? '<span class="count qcount"></span>' : ""}</a>`).join("");
 
 // Installable app: the service worker only adds an offline fallback; all data is still fetched live.
+// ---- notifications (plan 2026-12-14-plodder-notifications): Web Push to this device, turned on with the bell ----
+const pushOk = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+// getRegistration answers at once (serviceWorker.ready waits forever when the worker never starts).
+const pushReg = async () => (pushOk ? navigator.serviceWorker.getRegistration() : null);
+const pushSub = async () => (await pushReg())?.pushManager.getSubscription() ?? null;
+const pushPost = (path, body) => fetch(`/api/push/${path}`, { method: "POST", headers: { "content-type": "application/json", "x-harness": "1" }, body: JSON.stringify(body) });
+const b64uBytes = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(s.length / 4) * 4, "=")), (c) => c.charCodeAt(0));
+async function bellPaint() {
+  const on = !!(await pushSub().catch(() => null));
+  $("#bell").innerHTML = ic(ICON.bell, 18); $("#bell").classList.toggle("on", on);
+  $("#bell").title = $("#bell").ariaLabel = on ? "Notifications are on for this device" : "Notifications";
+  return on;
+}
+async function notifPaint() {
+  const on = await bellPaint();
+  $("#nt-test").hidden = !on; $("#nt-toggle").hidden = !pushOk;
+  $("#nt-toggle").textContent = on ? "Turn off" : "Turn on";
+  $("#nt-state").textContent = !pushOk ? "This browser cannot receive notifications here. On a phone, install Plodder from the browser menu (Add to Home screen) and open it from there."
+    : Notification.permission === "denied" ? "Notifications are blocked for Plodder. Allow them in the browser's site settings, then turn them on here."
+    : on ? "On for this device: each chain step finishing, a chain ending (done, failed or stopped), and the model server, OpenCode or the queue down for 2 minutes."
+    : "Off for this device. Turn on to hear when each chain step finishes, when a chain ends or fails, and when the model server, OpenCode or the queue is down for 2 minutes.";
+}
+async function notifToggle() {
+  const err = (m) => { $("#nt-err").textContent = m; };
+  err(""); $("#nt-toggle").disabled = true;
+  try {
+    const reg = await pushReg();
+    if (!reg) return err("Plodder's background worker is not running in this browser; reload the page and try again.");
+    const sub = await reg.pushManager.getSubscription();
+    if (sub) { await pushPost("unsubscribe", { endpoint: sub.endpoint }).catch(() => {}); await sub.unsubscribe(); return; }
+    if (await Notification.requestPermission() !== "granted") return err("Notifications were not allowed.");
+    const k = await (await fetch("/api/push/key")).json();
+    const s = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uBytes(k.publicKey) });
+    const r = await pushPost("subscribe", { subscription: s.toJSON() });
+    if (!r.ok) { err((await r.json().catch(() => ({}))).error ?? `the PC refused it (${r.status})`); await s.unsubscribe(); }
+  } catch (e) { err(`Could not change it: ${e.message}`); }
+  finally { $("#nt-toggle").disabled = false; notifPaint(); }
+}
+$("#bell").addEventListener("click", () => { $("#nt-err").textContent = ""; notifPaint(); $("#notif").showModal(); });
+$("#nt-close").addEventListener("click", () => $("#notif").close());
+$("#nt-toggle").addEventListener("click", notifToggle);
+$("#nt-test").addEventListener("click", async () => {
+  const sub = await pushSub(); if (!sub) return notifPaint();
+  const r = await pushPost("test", { endpoint: sub.endpoint }).catch(() => null);
+  $("#nt-err").textContent = r?.ok ? "" : (await r?.json().catch(() => ({})))?.error ?? "the PC did not answer";
+});
+bellPaint();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 
 refresh();
