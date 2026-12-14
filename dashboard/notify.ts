@@ -1,9 +1,9 @@
 // What Plodder notifies about (plan 2026-12-14-plodder-notifications): each chain step finishing, a chain ending
-// (done, failed, stopped), and the model server, OpenCode or the queue service down for 2 minutes and back.
-// Nothing for queueing, starting or approvals. Pure: the server polls, builds snapshots and sends what this returns.
+// (done, failed, stopped), a chain waiting on the operator (the Planner's questions, a plan to approve), and the model
+// server, OpenCode or the queue service down for 2 minutes and back. Nothing for queueing, starting or giving approvals. Pure: the server polls, builds snapshots and sends what this returns.
 
 export interface StepSnap { agent: string; status: string; minutes?: number; findings?: number | null; error?: string }
-export interface TaskSnap { id: string; project: string; title: string; state: string; steps: StepSnap[]; minutes?: number; cost?: number | null; error?: string }
+export interface TaskSnap { id: string; project: string; title: string; state: string; steps: StepSnap[]; minutes?: number; cost?: number | null; error?: string; questions?: number }
 export interface Note { title: string; body: string; tag: string; task?: string }
 
 const FINISHED = ["done", "failed", "cancelled"];
@@ -19,6 +19,14 @@ export function taskNotes(prev: Map<string, TaskSnap> | null, cur: TaskSnap[], l
     const was = (i: number) => p?.steps[i]?.status;
     const ended = FINISHED.includes(t.state) && !(p && FINISHED.includes(p.state));
     if (p && FINISHED.includes(p.state)) continue;
+    // Waiting on the operator, once each time the chain starts waiting. The plan being ready says the Planner is done.
+    if (t.state !== p?.state && (t.state === "questions" || t.state === "plan_ready")) {
+      const n = t.questions ?? 0;
+      out.push(t.state === "questions"
+        ? { title: `${t.project}: Planner has ${n} question${n === 1 ? "" : "s"}`, body: `Answer them or accept the recommended answers. ${t.title}`, tag: `${t.id}-wait`, task: t.id }
+        : { title: `${t.project}: plan ready for approval`, body: `Read the plan and approve it to start the next step. ${t.title}`, tag: `${t.id}-wait`, task: t.id });
+      if (t.state === "plan_ready") continue;
+    }
     // Steps finishing; the last step of a chain that ends now is said by the chain's own notification.
     t.steps.forEach((s, i) => {
       if (s.agent === "approval" || s.status !== "done" || was(i) === "done") return;

@@ -1168,7 +1168,7 @@ async function notifyTick() {
         const ended = ["done", "failed", "cancelled"].includes(t.state) && p && !["done", "failed", "cancelled"].includes(p.state);
         const cost = ended && t.state === "done" ? (await costOfTask(t).catch(() => null))?.cost ?? null : undefined;
         snaps.push({ id: t.id, project: projectName(t.dir), title: shortT(t.title ?? t.text), state: t.state, steps, error: t.error,
-          minutes: t.finished && t.started ? (t.finished - t.started) / 60_000 : undefined, cost });
+          minutes: t.finished && t.started ? (t.finished - t.started) / 60_000 : undefined, cost, questions: t.questions?.length });
       }
       notes.push(...taskNotes(lastSnaps, snaps, agentLabel));
       lastSnaps = new Map(snaps.map((x) => [x.id, x]));

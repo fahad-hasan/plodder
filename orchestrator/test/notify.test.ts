@@ -47,12 +47,35 @@ describe("chain notifications", () => {
     expect(taskNotes(m(snap("running", [["coder", "running"]])), [b], label)[0].title).toBe("Islewright: chain stopped");
   });
 
-  test("queueing, starting and approval steps make no noise", () => {
+  test("queueing, starting and an approval being given make no noise", () => {
     expect(taskNotes(new Map(), [snap("queued", [["coder", "pending"]])], label)).toEqual([]);
     expect(taskNotes(m(snap("queued", [["coder", "pending"]])), [snap("running", [["coder", "running"]])], label)).toEqual([]);
     const a = snap("plan_ready", [["planner", "done"], ["approval", "running"], ["coder", "pending"]]);
     const b = snap("running", [["planner", "done"], ["approval", "done"], ["coder", "running"]]);
     expect(taskNotes(m(a), [b], label)).toEqual([]);
+  });
+
+  test("the Planner asking questions says how many wait for an answer", () => {
+    const a = snap("running", [["planner", "running"], ["approval", "pending"]]);
+    const b = snap("questions", [["planner", "running"], ["approval", "pending"]], { questions: 3 });
+    expect(taskNotes(m(a), [b], label)).toEqual([{ title: "Islewright: Planner has 3 questions",
+      body: "Answer them or accept the recommended answers. Restyle the world", tag: "t1-wait", task: "t1" }]);
+    expect(taskNotes(m(b), [b], label)).toEqual([]);   // still waiting: said once
+    const one = snap("questions", [["planner", "running"]], { questions: 1 });
+    expect(taskNotes(m(a), [one], label)[0].title).toBe("Islewright: Planner has 1 question");
+  });
+
+  test("a plan waiting for approval is one notification, the Planner finishing folded in", () => {
+    const a = snap("running", [["planner", "running"], ["approval", "pending"], ["coder", "pending"]]);
+    const b = snap("plan_ready", [["planner", "done", { minutes: 9 }], ["approval", "running"], ["coder", "pending"]]);
+    expect(taskNotes(m(a), [b], label)).toEqual([{ title: "Islewright: plan ready for approval",
+      body: "Read the plan and approve it to start the next step. Restyle the world", tag: "t1-wait", task: "t1" }]);
+  });
+
+  test("a second round of questions after answers is said again", () => {
+    const q = snap("questions", [["planner", "running"]], { questions: 2 });
+    const back = snap("queued", [["planner", "running"]]);
+    expect(taskNotes(m(back), [q], label).map((n) => n.title)).toEqual(["Islewright: Planner has 2 questions"]);
   });
 
   test("an already finished chain is not announced again", () => {
