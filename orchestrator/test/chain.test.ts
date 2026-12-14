@@ -613,6 +613,39 @@ describe("runChain", () => {
     expect(st.planOfRecord).toBe(join(root, ".harness/runs/run-9/plan.md"));
   });
 
+  // plan 2026-12-15-judge-own-request: a borrowed project plan is not the spec of a chain with its own request.
+  const projectPlan = () => {
+    put(root, ".harness/runs/run-5/plan.md", "# Rendering plan");
+    put(root, ".harness/runs/run-5/plan.json", JSON.stringify({ summary: "s", requirements: [{ id: "R1", priority: "must", text: "Shadows everywhere." }], tasks: [] }));
+  };
+  test("a local judge in a chain with no planner judges the chain's own request, not the project's latest plan", async () => {
+    projectPlan();
+    const f = chainFile([coder, { agent: "judge", model: "local" }, coder], { request: "Make the tests runnable by stage." });
+    const b = new FakeBackend(root, ({ agent }) => (agent.startsWith("judge") ? "NOTES\nnone" : "Built."));
+    const st = await runChain(f, deps(b));
+    expect(st.planOfRecord).toBe(join(root, ".harness/runs/run-5/plan.md"));
+    const j = b.prompts("judge-local")[0].text!;
+    expect(j).toContain("SPEC (the request):\nMake the tests runnable by stage.");
+    expect(j).not.toContain("Shadows everywhere.");
+  });
+  test("a cloud judge in a chain with no planner packs only the request as the spec", async () => {
+    projectPlan();
+    const f = chainFile([coder, { agent: "judge", model: "minimax" }, coder], { request: "Make the tests runnable by stage." });
+    onSpawn = (argv) => { const m = argv.join(" ").match(/-Out '([^']+)'/); if (m) writeFileSync(m[1], "PACK"); return 0; };
+    const b = new FakeBackend(root, ({ agent }) => (agent.startsWith("judge") ? "NOTES\nnone" : "Built."));
+    await runChain(f, deps(b));
+    const cmd = spawns.find((a) => a.join(" ").includes("judge_pack.ps1"))!.join(" ");
+    expect(cmd).toContain("request.md");
+    expect(cmd).not.toContain("run-5");
+  });
+  test("a judge that opens the chain still checks the project's latest plan", async () => {
+    projectPlan();
+    const f = chainFile([{ agent: "judge", model: "local" }, coder], { request: "The pause menu overlaps the score." });
+    const b = new FakeBackend(root, ({ agent }) => (agent.startsWith("judge") ? "NOTES\nnone" : "Fixed."));
+    await runChain(f, deps(b));
+    expect(b.prompts("judge-local")[0].text).toContain("- R1 (must): Shadows everywhere.");
+  });
+
   test("turns.jsonl records token counts; no temp files left behind", async () => {
     const f = chainFile([coder]);
     await runChain(f, deps(new FakeBackend(root, () => "Done.")));

@@ -8,7 +8,7 @@
 // Reads opencode/agents.json for labels and step caps; never opencode.json (it holds API keys) or a secrets folder.
 
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { projectPlans, renameRetry } from "./chainfs";
 import { changedFiles, countFindings, plannerMode, turnDecision, type ModelKey, type Step } from "./chainlogic";
 import { OpencodeClient, type Backend, type Session } from "./opencode";
@@ -321,9 +321,19 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     return "next";
   }
 
+  /** The plan a Judge checks against (plan 2026-12-15-judge-own-request): the chain's own plan (made by a Planner
+   *  in this chain, or carried forward), or a borrowed project plan only when the chain has no request of its own
+   *  (it opens with the operator's findings, or has no text). Otherwise the request is the spec. */
+  const judgePlan = (): string | undefined => {
+    const p = st.planOfRecord;
+    if (!p) return undefined;
+    const own = resolve(p).startsWith(resolve(cdir) + sep) || (!!chain.input && resolve(p) === resolve(chain.input));
+    return own || opFindings || !chain.request.trim() ? p : undefined;
+  };
+
   async function localJudge(i: number): Promise<string> {
     inputBlocks(i);                                          // a missing carried-forward input fails here too
-    const pj = planJsonFor(st.planOfRecord);
+    const pj = planJsonFor(judgePlan());
     const requirements = pj ? readJson(pj).requirements : undefined;
     const request = opFindings ? "(none given: judge the product against what it is plainly for)" : chain.request;
     return [judgePrompt({ requirements, request }), opFindings ? requestText() : "", `PROJECT: ${dir}`, earlierFindings(i), noteText(i), imagesText()].filter(Boolean).join("\n\n");
@@ -337,7 +347,7 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     // The request is the spec, unless the chain opens with this review: then it is the operator's findings, sent as such.
     let reqF: string | undefined;
     if (!opFindings) { reqF = join(cdir, "request.md"); writeFileSync(reqF, chain.request); }
-    const spec = [st.planOfRecord, reqF].filter((p): p is string => !!p);
+    const spec = [judgePlan(), reqF].filter((p): p is string => !!p);
     let notesF: string | undefined;
     if (input.length && !reviewsBefore(i).length) {
       notesF = join(cdir, `${n}-judge.notes.md`);
