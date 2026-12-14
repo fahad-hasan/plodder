@@ -71,7 +71,7 @@ export function hasCode(dir: string): boolean {
   });
 }
 
-const isReview = (s?: Step) => s?.agent === "judge" || s?.agent === "quick-review" || s?.agent === "visual-review";
+const isReview = (s?: Step) => s?.agent === "judge" || s?.agent === "quick-review" || s?.agent === "investigate" || s?.agent === "visual-review";
 const readJson = (f: string) => JSON.parse(readFileSync(f, "utf8"));
 const readText = (f: string) => readFileSync(f, "utf8");
 
@@ -161,7 +161,7 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
 
   // ---- what a step gets ----
   const firstWork = chain.steps.findIndex((s) => s.agent !== "approval");
-  /** A chain that starts with a Judge or Quick Review: the operator's text is their own findings, not a spec. */
+  /** A chain that starts with a Judge, Quick Review or Investigate: the operator's text is their own findings (bug reports), not a spec. */
   // A Visual Review first compares with the reference: the request says what to match (plan 2026-12-14-art-review-agent).
   const opFindings = isReview(chain.steps[firstWork]) && chain.steps[firstWork].agent !== "visual-review";
   const requestText = () => {

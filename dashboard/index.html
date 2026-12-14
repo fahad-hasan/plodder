@@ -2118,6 +2118,7 @@ const TEMPLATES = [
   ["bugfix", "Bug fix", [stp("coder")], "The Coder finds the cause and makes the smallest fix, with a failing test first."],
   ["judge", "Judge", [stp("judge")], "The Judge reads the code on the PC's own model (free, slower) and can play the product in a browser, then the Coder fixes what it finds and your findings."],
   ["judge-fix", "Judge & Fix", [stp("judge", "minimax")], "MiniMax reads the code for critical and major bugs (a few cents), then the Coder fixes them and your findings."],
+  ["investigate", "Investigate & Fix", [stp("investigate")], "Investigate reads the code for the bugs you report (on the PC's own model: free, and it can reproduce them and run tests): scope, likely causes, the smallest fix and how to test it. Then the Coder fixes them from its report."],
   ["quick", "Quick review", [stp("quick-review")], "Quick Review checks the plan was met and runs the tests and the build, then the Coder fixes what it finds."],
 ];
 const tplName = (v) => TEMPLATES.find(([k]) => k === v)?.[1];
@@ -2287,7 +2288,7 @@ async function atFetchOutputs(dir) {
 function addTaskInfo() {
   const f = $("#atform"), dir = f.dir.value, prio = f.priority.value || "normal", q = nowd?.queue;
   // As the runner reads it: a chain that opens (after any Approval) with a review takes the text as your findings.
-  const review = ["judge", "quick-review"].includes(atSteps.find((s) => s.agent !== "approval")?.agent);
+  const review = ["judge", "quick-review", "investigate"].includes(atSteps.find((s) => s.agent !== "approval")?.agent);
   $("#at-textlabel").textContent = review ? "Your findings (optional)" : "What should happen?";
   $("#at-text").placeholder = review ? "What you saw while playing: what you did, what happened, what you expected. Fixed with the review's findings." : "Describe the bug as you see it, or the change you want.";
   $("#at-modelrow").hidden = (q?.models ?? []).length < 2 || !atSteps.some((s) => s.model === "local" || s.agent === "visual-review");

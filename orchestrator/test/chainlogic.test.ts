@@ -7,6 +7,11 @@ const planner: Step = { agent: "planner", model: "opus" };
 const approval: Step = { agent: "approval" };
 
 describe("withAutoCoders", () => {
+  test("a Coder follows Investigate, so it fixes from the report (plan 2026-12-15-investigate-agent)", () => {
+    const inv: Step = { agent: "investigate", model: "opus" };
+    expect(withAutoCoders([inv])).toEqual([inv, coder()]);
+    expect(withAutoCoders([inv, coder()])).toEqual([inv, coder()]);
+  });
   test("judge gets a coder after it", () => {
     expect(withAutoCoders([judge()])).toEqual([judge(), coder()]);
   });

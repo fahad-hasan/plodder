@@ -524,6 +524,29 @@ describe("runChain", () => {
     expect(st.steps.map((s) => s.status)).toEqual(["done", "done", "done", "skipped"]);
   });
 
+  test("an Investigate first gets the reported bugs as the operator's findings; its Coder fixes from the report (plan 2026-12-15-investigate-agent)", async () => {
+    const f = chainFile([{ agent: "investigate", model: "local" }, coder], { request: "Villagers stall on hills." });
+    const report = "## Bug 1: villagers stall\n- Suggested fix: entities.js:340\n\nNOTES\n- [minor] villagers stall: re-route wait -> slide (entities.js:340)";
+    const b = new FakeBackend(root, ({ agent }) => (agent.startsWith("investigate") ? report : "Fixed."));
+    const st = await runChain(f, deps(b));
+    expect(st.steps.map((s) => s.status)).toEqual(["done", "done"]);
+    const inv = b.prompts("investigate-local")[0].text!;
+    expect(inv).toContain("Operator's findings");
+    expect(inv).toContain("Villagers stall on hills.");
+    const c = b.prompts("coder-local")[0].text!;
+    expect(c).toContain("Villagers stall on hills.");
+    expect(c).toContain("Suggested fix: entities.js:340");
+  });
+
+  test("a cloud Investigate reads the code itself: no judge pack is built", async () => {
+    const f = chainFile([{ agent: "investigate", model: "opus" }, coder], { request: "The score never resets." });
+    const b = new FakeBackend(root, ({ agent }) => (agent.startsWith("investigate") ? "NOTES\n- [major] score: no reset -> reset in restart (game.js:9)" : "Fixed."));
+    const st = await runChain(f, deps(b));
+    expect(st.steps.map((s) => s.status)).toEqual(["done", "done"]);
+    expect(spawns.some((a) => a.join(" ").includes("judge_pack.ps1"))).toBe(false);
+    expect(b.prompts("investigate-opus")[0].text).toContain("The score never resets.");
+  });
+
   test("a judge first gets the operator's text labelled as their findings, not as the spec", async () => {
     const f = chainFile([{ agent: "judge", model: "local" }, coder], { request: "The pause menu overlaps the score." });
     const b = new FakeBackend(root, ({ agent }) => (agent.startsWith("judge") ? "NOTES\n- [major] the menu overlaps (ui.js:3)" : "Fixed."));

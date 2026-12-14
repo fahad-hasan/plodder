@@ -2,13 +2,13 @@
 
 export type ModelKey = "local" | "opus" | "minimax";
 export type Step =
-  | { agent: "planner" | "coder" | "task-coder" | "judge" | "quick-review" | "research" | "general"; model: ModelKey }
+  | { agent: "planner" | "coder" | "task-coder" | "judge" | "quick-review" | "investigate" | "research" | "general"; model: ModelKey }
   | { agent: "visual-review"; model: ModelKey; rounds?: number }   // rounds: the form's dropdown, expanded on add
   | { agent: "approval" };
 
-const isReview = (s: Step) => s.agent === "judge" || s.agent === "quick-review";
+const isReview = (s: Step) => s.agent === "judge" || s.agent === "quick-review" || s.agent === "investigate";
 
-/** A Coder after the last of each run of judge/quick-review steps, unless a Coder already follows. */
+/** A Coder after the last of each run of judge/quick-review/investigate steps, unless a Coder already follows. */
 export function withAutoCoders(steps: Step[]): Step[] {
   const out: Step[] = [];
   steps.forEach((s, i) => {

@@ -39,6 +39,17 @@
       }
     },
     {
+      "key": "investigate", "label": "Investigate",
+      "description": "Investigates the bugs you report: scope, likely causes with file:line, the smallest fix and the fastest way to test it (no edits); a Coder fixes from its report",
+      "prompt": "agents/investigate.md", "steps": 30,
+      "tools": ["read", "glob", "grep", "list"],
+      "models": {
+        "local": { "prompt": "agents/investigate-local.md", "steps": null, "tools": ["read", "glob", "grep", "list", "shell"], "extras": ["judge-temp", "guides", "no-vendor"] },
+        "opus": {},
+        "minimax": { "id": "openrouter/minimax-m4-medium" }
+      }
+    },
+    {
       "key": "quick-review", "label": "Quick Review",
       "description": "Plan requirements not met, plus critical and major bugs; runs the tests and the build (no edits)",
       "prompt": "agents/quick-review.md", "steps": 40,

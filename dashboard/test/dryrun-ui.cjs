@@ -259,7 +259,7 @@ function startEnv() {
     expect('old queued judge-fix: no retry or stop', String(await card('oldjudge').locator('[data-retry], [data-stop]').count()), '0');
     await shot('old-kinds-history', p.locator('.qpage'));
     await p.locator('[data-addtask]').first().click(); await p.waitForTimeout(800);
-    expect('form: only chain templates', (await p.locator('#at-tpl option').evaluateAll((os) => os.map((o) => o.value))).join(','), 'feature,feature-auto,change,bugfix,judge,judge-fix,quick');
+    expect('form: only chain templates', (await p.locator('#at-tpl option').evaluateAll((os) => os.map((o) => o.value))).join(','), 'feature,feature-auto,change,bugfix,judge,judge-fix,investigate,quick');
     expect('form: no old-kind group or plan row', String(await p.locator('#at-tpl optgroup, #at-planrow').count()), '0');
     await p.keyboard.press('Escape'); await p.waitForTimeout(300);
     const ui8 = (await taskOf('ui8')).dir;
