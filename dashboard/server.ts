@@ -869,8 +869,9 @@ Bun.serve({
       if (!w.canEdit) return json({ error: `only the PC's owner can create projects (you are ${w.login || "unknown"})` }, 403);
       let body: any;
       try { body = await req.json(); } catch { return json({ error: "bad body" }, 400); }
-      const r = createProject(cfg.roots[0], String(body?.folder ?? ""), String(body?.name ?? ""), namesFile);
-      return "error" in r ? json(r, 400) : json({ ok: true, path: r.path.replace(/\//g, "\\") });
+      // "Initialize empty Git repository" is on unless the form says no (plan 2026-12-14-new-project-git).
+      const r = createProject(cfg.roots[0], String(body?.folder ?? ""), String(body?.name ?? ""), namesFile, { git: body?.git !== false });
+      return "error" in r ? json(r, 400) : json({ ok: true, ...r, path: r.path.replace(/\//g, "\\") });
     }
     if (url.pathname === "/api/agents") {
       // The agent registry (keyless by design: opencode.json holds the keys, this file never does).

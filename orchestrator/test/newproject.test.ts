@@ -46,6 +46,50 @@ describe("createProject", () => {
     } finally { t.done(); }
   });
 
+  // Plan 2026-12-14-new-project-git: the form's "Initialize empty Git repository" (on by default).
+  test("git on: runs git init in the new folder", () => {
+    const t = setup();
+    try {
+      const calls: [string[], string][] = [];
+      const r = createProject(t.root, "with-git", "With Git", t.names, { git: true, run: (args, cwd) => { calls.push([args, cwd]); return { ok: true }; } });
+      expect(r).toEqual({ path: join(t.root, "with-git"), git: true });
+      expect(calls).toEqual([[["git", "init"], join(t.root, "with-git")]]);
+    } finally { t.done(); }
+  });
+  test("git off: no git", () => {
+    const t = setup();
+    try {
+      let n = 0;
+      expect(createProject(t.root, "no-git", "", t.names, { git: false, run: () => { n++; return { ok: true }; } })).toEqual({ path: join(t.root, "no-git") });
+      expect(n).toBe(0);
+    } finally { t.done(); }
+  });
+  test("git init failing keeps the folder and says why", () => {
+    const t = setup();
+    try {
+      const r = createProject(t.root, "git-fails", "", t.names, { git: true, run: () => ({ ok: false, error: "git was not found" }) });
+      expect(r).toEqual({ path: join(t.root, "git-fails"), git: false, gitError: "git was not found" });
+      expect(existsSync(join(t.root, "git-fails"))).toBe(true);
+    } finally { t.done(); }
+  });
+  test("an existing folder never gets git init", () => {
+    const t = setup();
+    try {
+      mkdirSync(join(t.root, "taken"));
+      let n = 0;
+      expect("error" in createProject(t.root, "taken", "", t.names, { git: true, run: () => { n++; return { ok: true }; } })).toBe(true);
+      expect(n).toBe(0);
+    } finally { t.done(); }
+  });
+  test("the real runner makes a repository", () => {
+    const t = setup();
+    try {
+      const r = createProject(t.root, "real-git", "", t.names, { git: true });
+      expect(r).toEqual({ path: join(t.root, "real-git"), git: true });
+      expect(existsSync(join(t.root, "real-git", ".git"))).toBe(true);
+    } finally { t.done(); }
+  });
+
   test("a name equal to the folder, or empty, writes no names.json entry", () => {
     const t = setup();
     try {

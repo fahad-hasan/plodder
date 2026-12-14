@@ -284,6 +284,7 @@ function startEnv() {
     expect('new project: folder follows the name', await p.locator('#np-folder').inputValue(), 'cafe-racer-2');
     await shot('new-project', p.locator('#addtask'));
     expect('new project: path preview', (await p.locator('#np-path').textContent()).endsWith('cafe-racer-2'), true);
+    expect('new project: git toggle checked by default', await p.locator('#np-git').isChecked(), true);
     await p.fill('#np-folder', 'my-racer');
     await p.fill('#np-name', 'Café Racer Two');
     expect('new project: an edited folder stops following', await p.locator('#np-folder').inputValue(), 'my-racer');
@@ -291,15 +292,20 @@ function startEnv() {
     expect('new project: selected in the form', (await p.locator('#at-dir').inputValue()).replace(/\\/g, '/').endsWith('/my-racer'), true);
     expect('new project: listed by its name', (await p.locator('#at-dir option:checked').textContent()).startsWith('Café Racer Two'), true);
     expect('new project: folder made', fs.existsSync(path.join(env.code, 'my-racer')), true);
+    expect('new project: git repository made', fs.existsSync(path.join(env.code, 'my-racer', '.git')), true);
     expect('new project: panel closed', String(await p.locator('#at-np').isVisible()), 'false');
     await p.click('#at-newp'); await p.fill('#np-name', 'Again'); await p.fill('#np-folder', 'my-racer');
     await p.click('#np-create'); await p.waitForTimeout(800);
     expect('new project: an existing folder is refused', await p.locator('#np-err').textContent(), 'a folder named my-racer already exists');
     await p.fill('#np-folder', 'con'); await p.click('#np-create'); await p.waitForTimeout(800);
     expect('new project: a reserved name is refused', await p.locator('#np-err').textContent(), 'con is a name Windows reserves');
+    await p.uncheck('#np-git');
     await p.fill('#np-folder', ''); await p.fill('#np-name', 'Enter Test'); await p.press('#np-name', 'Enter'); await p.waitForTimeout(1000);
+    expect('new project: git off makes no repository', fs.existsSync(path.join(env.code, 'enter-test', '.git')), false);
     expect('new project: Enter creates, the form stays open', fs.existsSync(path.join(env.code, 'enter-test')) && await p.locator('#addtask').isVisible(), true);
-    await p.click('#at-newp'); await p.click('#np-cancel');
+    await p.click('#at-newp');
+    expect('new project: git toggle checked again when reopened', await p.locator('#np-git').isChecked(), true);
+    await p.click('#np-cancel');
     expect('new project: cancel hides the panel', String(await p.locator('#at-np').isVisible()), 'false');
     await p.keyboard.press('Escape'); await p.waitForTimeout(300);
     // The + by the Projects heading opens the same form with the panel open.

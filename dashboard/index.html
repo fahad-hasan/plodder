@@ -485,6 +485,8 @@
   .np { margin-top: 10px; padding: 4px 14px 14px; border: 1px solid var(--line); border-radius: 10px; }
   .np .flabel { margin-top: 12px; }
   #addtask .np input { width: 100%; font: 14px/1.5 var(--f-ui); color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .np .npcheck { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 13px; cursor: pointer; }
+  #addtask .np .npcheck input { width: auto; margin: 0; padding: 0; accent-color: var(--brand); }
   #addtask .np input:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
   .np .row.end { margin-top: 12px; }
   /* Chain task card: one row per step */
@@ -559,6 +561,7 @@
     <label class="flabel" for="np-name">Name</label><input id="np-name" type="text" autocomplete="off" maxlength="60" placeholder="Capybara Cove">
     <label class="flabel" for="np-folder">Folder</label><input id="np-folder" type="text" autocomplete="off" spellcheck="false" maxlength="60" placeholder="capybara-cove" aria-describedby="np-path">
     <div class="muted small" id="np-path" style="margin-top:6px" aria-live="polite"></div>
+    <label class="npcheck"><input type="checkbox" id="np-git" checked> Initialize empty Git repository</label>
     <div class="problem" id="np-err" role="alert"></div>
     <div class="row end"><button type="button" class="btn2" id="np-cancel">Cancel</button><button type="button" class="btnp" id="np-create">Create</button></div>
   </div>
@@ -2134,7 +2137,7 @@ let npFollow = true;
 function npShow(on) {
   $("#at-np").hidden = !on; $("#at-newp").hidden = on;
   if (!on) return;
-  $("#np-name").value = ""; $("#np-folder").value = ""; $("#np-err").textContent = ""; npFollow = true; npPath();
+  $("#np-name").value = ""; $("#np-folder").value = ""; $("#np-err").textContent = ""; $("#np-git").checked = true; npFollow = true; npPath();
   $("#np-name").focus();
 }
 function npPath() {
@@ -2146,12 +2149,14 @@ async function npCreate() {
   $("#np-err").textContent = "";
   btn.disabled = true;
   try {
-    const r = await fetch("/api/projects/new", { method: "POST", headers: { "content-type": "application/json", "x-harness": "1" }, body: JSON.stringify({ name, folder }) });
+    const r = await fetch("/api/projects/new", { method: "POST", headers: { "content-type": "application/json", "x-harness": "1" }, body: JSON.stringify({ name, folder, git: $("#np-git").checked }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) { $("#np-err").textContent = j.error ?? `could not create it (${r.status})`; return; }
     await loadFolders(true);
     fillDirs(j.path);
     npShow(false);
+    // The folder exists either way; git not starting is said, not a failure (plan 2026-12-14-new-project-git).
+    if (j.gitError) { $("#at-err").textContent = `Created ${j.path}, but Git did not start: ${j.gitError}`; $("#at-err").hidden = false; }
     $("#atform").dispatchEvent(new Event("change"));
     $("#at-text").focus();
   } catch { $("#np-err").textContent = "the PC did not answer"; }
