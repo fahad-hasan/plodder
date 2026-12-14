@@ -295,6 +295,22 @@ function startEnv() {
     expect('stopped chain rows', await rows(r9.task.id), 'Planner:done Approval:stopped');
     expect('stopped chain: no current step mark', String(await p.locator(`${c9} .cstep.now`).count()), '0');
 
+    // A tab switch during an in-flight refresh paints right after it, not at the next 5 s tick (plan 2026-12-14-dash-click-lag).
+    await p.keyboard.press('Escape'); await p.waitForTimeout(300);
+    await p.goto(`${DASH}/#projects`); await p.waitForTimeout(2500);
+    // Slow the Projects fetch that comes after the view is chosen, so the in-flight refresh is past that choice.
+    await p.route('**/api/sessions?*', async (r) => { await new Promise((res) => setTimeout(res, 1500)); await r.continue(); });
+    await p.evaluate(() => refresh());   // a Projects refresh is now in flight for 1.5 s
+    await p.waitForTimeout(200);
+    const tq = Date.now();
+    await p.locator('a[data-view="queue"]:visible').first().click();
+    await p.waitForTimeout(100);
+    await p.waitForFunction(() => !!document.querySelector('#main .qcard') && !document.querySelector('#main .layout'), null, { timeout: 8000, polling: 20 }).catch(() => {});
+    const lag = Date.now() - tq;
+    await p.unroute('**/api/sessions?*');
+    expect('tab click during a refresh paints within 4 s', lag < 4000, true);
+    console.log(`tab click during refresh: ${lag} ms`);
+
     // Edit a queued job before it starts (plan 2026-12-14-queue-edit): the form opens filled in, the folder is fixed,
     // and saving keeps the job's id and place.
     await p.keyboard.press('Escape'); await p.waitForTimeout(300);

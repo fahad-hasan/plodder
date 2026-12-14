@@ -2425,7 +2425,7 @@ const CONN = {
   pc: ["Can't reach your PC.", "Check that Tailscale is on on this device, and that the PC is on and awake."],
   service: ["Your PC answers, but the dashboard isn't running.", "It starts when you sign in to Windows; a restart of the HarnessDashboard task brings it back."],
 };
-let conn = null, connFails = 0, lastOk = Date.now(), inFlight = false;
+let conn = null, connFails = 0, lastOk = Date.now(), inFlight = false, again = false;
 async function api(u, init = {}) {
   let r;
   try { r = await fetch(u, { ...init, signal: AbortSignal.timeout(8000) }); }
@@ -2441,7 +2441,7 @@ function setConn(kind) {
   if (!kind) { el.hidden = true; el.innerHTML = ""; }
   else {
     const [head, help] = CONN[kind];
-    el.innerHTML = `<span class="grow"><b>${esc(head)}</b> ${esc(help)} <span class="muted ago">last update ${clock(lastOk)}</span>, retrying every 5 s.</span><button class="btn" id="retry">Retry now</button>`;
+    el.innerHTML = `<span class="grow"><b>${esc(head)}</b> ${esc(help)} <span class="muted ago">last update ${clock(lastOk)}</span>, retrying every ${POLL_MS / 1000} s.</span><button class="btn" id="retry">Retry now</button>`;
     el.hidden = false;
   }
   shownMood = ""; showMood();
@@ -2451,7 +2451,8 @@ let hovering = false;
 async function refresh() {
   syncHash();
   document.querySelectorAll("[data-view]").forEach((a) => a.classList.toggle("on", a.dataset.view === view));
-  if (inFlight) return;
+  // A tab switch or a tap during the poll's fetches runs right after them, not at the next tick (plan 2026-12-14-dash-click-lag).
+  if (inFlight) { again = true; return; }
   inFlight = true;
   if (!agentsReg) loadChainBits();   // agent labels for the run views and chain cards; not waited for
   const ok = () => { lastOk = Date.now(); connFails = 0; setConn(null); };
@@ -2481,7 +2482,7 @@ async function refresh() {
     if (!selected) { paint(`<div class="layout"><aside class="side">${projectsHtml()}</aside><div></div></div>`); ok(); return; }
     if (selected.startsWith("sess:")) {
       const sid = selected.slice(5);
-      // Prompts do not change while you watch: fetched once per session, not every 5 s.
+      // Prompts do not change while you watch: fetched once per session, not on every poll.
       const [r, pr] = await Promise.all([api(`/api/session?id=${encodeURIComponent(sid)}`), promptCache[sid] ? null : api(`/api/session/prompts?id=${encodeURIComponent(sid)}`)]);
       if (pr?.ok) promptCache[sid] = await pr.json();
       showMood();
@@ -2508,7 +2509,7 @@ async function refresh() {
       if (++connFails >= 2) setConn(e.conn);
       $("#live").textContent = `no connection since ${clock(lastOk)}`;
     } else { console.error(e); $("#live").textContent = "page error, retrying"; }
-  } finally { inFlight = false; }
+  } finally { inFlight = false; if (again) { again = false; refresh(); } }
 }
 /** Harness logs of open log sections, refreshed while their task runs. */
 async function refreshLogs() {
@@ -2634,7 +2635,7 @@ function showMood() {
   $("#fav").href = "data:image/svg+xml," + encodeURIComponent(mascotSvg(state, { id: "fav" }));
 }
 
-// Queue forms: answers are kept while you type (the page repaints every 5 s) and sent on submit.
+// Queue forms: answers are kept while you type (the page repaints on every poll) and sent on submit.
 $("#main").addEventListener("input", (e) => {
   if (e.target.dataset?.anote) { noteDraft[e.target.dataset.anote] = e.target.value; return; }
   const f = e.target.closest("[data-qform]");
@@ -2747,7 +2748,9 @@ bellPaint();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 
 refresh();
-setInterval(refresh, 5000);
+// Every 15 s in the background (operator 2026-12-14); a tab switch or tap refreshes at once (plan 2026-12-14-dash-click-lag).
+const POLL_MS = 15000;
+setInterval(refresh, POLL_MS);
 </script>
 </body>
 </html>
