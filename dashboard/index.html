@@ -2114,11 +2114,11 @@ function nowHtml() {
 // Quick Review, the warnings, when the Planner asks) are the orchestrator's own chainlogic.ts, served as /chainlogic.js.
 const stp = (agent, model = "local") => agent === "approval" ? { agent } : { agent, model };
 const TEMPLATES = [
-  ["feature", "Feature", [stp("planner", "minimax"), stp("approval"), stp("coder"), stp("judge", "minimax")], "The Planner asks its questions and writes a plan, you approve it, the Coder builds it, then a Judge checks the work and the Coder fixes what it finds."],
-  ["feature-auto", "Feature (auto)", [stp("planner", "minimax"), stp("coder"), stp("judge", "minimax")], "Feature with no stops: the Planner takes its own recommended answers and every step runs straight through."],
+  ["feature", "Feature", [stp("planner", "minimax"), stp("approval"), stp("coder"), stp("judge", "opus")], "The Planner asks its questions and writes a plan, you approve it, the Coder builds it, then a Judge checks the work and the Coder fixes what it finds."],
+  ["feature-auto", "Feature (auto)", [stp("planner", "minimax"), stp("coder"), stp("judge", "opus")], "Feature with no stops: the Planner takes its own recommended answers and every step runs straight through."],
   ["change", "Small change", [stp("coder")], "The Coder makes the change directly."],
   ["bugfix", "Bug fix", [stp("coder")], "The Coder finds the cause and makes the smallest fix, with a failing test first."],
-  ["judge", "Judge", [stp("judge")], "The Judge reads the code on the PC's own model (free, slower) and can play the product in a browser, then the Coder fixes what it finds and your findings."],
+  ["judge", "Judge", [stp("judge", "opus")], "Opus reads the code for critical and major bugs (cloud, paid), then the Coder fixes what it finds and your findings. Pick the local model on the chip for a free, slower Judge that can play the product in a browser."],
   ["judge-fix", "Judge & Fix", [stp("judge", "minimax")], "MiniMax reads the code for critical and major bugs (a few cents), then the Coder fixes them and your findings."],
   ["investigate", "Investigate & Fix", [stp("investigate")], "Investigate reads the code for the bugs you report (on the PC's own model: free, and it can reproduce them and run tests): scope, likely causes, the smallest fix and how to test it. Then the Coder fixes them from its report."],
   ["quick", "Quick review", [stp("quick-review")], "Quick Review checks the plan was met and runs the tests and the build, then the Coder fixes what it finds."],
@@ -2247,10 +2247,10 @@ async function openEditTask(id) {
 /** The chosen template's steps, with the Coders the rules add after a Judge or Quick Review. */
 const atTpl = () => TEMPLATES.find(([k]) => k === $("#at-tpl").value) ?? TEMPLATES[0];
 const tplSteps = (t) => rules().withAutoCoders(t[2].map((s) => ({ ...s })));
-// Effort per local Coder step (plan 2026-12-15-coder-effort-dropdown): xhigh unless the operator picks another level.
+// Effort per local Coder step (plan 2026-12-15-coder-effort-dropdown): High unless the operator picks another level.
 const EFFORT_LEVELS = [["low", "Low"], ["high", "High"], ["xhigh", "Extra high"]];
 const takesEffort = (s) => rules().takesEffort ? rules().takesEffort(s) : ((s.agent === "coder" || s.agent === "task-coder") && s.model === "local") || s.agent === "visual-review";
-const effortOf = (s) => s.effort ?? rules().DEFAULT_EFFORT ?? "xhigh";
+const effortOf = (s) => s.effort ?? rules().DEFAULT_EFFORT ?? "high";
 /** The steps as queued: every step that takes an effort carries the one its dropdown shows. */
 const withEfforts = (steps) => steps.map((s) => takesEffort(s) ? { ...s, effort: effortOf(s) } : s);
 let atTplPrev = "change";
@@ -2366,7 +2366,8 @@ async function submitAddTask(e) {
     if (!b) return;
     // A Judge or Quick Review brings its Coder (the operator can remove it); added at the end, so nothing follows it yet.
     const k = b.dataset.sadd;
-    const ns = stp(k, Object.keys(regAgent(k)?.models ?? {})[0] ?? "local");
+    // A new Judge starts on Opus (operator 2026-12-15); other agents on their first model.
+    const ns = stp(k, k === "judge" ? "opus" : Object.keys(regAgent(k)?.models ?? {})[0] ?? "local");
     if (k === "visual-review") ns.rounds = 2;   // its Coder is built into each round
     atSteps.push(...rules().withAutoCoders([ns]));
     $("#at-menu").hidden = true;

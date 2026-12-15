@@ -124,8 +124,8 @@ function startEnv() {
 
     // Config 2: Feature as the template gives it, with a named image attached (plan 2026-12-14-image-names).
     const png1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
-    const t2 = await addChain('ui2', 'feature', 'Add a reset button. dry:judge-minimax=2',
-      'Planner (MiniMax (cloud)) > Approval > Coder (Local) > Judge (MiniMax (cloud)) > Coder (Local)', async () => {
+    const t2 = await addChain('ui2', 'feature', 'Add a reset button. dry:judge-opus=2',
+      'Planner (MiniMax (cloud)) > Approval > Coder (Local) > Judge (Opus (cloud)) > Coder (Local)', async () => {
         await p.setInputFiles('#at-files', { name: '1-target-world-style.png', mimeType: 'image/png', buffer: png1 }); await p.waitForTimeout(500);
       });
     expect('image keeps its file name', (t2?.images ?? []).map((f) => path.basename(f)).join(','), '1-target-world-style.png');
@@ -141,33 +141,33 @@ function startEnv() {
     expect('visual review: queued as 3 review + Coder rounds', (t7?.chain ?? []).map((s) => s.agent).join(','), 'coder,visual-review,coder,visual-review,coder,visual-review,coder');
 
     // Config 5: Feature (auto), + Quick Review, two drags, Planner on the local model.
-    const t5 = await addChain('ui5', 'feature-auto', 'Add dark mode. dry:quick-review-local=0 dry:judge-minimax=1',
-      'Planner (Local) > Coder (Local) > Quick Review (Local) > Coder (Local) > Judge (MiniMax (cloud)) > Coder (Local)', async () => {
+    const t5 = await addChain('ui5', 'feature-auto', 'Add dark mode. dry:quick-review-local=0 dry:judge-opus=1',
+      'Planner (Local) > Coder (Local) > Quick Review (Local) > Coder (Local) > Judge (Opus (cloud)) > Coder (Local)', async () => {
         await p.click('#at-plus'); await p.click('#at-menu [data-sadd="quick-review"]'); await p.waitForTimeout(300);
-        expect('ui5 after + Quick Review', await chips(), 'Planner (MiniMax (cloud)) > Coder (Local) > Judge (MiniMax (cloud)) > Coder (Local) > Quick Review (Local) > Coder (Local)');
+        expect('ui5 after + Quick Review', await chips(), 'Planner (MiniMax (cloud)) > Coder (Local) > Judge (Opus (cloud)) > Coder (Local) > Quick Review (Local) > Coder (Local)');
         await drag(4, 2);   // Quick Review before the Judge
         await drag(5, 3);   // its Coder before the Judge too
         await p.selectOption('#at-chain [data-smodel="0"]', 'local'); await p.waitForTimeout(300);
       });
-    // Config 6: Judge, + Judge, drag, remove a Coder, second Judge on MiniMax.
-    const t6 = await addChain('ui6', 'judge', 'Check the scoring. dry:judge-local=1 dry:judge-minimax=1',
-      'Judge (Local) > Judge (MiniMax (cloud)) > Coder (Local)', async () => {
+    // Config 6: Judge (Opus by default), + Judge, drag, remove a Coder, second Judge on MiniMax.
+    const t6 = await addChain('ui6', 'judge', 'Check the scoring. dry:judge-opus=1 dry:judge-minimax=1',
+      'Judge (Opus (cloud)) > Judge (MiniMax (cloud)) > Coder (Local)', async () => {
         await p.click('#at-plus'); await p.click('#at-menu [data-sadd="judge"]'); await p.waitForTimeout(300);
-        expect('ui6 after + Judge', await chips(), 'Judge (Local) > Coder (Local) > Judge (Local) > Coder (Local)');
+        expect('ui6 after + Judge', await chips(), 'Judge (Opus (cloud)) > Coder (Local) > Judge (Opus (cloud)) > Coder (Local)');
         await drag(2, 1);
         await p.click('#at-chain [data-sdel="3"]'); await p.waitForTimeout(300);
         await p.selectOption('#at-chain [data-smodel="1"]', 'minimax'); await p.waitForTimeout(300);
       });
     // Config 8: Small change with a Coder that stalls.
     const t8 = await addChain('ui8', 'change', 'Rename the button. dry:coder-local=stall', 'Coder (Local)', async () => {
-      // Plan 2026-12-15-coder-effort-dropdown: a local Coder's effort dropdown shows Extra high until changed.
-      expect('effort: a new Coder shows Extra high', await p.locator('#at-chain [data-seffort="0"]').evaluate((x) => x.options[x.selectedIndex].text), 'Extra high');
+      // Plan 2026-12-15-coder-effort-dropdown: a local Coder's effort dropdown shows High until changed.
+      expect('effort: a new Coder shows High', await p.locator('#at-chain [data-seffort="0"]').evaluate((x) => x.options[x.selectedIndex].text), 'High');
       expect('effort: only Coder-like chips have one', await p.locator('#at-chain [data-seffort]').count(), 1);
       await p.selectOption('#at-chain [data-seffort="0"]', 'low'); await p.waitForTimeout(300);
     });
     expect('effort: queued with the chosen level', JSON.stringify(t8?.chain), JSON.stringify([{ agent: 'coder', model: 'local', effort: 'low' }]));
-    expect('submitted steps ui5', JSON.stringify(t5?.chain), JSON.stringify([{ agent: 'planner', model: 'local' }, { agent: 'coder', model: 'local', effort: 'xhigh' }, { agent: 'quick-review', model: 'local' }, { agent: 'coder', model: 'local', effort: 'xhigh' }, { agent: 'judge', model: 'minimax' }, { agent: 'coder', model: 'local', effort: 'xhigh' }]));
-    expect('submitted steps ui6', JSON.stringify(t6?.chain), JSON.stringify([{ agent: 'judge', model: 'local' }, { agent: 'judge', model: 'minimax' }, { agent: 'coder', model: 'local', effort: 'xhigh' }]));
+    expect('submitted steps ui5', JSON.stringify(t5?.chain), JSON.stringify([{ agent: 'planner', model: 'local' }, { agent: 'coder', model: 'local', effort: 'high' }, { agent: 'quick-review', model: 'local' }, { agent: 'coder', model: 'local', effort: 'high' }, { agent: 'judge', model: 'opus' }, { agent: 'coder', model: 'local', effort: 'high' }]));
+    expect('submitted steps ui6', JSON.stringify(t6?.chain), JSON.stringify([{ agent: 'judge', model: 'opus' }, { agent: 'judge', model: 'minimax' }, { agent: 'coder', model: 'local', effort: 'high' }]));
 
     // Config 2 in the card: round 1, round 2, approval with a note.
     const c2 = `#q-${t2.id}`;
@@ -218,25 +218,26 @@ function startEnv() {
     // What the fake saw: the agent id of every step, the note at step 3 of config 2, both findings in config 6's Coder.
     const fake = await (await fetch(`${env.fake}/_fake/state`)).json();
     const sesOf = (id) => fake.sessions.find((s) => s.id === id);
-    for (const [t, want] of [[t2, ['planner-minimax', null, 'coder-local', 'judge-minimax', 'coder-local']], [t5, ['planner-local', 'coder-local', 'quick-review-local', null, 'judge-minimax', 'coder-local']], [t6, ['judge-local', 'judge-minimax', 'coder-local']], [t8, ['coder-local']]]) {
+    for (const [t, want] of [[t2, ['planner-minimax', null, 'coder-local', 'judge-opus', 'coder-local']], [t5, ['planner-local', 'coder-local', 'quick-review-local', null, 'judge-opus', 'coder-local']], [t6, ['judge-opus', 'judge-minimax', 'coder-local']], [t8, ['coder-local']]]) {
       const st = (await (await fetch(`${DASH}/api/queue/chain?id=${t.id}`)).json()).state;
       expect(`${t.id} agent ids`, JSON.stringify(st.steps.map((s) => (s.sessions.length ? [...new Set(s.sessions.map((x) => sesOf(x)?.agent))].join('|') : null))), JSON.stringify(want));
       if (t === t8) expect('effort: the ui8 Coder sessions ran on the low entry', [...new Set(st.steps[0].sessions.map((x) => sesOf(x)?.modelRef))].join('|'), 'strata/m-effort-low');
-      if (t === t6) expect('effort: the ui6 Coder ran on the xhigh entry, the Judges on their own', JSON.stringify(st.steps.map((s) => sesOf(s.sessions[0])?.modelRef ?? null)), JSON.stringify([null, null, 'strata/m-effort-xhigh']));
+      if (t === t6) expect('effort: the ui6 Coder ran on the high entry, the Judges on their own', JSON.stringify(st.steps.map((s) => sesOf(s.sessions[0])?.modelRef ?? null)), JSON.stringify([null, null, 'strata/m-effort-high']));
       if (t === t2) {
         expect('ui2 note reached step 3', String(sesOf(st.steps[2].sessions[0]).prompts[0].includes('Note from the operator: Keep the reset button small.')), 'true');
         expect('ui2 answers', JSON.stringify(st.steps[0].answers), JSON.stringify([{ q1: 'b', q2: 'a' }, { q3: 'Only on the main screen' }]));   // the form sends option letters (q2: the recommended one, left checked)
       }
-      if (t === t6) expect('ui6 coder got both findings', String(['judge-local finding 1', 'judge-minimax finding 1'].every((s) => sesOf(st.steps[2].sessions[0]).prompts[0].includes(s))), 'true');
+      if (t === t6) expect('ui6 coder got both findings', String(['judge-opus finding 1', 'judge-minimax finding 1'].every((s) => sesOf(st.steps[2].sessions[0]).prompts[0].includes(s))), 'true');
       if (t === t8) expect('ui8 retry made a second session', String(st.steps[0].sessions.length), '2');
     }
-    // Cloud cost on the card: config 2 paid for 3 planner calls and 1 judge, 2 messages each at $0.0625.
+    // Cloud cost on the card: config 2 paid for 3 MiniMax planner calls (2 messages each at $0.0625) and 1 Opus judge
+    // (2 messages at $0.25): 0.375 + 0.5.
     // Sessions are counted in the background, so the API is asked until the judge's cost lands; the card re-checks
     // a cloud step still at $0 a minute later (Task 7), so it gets up to 90 s to show the total.
     let cost = {};
-    await waitUntil('ui2 chain cost 0.5', async () => (cost = await (await fetch(`${DASH}/api/chain-cost?id=${t2.id}`)).json()).cost === 0.5, 40_000);
-    expect('ui2 chain cost', String(cost.cost), '0.5');
-    await waitUntil('ui2 card shows cloud $0.500', async () => (await p.locator(c2).innerText()).includes('cloud $0.500'), 90_000);
+    await waitUntil('ui2 chain cost 0.875', async () => (cost = await (await fetch(`${DASH}/api/chain-cost?id=${t2.id}`)).json()).cost === 0.875, 40_000);
+    expect('ui2 chain cost', String(cost.cost), '0.875');
+    await waitUntil('ui2 card shows cloud $0.875', async () => (await p.locator(c2).innerText()).includes('cloud $0.875'), 90_000);
     console.log('ui2 card text:', (await p.locator(c2).innerText()).replace(/\s+/g, ' ').slice(0, 600));
     await shot('ui2-cost', p.locator(c2));
 

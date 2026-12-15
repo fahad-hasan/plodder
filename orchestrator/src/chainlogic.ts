@@ -4,7 +4,7 @@ export type ModelKey = "local" | "opus" | "minimax";
 /** Strata's thinking levels a local Coder step may ask for (plan 2026-12-15-coder-effort-dropdown). */
 export type Effort = "low" | "high" | "xhigh";
 export const EFFORTS: Effort[] = ["low", "high", "xhigh"];
-export const DEFAULT_EFFORT: Effort = "xhigh";   // operator 2026-12-15: xhigh by default, low or high for simple changes
+export const DEFAULT_EFFORT: Effort = "high";    // operator 2026-12-15: High by default (was xhigh), Low for simple changes
 export type Step =
   | { agent: "planner" | "coder" | "task-coder" | "judge" | "quick-review" | "investigate" | "research" | "general"; model: ModelKey; effort?: Effort }
   | { agent: "visual-review"; model: ModelKey; rounds?: number; effort?: Effort }   // rounds: the form's dropdown, expanded on add; effort: its Coder rounds'
