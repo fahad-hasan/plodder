@@ -17,14 +17,14 @@
       "key": "coder", "label": "Coder",
       "description": "Builds, changes or fixes, from the request, a plan or findings",
       "prompt": "agents/coder.md", "steps": 180,
-      "tools": ["shell", "read", "edit", "glob", "grep", "list", "compress"], "extras": ["guides"],
+      "tools": ["shell", "read", "edit", "glob", "grep", "list"], "extras": ["guides"],
       "models": { "local": {} }
     },
     {
       "key": "task-coder", "label": "Task Coder",
       "description": "The Coder working through a plan one task at a time",
       "prompt": "agents/task-coder.md", "steps": 180,
-      "tools": ["shell", "read", "edit", "glob", "grep", "list", "compress"], "extras": ["guides"],
+      "tools": ["shell", "read", "edit", "glob", "grep", "list"], "extras": ["guides"],
       "models": { "local": {} }
     },
     {

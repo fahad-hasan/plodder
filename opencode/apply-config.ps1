@@ -28,9 +28,6 @@ param([string]$OpencodeJson = (Join-Path $env:USERPROFILE '.config\opencode\open
       [string]$Registry = (Join-Path $PSScriptRoot 'agents.json'),
       [string]$OpencodeExe = (Join-Path $env:USERPROFILE '.local\bin\opencode.exe'),
       [string]$PointerFile = (Join-Path (Split-Path $PSScriptRoot -Parent) 'state\current-run.json'),
-      # DCP (plan 2026-12-16-dcp-harness): the local install of @tarquinen/opencode-dcp 3.2.2 (OpenCode's own npm
-      # install fails with EPERM on this PC); its compress tool is allowed for the local Coders in agents.json.
-      [string]$DcpPlugin = 'D:\Code\_utils\dcp-plugin\node_modules\@tarquinen\opencode-dcp',
       [string]$InFile,
       [string]$OutFile)
 $ErrorActionPreference = 'Stop'
@@ -273,18 +270,7 @@ Set-Prop $oc.mcp.servers 'harness' ([pscustomobject]$mcpServer)
 # keep: tokens kept verbatim after a compaction; 12000 since the 96k switch (operator 2026-12-07, was 8000 at 64k).
 Set-Prop $oc 'compaction' ([pscustomobject][ordered]@{ auto = $true; background = $false; keep = [pscustomobject]@{ tokens = 12000 } })
 
-# DCP (plan 2026-12-16-dcp-harness): loaded for every project; other plugin entries are kept. A missing install is
-# left out with a warning, so OpenCode still starts on a machine without it.
-$dcpUrl = 'file:///' + ($DcpPlugin -replace '\\', '/')
-$plugins = @(if ($oc.PSObject.Properties['plugin']) { @($oc.plugin) | Where-Object { $_ -and $_ -notmatch 'opencode-dcp' } })
-if (Test-Path $DcpPlugin) { $plugins += $dcpUrl } else { Write-Warning "DCP plugin not found at ${DcpPlugin}: left out" }
-if ($plugins.Count) { Set-Prop $oc 'plugin' @($plugins) } elseif ($oc.PSObject.Properties['plugin']) { $oc.PSObject.Properties.Remove('plugin') }
-# DCP's own global config: version pinned (no npm update check) and no debug snapshots (~50 MB a session).
-$dcpConfig = if ($OutFile) { "$OutFile.dcp.jsonc" } else { Join-Path (Split-Path $OpencodeJson -Parent) 'dcp.jsonc' }
-$dcpText = "{`n  ""`$schema"": ""https://raw.githubusercontent.com/Opencode-DCP/opencode-dynamic-context-pruning/master/dcp.schema.json"",`n  ""autoUpdate"": false,`n  ""debug"": false`n}`n"
-
 $utf8 = New-Object Text.UTF8Encoding $false
-if (-not (Test-Path $dcpConfig) -or (Read-Text $dcpConfig) -ne $dcpText) { [IO.File]::WriteAllText($dcpConfig, $dcpText, $utf8) }
 # The prompts with the web part, written whole (under opencode\generated, or beside -OutFile).
 if ($prompts.Count) {
     if (-not (Test-Path $promptDir)) { New-Item -ItemType Directory $promptDir | Out-Null }
