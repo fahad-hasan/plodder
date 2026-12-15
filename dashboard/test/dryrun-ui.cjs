@@ -423,16 +423,17 @@ function startEnv() {
       const doing = 'shell node test/game.test.mjs build-cottage hud-states raids 2>&1 | Select-String -Pattern passed';
       const a = el(sessItem({ id: 's1', title: 'harness: chain mxoi50g2zjgc step 4 Coder (local, effort high', agent: 'coder-local', models: [{ id: 'q6', label: 'Q6' }], busy: true, live: { doing }, updated: Date.now() }));
       const b = el(sessItem({ id: 's2', title: 'queue: Fix the boat landing', agent: 'build', models: [{ id: 'q6', label: 'Q6' }], busy: false, updated: Date.now() }));
+      const c = el(sessItem({ id: 's3', title: 'harness: planner (continued)', agent: 'planner-opus', models: [{ id: 'o', label: 'Claude Opus 5.5' }], busy: false, updated: Date.now() }));
       const line1 = (x) => x.querySelector('.row');
       return [
         line1(a).querySelector('.grow').textContent, line1(a).querySelectorAll('.kchip,.ikind').length, a.querySelectorAll('.ikind').length,
         a.querySelector('.snow').classList.contains('clamp1'), a.querySelector('.snow').title === doing,
         line1(b).querySelector('.grow').textContent, line1(b).querySelectorAll('.kchip,.ikind').length, b.querySelector('.ikind')?.textContent,
-        b.querySelectorAll('.kchip').length,
+        b.querySelectorAll('.kchip').length, line1(c).querySelector('.grow').textContent, c.querySelectorAll('.ikind').length,
       ].join(' | ');
     });
     expect('project card session rows: step + role on line 1, chips on line 2, now on one line',
-      srows, 'Step 4 · Coder | 0 | 0 | true | true | Fix the boat landing | 0 | build | 1');
+      srows, 'Step 4 · Coder | 0 | 0 | true | true | Fix the boat landing | 0 | build | 1 | Planner (continued) | 0');
 
     // Notifications (plan 2026-12-14-plodder-notifications): the bell, device sign-up rules, the tap link, the notifier.
     await p.goto(`${DASH}/#queue`); await p.waitForTimeout(1500);

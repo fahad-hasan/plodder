@@ -843,10 +843,11 @@ function sessItem(x, runKey) {
   // Line 1: "Step N · Role" for a chain step (else the title) and the time or a live dot; line 2: the agent (only when
   // line 1 does not name the role), models and cost; "now:" on one line with the full text on hover
   // (plan 2026-12-15-dashboard-cleanup part 2).
-  const step = stepLabel(x.title), doing = x.live?.doing ?? "working";
-  const chips = `${step ? "" : `<span class="ikind" title="${x.harness ? "started by a harness run" : "started by hand"}">${esc(x.agent || "session")}</span>`}${modelChips(x.models)}${costChip(x.cloud)}`;
+  const step = stepLabel(x.title), doing = x.live?.doing ?? "working", t = cleanTitle(x.title);
+  const role = String(x.agent || "").split("-")[0], named = !!step || (role.length > 2 && t.toLowerCase().includes(role.toLowerCase()));
+  const chips = `${named ? "" : `<span class="ikind" title="${x.harness ? "started by a harness run" : "started by hand"}">${esc(x.agent || "session")}</span>`}${modelChips(x.models)}${costChip(x.cloud)}`;
   return `<div class="item ${selected === "sess:" + x.id ? "sel" : ""} ${x.busy ? "on" : ""}" ${target} role="button" tabindex="0">
-    <div class="row nowrap"><b class="grow clamp1" title="${esc(cleanTitle(x.title))}">${esc(step ?? cleanTitle(x.title))}</b>${x.busy ? `<span class="dot live" title="working"></span>` : `<span class="small muted mono">${clock(x.updated)}</span>`}</div>
+    <div class="row nowrap"><b class="grow clamp1" title="${esc(cleanTitle(x.title))}">${esc(step ?? t.charAt(0).toUpperCase() + t.slice(1))}</b>${x.busy ? `<span class="dot live" title="working"></span>` : `<span class="small muted mono">${clock(x.updated)}</span>`}</div>
     ${chips ? `<div class="schips">${chips}</div>` : ""}
     ${x.busy ? `<div class="small clamp1 snow" title="${esc(doing)}">now: <b>${esc(doing)}</b></div>` : ""}
   </div>`;
