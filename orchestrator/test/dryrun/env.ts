@@ -95,7 +95,10 @@ export async function startDryRun(o: { dashboard?: boolean; failAt?: "queue"; qu
     Object.assign(env, {
       HOME: home, PATH: `${bin}:${process.env.PATH ?? ""}`, OPENCODE_URL: oc.url, HARNESS_CHAIN_CLI: join(HERE, "fakecli.ts"),
       PLODDER_QUEUE_LAUNCH: "spawn", BUN_OPTIONS: `--preload=${join(HERE, "tracer.ts")}`, DRYRUN_DIR: tmp,
+      HARNESS_EFFORT_FILE: join(tmp, "local-effort.json"),
     });
+    // apply-config's effort map, for chains whose Coder steps carry an effort (plan 2026-12-15-coder-effort-dropdown).
+    writeFileSync(env.HARNESS_EFFORT_FILE, JSON.stringify({ low: "strata/m-effort-low", high: "strata/m-effort-high", xhigh: "strata/m-effort-xhigh" }));
 
     if (o.queueTasks) {
       mkdirSync(join(harness, "queue"), { recursive: true });

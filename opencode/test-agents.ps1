@@ -53,14 +53,28 @@ try {
 
     if ($code -eq 0 -and (Test-Path $outFile)) {
         $out = Get-Content $outFile -Raw | ConvertFrom-Json
+        # Plan 2026-12-15-coder-effort-dropdown: the live model's three effort entries, and the map beside -OutFile.
+        if ([string]$out.model -match '^([^/]+)/(.+)$') {
+            $eprov, $ekey = $Matches[1], $Matches[2]
+            $ms = $out.provider.$eprov.models
+            $apiId = if ($ms.$ekey.id) { $ms.$ekey.id } else { $ekey }
+            foreach ($lvl in 'low', 'high', 'xhigh') {
+                $e = $ms."$ekey-effort-$lvl"
+                Check "effort entry $ekey-effort-$lvl`: same API model, reasoning_effort $lvl, no thinking cap" ([bool]$e -and $e.id -eq $apiId -and $e.options.reasoning_effort -eq $lvl -and -not $e.options.PSObject.Properties['thinking_budget_tokens'])
+            }
+            $emap = Get-Content "$outFile.effort.json" -Raw | ConvertFrom-Json
+            Check 'effort map beside -OutFile names the three entries' (($emap.low -eq "$eprov/$ekey-effort-low") -and ($emap.high -eq "$eprov/$ekey-effort-high") -and ($emap.xhigh -eq "$eprov/$ekey-effort-xhigh"))
+        } else { Check 'default model is provider/model' $false }
         $agents = $out.agents
         $ids = @($agents.PSObject.Properties.Name)
 
+        # investigate-* (plan 2026-12-15-investigate-agent) and visual-review-opus (plan 2026-12-14-art-review-agent) joined later.
         $generated = 'planner-local', 'planner-opus', 'planner-minimax', 'coder-local', 'task-coder-local', 'judge-local',
-                     'judge-opus', 'judge-minimax', 'quick-review-local', 'research-local', 'research-minimax', 'general-local'
+                     'judge-opus', 'judge-minimax', 'investigate-local', 'investigate-opus', 'investigate-minimax',
+                     'quick-review-local', 'visual-review-opus', 'research-local', 'research-minimax', 'general-local'
         $hidden = 'harness-worker', 'harness-reviewer', 'harness-reviewer-quick', 'harness-judge'
         $expected = @($generated + $hidden)
-        Check "16 agent ids exactly (got: $($ids -join ', '))" (($ids.Count -eq 16) -and -not (Compare-Object ($ids | Sort-Object) ($expected | Sort-Object)))
+        Check "20 agent ids exactly (got: $($ids -join ', '))" (($ids.Count -eq 20) -and -not (Compare-Object ($ids | Sort-Object) ($expected | Sort-Object)))
 
         function Allowed($id, $action) {
             $a = $agents.$id

@@ -283,6 +283,17 @@ describe("queue: chain tasks", () => {
     expect(t2.chain).toEqual([{ agent: "visual-review", model: "opus" }, { agent: "coder", model: "local" }]);
   });
 
+  // Plan 2026-12-15-coder-effort-dropdown: an effort level per local Coder step.
+  test("add keeps a local Coder's effort, gives a Visual Review's to its Coder rounds, and refuses a bad one", () => {
+    const q = queue();
+    const t = q.add({ dir: proj, text: "Tweak it.", kind: "chain", steps: [{ agent: "coder", model: "local", effort: "low" }, { agent: "visual-review", model: "opus", rounds: 1, effort: "high" }, { agent: "task-coder", model: "local" }] }, "me") as Task;
+    expect(t.chain).toEqual([{ agent: "coder", model: "local", effort: "low" }, { agent: "visual-review", model: "opus" }, { agent: "coder", model: "local", effort: "high" }, { agent: "task-coder", model: "local" }]);
+    expect(readJ(join(proj, ".harness", "chains", t.id, "chain.json")).steps[0]).toEqual({ agent: "coder", model: "local", effort: "low" });
+    expect(q.add({ dir: proj, text: "x", kind: "chain", steps: [{ agent: "coder", model: "local", effort: "max" }] }, "me")).toBe("step 1: Coder effort must be low, high or xhigh");
+    expect(q.add({ dir: proj, text: "x", kind: "chain", steps: [{ agent: "judge", model: "local", effort: "low" }] }, "me")).toBe("step 1: Judge takes no effort setting");
+    expect(q.add({ dir: proj, text: "x", kind: "chain", steps: [{ agent: "investigate", model: "opus", effort: "low" }] }, "me")).toBe("step 1: Investigate takes no effort setting");
+  });
+
   test("add takes any number of steps", () => {
     const steps = Array.from({ length: 25 }, () => ({ agent: "coder", model: "local" }));
     expect(typeof queue().add({ dir: proj, text: "Build it.", kind: "chain", steps }, "me")).toBe("object");

@@ -1,10 +1,18 @@
 // Pure chain rules. No Node/Bun imports and no side effects: the dashboard imports this file too.
 
 export type ModelKey = "local" | "opus" | "minimax";
+/** Strata's thinking levels a local Coder step may ask for (plan 2026-12-15-coder-effort-dropdown). */
+export type Effort = "low" | "high" | "xhigh";
+export const EFFORTS: Effort[] = ["low", "high", "xhigh"];
+export const DEFAULT_EFFORT: Effort = "xhigh";   // operator 2026-12-15: xhigh by default, low or high for simple changes
 export type Step =
-  | { agent: "planner" | "coder" | "task-coder" | "judge" | "quick-review" | "investigate" | "research" | "general"; model: ModelKey }
-  | { agent: "visual-review"; model: ModelKey; rounds?: number }   // rounds: the form's dropdown, expanded on add
+  | { agent: "planner" | "coder" | "task-coder" | "judge" | "quick-review" | "investigate" | "research" | "general"; model: ModelKey; effort?: Effort }
+  | { agent: "visual-review"; model: ModelKey; rounds?: number; effort?: Effort }   // rounds: the form's dropdown, expanded on add; effort: its Coder rounds'
   | { agent: "approval" };
+
+/** A local Coder or Task Coder takes an effort level, and so does a Visual Review, for the Coder rounds it expands to. */
+export const takesEffort = (s: { agent: string; model?: string }): boolean =>
+  ((s.agent === "coder" || s.agent === "task-coder") && s.model === "local") || s.agent === "visual-review";
 
 const isReview = (s: Step) => s.agent === "judge" || s.agent === "quick-review" || s.agent === "investigate";
 
@@ -27,7 +35,8 @@ export function expandRounds(steps: Step[]): Step[] {
   return steps.flatMap((s) => {
     if (s.agent !== "visual-review") return [s];
     const n = Math.max(1, Math.min(5, Math.floor(Number(s.rounds ?? 1)) || 1));
-    return Array.from({ length: n }, () => [{ agent: "visual-review", model: s.model } as Step, { agent: "coder", model: "local" } as Step]).flat();
+    const coder = { agent: "coder", model: "local", ...(s.effort ? { effort: s.effort } : {}) } as Step;
+    return Array.from({ length: n }, () => [{ agent: "visual-review", model: s.model } as Step, { ...coder }]).flat();
   });
 }
 
@@ -38,10 +47,12 @@ export function collapseRounds(steps: Step[]): Step[] {
   for (let i = 0; i < steps.length; i++) {
     const s = steps[i];
     if (s.agent !== "visual-review" || steps[i + 1]?.agent !== "coder" || steps[i + 1]?.model !== "local") { out.push(s); continue; }
+    const effort = (steps[i + 1] as { effort?: Effort }).effort;
     let n = 1;
     while (n < 5 && steps[i + 2 * n]?.agent === "visual-review" && steps[i + 2 * n].model === s.model
-      && steps[i + 2 * n + 1]?.agent === "coder" && steps[i + 2 * n + 1]?.model === "local") n++;
-    out.push({ agent: "visual-review", model: s.model, rounds: n } as Step);
+      && steps[i + 2 * n + 1]?.agent === "coder" && steps[i + 2 * n + 1]?.model === "local"
+      && (steps[i + 2 * n + 1] as { effort?: Effort }).effort === effort) n++;
+    out.push({ agent: "visual-review", model: s.model, rounds: n, ...(effort ? { effort } : {}) } as Step);
     i += 2 * n - 1;
   }
   return out;

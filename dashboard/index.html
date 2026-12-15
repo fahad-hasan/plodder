@@ -2013,7 +2013,7 @@ function chainRows(t) {
     const now = !stopped && st && st.step === i + 1 && ["running", "waiting", "failed"].includes(ss.status);
     // A step with a session opens it in Plodder's Projects view (plan 2026-12-14-plodder-notifications: tap the row).
     const tap = sess.length ? ` tap" data-sel="sess:${esc(sess.at(-1))}" role="button" tabindex="0" title="Show this step's session` : "";
-    return `<li class="cstep${now ? " now" : ""}"><div class="row${tap}"><span class="sn">${i + 1}</span><b>${esc(stepName(s))}</b>${s.agent === "approval" ? "" : `<span class="kchip">${esc(modelName(s.model))}${isCloud(s) ? " (cloud)" : ""}</span>`}<span class="grow"></span>${meta ? `<span class="small muted">${esc(meta)}</span>` : ""}${pill(cls, word)}</div>
+    return `<li class="cstep${now ? " now" : ""}"><div class="row${tap}"><span class="sn">${i + 1}</span><b>${esc(stepName(s))}</b>${s.agent === "approval" ? "" : `<span class="kchip">${esc(modelName(s.model))}${isCloud(s) ? " (cloud)" : ""}${s.effort ? ` · ${esc(s.effort)}` : ""}</span>`}<span class="grow"></span>${meta ? `<span class="small muted">${esc(meta)}</span>` : ""}${pill(cls, word)}</div>
       ${ss.status === "skipped" ? `<div class="sout">Nothing to fix, so this step was skipped.</div>` : ""}${ss.output ? outDetails(t, i + 1, ss.output) : ""}${s.agent === "approval" && ss.note ? `<div class="sout">Your note: ${esc(ss.note)}</div>` : ""}${ss.error ? `<div class="serr">${esc(ss.error)}</div>` : ""}</li>`;
   }).join("");
   const from = t.continuesFrom ? `<div class="small muted" style="margin-top:8px;overflow-wrap:anywhere" title="${esc(t.continuesFrom)}">Continues from ${esc(fileName(t.continuesFrom))}</div>` : "";
@@ -2247,6 +2247,12 @@ async function openEditTask(id) {
 /** The chosen template's steps, with the Coders the rules add after a Judge or Quick Review. */
 const atTpl = () => TEMPLATES.find(([k]) => k === $("#at-tpl").value) ?? TEMPLATES[0];
 const tplSteps = (t) => rules().withAutoCoders(t[2].map((s) => ({ ...s })));
+// Effort per local Coder step (plan 2026-12-15-coder-effort-dropdown): xhigh unless the operator picks another level.
+const EFFORT_LEVELS = [["low", "Low"], ["high", "High"], ["xhigh", "Extra high"]];
+const takesEffort = (s) => rules().takesEffort ? rules().takesEffort(s) : ((s.agent === "coder" || s.agent === "task-coder") && s.model === "local") || s.agent === "visual-review";
+const effortOf = (s) => s.effort ?? rules().DEFAULT_EFFORT ?? "xhigh";
+/** The steps as queued: every step that takes an effort carries the one its dropdown shows. */
+const withEfforts = (steps) => steps.map((s) => takesEffort(s) ? { ...s, effort: effortOf(s) } : s);
 let atTplPrev = "change";
 function atTemplate() {
   atTplPrev = $("#at-tpl").value;
@@ -2262,7 +2268,10 @@ function atChip(s, i) {
   const rounds = s.agent === "visual-review"
     ? `<select data-srounds="${i}" aria-label="Rounds for step ${i + 1}, ${esc(name)}">${[1, 2, 3, 4, 5].map((n) => `<option value="${n}" ${n === (s.rounds ?? 1) ? "selected" : ""}>${n} round${n === 1 ? "" : "s"}</option>`).join("")}</select><span class="smodel">+ Coder</span>`
     : "";
-  return `<div class="stepchip${isCloud(s) ? " cloud" : ""}${s.agent === "approval" ? " appr" : ""}" draggable="true" data-si="${i}" title="Drag to move"><b>${esc(name)}</b>${model}${rounds}<button type="button" data-sdel="${i}" aria-label="Remove step ${i + 1}, ${esc(name)}" title="Remove">&times;</button></div>`;
+  const effort = takesEffort(s)
+    ? `<select data-seffort="${i}" aria-label="Effort for step ${i + 1}, ${esc(name)}${s.agent === "visual-review" ? "'s Coder" : ""}" title="How hard the local model thinks">${EFFORT_LEVELS.map(([v, l]) => `<option value="${v}" ${v === effortOf(s) ? "selected" : ""}>${l}</option>`).join("")}</select>`
+    : "";
+  return `<div class="stepchip${isCloud(s) ? " cloud" : ""}${s.agent === "approval" ? " appr" : ""}" draggable="true" data-si="${i}" title="Drag to move"><b>${esc(name)}</b>${model}${rounds}${effort}<button type="button" data-sdel="${i}" aria-label="Remove step ${i + 1}, ${esc(name)}" title="Remove">&times;</button></div>`;
 }
 function atRender() {
   $("#at-chain").innerHTML = atSteps.map(atChip).join(`<span class="sarrow" aria-hidden="true">&rsaquo;</span>`)
@@ -2321,7 +2330,7 @@ async function submitAddTask(e) {
   e.preventDefault();
   const f = $("#atform");
   const err = (m) => { $("#at-err").textContent = m; $("#at-err").hidden = false; $("#at-submit").disabled = false; };
-  const body = { dir: f.dir.value, text: f.text.value, kind: "chain", steps: atSteps, continuesFrom: f.from.value || undefined, priority: f.priority.value, model: $("#at-modelrow").hidden ? "default" : f.model.value || "default", images: atImages, imageNames: atNames };
+  const body = { dir: f.dir.value, text: f.text.value, kind: "chain", steps: withEfforts(atSteps), continuesFrom: f.from.value || undefined, priority: f.priority.value, model: $("#at-modelrow").hidden ? "default" : f.model.value || "default", images: atImages, imageNames: atNames };
   if (!body.dir) return err("Choose a project.");
   if (!atSteps.length) return err("Add at least one step.");
   $("#at-submit").disabled = true;
@@ -2346,9 +2355,11 @@ async function submitAddTask(e) {
   });
   row.addEventListener("change", (e) => {
     const m = e.target.closest("[data-smodel]");
-    if (m) { const i = Number(m.dataset.smodel); atSteps[i] = { ...atSteps[i], model: m.value }; atRender(); }
+    if (m) { const i = Number(m.dataset.smodel); atSteps[i] = { ...atSteps[i], model: m.value }; if (!takesEffort(atSteps[i])) delete atSteps[i].effort; atRender(); }
     const r = e.target.closest("[data-srounds]");
     if (r) { const i = Number(r.dataset.srounds); atSteps[i] = { ...atSteps[i], rounds: Number(r.value) }; atRender(); }
+    const ef = e.target.closest("[data-seffort]");
+    if (ef) { const i = Number(ef.dataset.seffort); atSteps[i] = { ...atSteps[i], effort: ef.value }; atRender(); }
   });
   $("#at-menu").addEventListener("click", (e) => {
     const b = e.target.closest("[data-sadd]");

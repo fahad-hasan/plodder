@@ -10,7 +10,7 @@
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { projectPlans, renameRetry } from "./chainfs";
-import { changedFiles, pendingJobs, countFindings, plannerMode, turnDecision, type ModelKey, type Step } from "./chainlogic";
+import { changedFiles, pendingJobs, countFindings, plannerMode, turnDecision, type Effort, type ModelKey, type Step } from "./chainlogic";
 import { OpencodeClient, type Backend, type Session } from "./opencode";
 import { judgePrompt } from "./orchestrator";
 
@@ -29,10 +29,19 @@ export interface StepState {
 /** `step` is the 1-based number of the step in progress (the last one once the chain is done). */
 export interface ChainState { step: number; steps: StepState[]; result?: "done" | "failed" | "stopped" | "waiting"; planOfRecord?: string; stopped?: boolean }
 export interface Output { id: string; label: string; kind: string; task: string; step: number; agent: string; model: string; at: string; path: string }
-export interface ChainDeps { backend: Backend; spawn: (argv: string[], cwd: string) => Promise<number>; now: () => number; sleep?: (ms: number) => Promise<void> }
+export interface ChainDeps {
+  backend: Backend; spawn: (argv: string[], cwd: string) => Promise<number>; now: () => number; sleep?: (ms: number) => Promise<void>;
+  /** The local model's effort entries, "provider/model" per level; null when there are none. Default: local-effort.json. */
+  effortModels?: () => Partial<Record<Effort, string>> | null;
+}
 
 const HERE = import.meta.dir;
 const AGENTS_FILE = join(HERE, "..", "..", "opencode", "agents.json");
+// Written by opencode\apply-config.ps1 (keyless): {"low": "<provider>/<model>-effort-low", "high": ..., "xhigh": ...},
+// the live local model with reasoning_effort set (plan 2026-12-15-coder-effort-dropdown).
+// HARNESS_EFFORT_FILE: the dry run's own map.
+const EFFORT_FILE = process.env.HARNESS_EFFORT_FILE ?? join(HERE, "..", "..", "opencode", "local-effort.json");
+const effortFile = (): Partial<Record<Effort, string>> | null => { try { return JSON.parse(readFileSync(EFFORT_FILE, "utf8").replace(/^\uFEFF/, "")); } catch { return null; } };
 const PACK_SCRIPT = join(HERE, "..", "..", "dashboard", "judge_pack.ps1");
 // HARNESS_CHAIN_CLI: a stand-in `cli.ts` for the dry run (plan Task 8a); the real one otherwise.
 const CLI = process.env.HARNESS_CHAIN_CLI ?? join(HERE, "cli.ts");
@@ -243,8 +252,13 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     const b = deps.backend;
     if (s.ended) return { text: (await b.lastTurn({ id: s.sessions.at(-1)! })).text };
     if (!s.sent && s.next === undefined) {
+      // A local Coder step's effort (plan 2026-12-15-coder-effort-dropdown): the session runs on that effort's entry of
+      // the live model; without its entry the step fails rather than run at another level.
+      const effort = step.model === "local" ? (step as { effort?: Effort }).effort : undefined;
+      const effortModel = effort ? (deps.effortModels ?? effortFile)()?.[effort] : undefined;
+      if (effort && !effortModel) return { fail: `effort ${effort}: the local model has no effort entry (run opencode\\apply-config.ps1)` };
       const text = await first();
-      const ses = await b.createSession(dir, `${step.agent}-${step.model}`, `harness: chain ${chain.task} step ${i + 1} ${labelOf(step.agent)} (${modelLabel(step.model)})`);
+      const ses = await b.createSession(dir, `${step.agent}-${step.model}`, `harness: chain ${chain.task} step ${i + 1} ${labelOf(step.agent)} (${modelLabel(step.model)}${effort ? `, effort ${effort}` : ""})`, effortModel);
       s.sessions.push(ses.id);
       Object.assign(s, { turns: 0, idle: 0, next: text });
       save();

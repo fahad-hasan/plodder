@@ -15,7 +15,7 @@
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { ChainFile, ChainState } from "../orchestrator/src/chain";
-import { collapseRounds, expandRounds, withAutoCoders, type Step } from "../orchestrator/src/chainlogic";
+import { collapseRounds, EFFORTS, expandRounds, takesEffort, withAutoCoders, type Step } from "../orchestrator/src/chainlogic";
 import { chainTaskState, editChainState, nextTask, planLabel, queueOrder, readOutputs } from "./chainq";
 
 export type Kind = "chain";
@@ -169,7 +169,10 @@ export function createQueue(d: QueueDeps) {
       if (!a) return `step ${i + 1}: unknown agent ${String(s?.agent)}`;
       if (typeof s?.model !== "string" || !Object.hasOwn(a.models ?? {}, s.model)) return `step ${i + 1}: ${a.label} has no ${String(s?.model)} model`;
       if (a.key === "visual-review" && s.rounds !== undefined && !(Number.isInteger(s.rounds) && s.rounds >= 1 && s.rounds <= 5)) return `step ${i + 1}: ${a.label} rounds must be 1 to 5`;
-      steps.push(a.key === "visual-review" && s.rounds !== undefined ? ({ agent: a.key, model: s.model, rounds: s.rounds } as Step) : ({ agent: a.key, model: s.model } as Step));
+      // An effort level only on a local Coder, Task Coder or Visual Review (plan 2026-12-15-coder-effort-dropdown).
+      if (s.effort !== undefined && !takesEffort({ agent: a.key, model: s.model })) return `step ${i + 1}: ${a.label} takes no effort setting`;
+      if (s.effort !== undefined && !EFFORTS.includes(s.effort)) return `step ${i + 1}: ${a.label} effort must be ${EFFORTS.slice(0, -1).join(", ")} or ${EFFORTS.at(-1)}`;
+      steps.push({ agent: a.key, model: s.model, ...(a.key === "visual-review" && s.rounds !== undefined ? { rounds: s.rounds } : {}), ...(s.effort !== undefined ? { effort: s.effort } : {}) } as Step);
     }
     // A Visual Review's rounds become ordinary steps (plan 2026-12-14-art-review-agent).
     const flat = expandRounds(steps);

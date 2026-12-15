@@ -36,7 +36,8 @@ export function isOverflow(err?: { type?: string; message?: string }): boolean {
 }
 
 export interface Backend {
-  createSession(directory: string, agent: string, title: string): Promise<Session>;
+  /** model: "provider/model" to run the session on instead of the agent's own (an effort entry of the local model). */
+  createSession(directory: string, agent: string, title: string, model?: string): Promise<Session>;
   prompt(session: Session, text: string): Promise<void>;
   wait(session: Session, timeoutMs: number): Promise<void>;
   lastTurn(session: Session): Promise<Turn>;
@@ -86,8 +87,9 @@ export class OpencodeClient implements Backend {
     return text ? JSON.parse(text) : null;
   }
 
-  async createSession(directory: string, agent: string, title: string): Promise<Session> {
-    const r = await this.call("POST", "/api/session", { title, agent, location: { directory } });
+  async createSession(directory: string, agent: string, title: string, model?: string): Promise<Session> {
+    const ref = model ? { providerID: model.slice(0, model.indexOf("/")), id: model.slice(model.indexOf("/") + 1) } : undefined;
+    const r = await this.call("POST", "/api/session", { title, agent, location: { directory }, ...(ref ? { model: ref } : {}) });
     return { id: r.data.id };
   }
 

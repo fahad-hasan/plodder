@@ -31,6 +31,7 @@ export type Script = (c: PromptCall, fake: FakeOC) => Reply | undefined;
 export interface FakeMessage { id: string; type: "user" | "assistant"; [k: string]: unknown }
 export interface FakeSession {
   id: string; title: string; agent: string; key: string; model: string; providerID: string; modelID: string; known: boolean;
+  modelRef?: string;   // the model the session was created on, "providerID/id", when the request named one (an effort entry)
   dir: string; created: number; updated: number; busy?: number; idle?: number;
   messages: FakeMessage[]; prompts: string[]; interrupts: number; compacts: number;
   pending?: ReturnType<typeof setTimeout> | "hang"; waiters: (() => void)[];
@@ -115,7 +116,8 @@ export class FakeOC {
       const r = resolveAgent(String(body?.agent ?? ""));
       const t = this.now();
       const s: FakeSession = { id: this.id("ses"), title: String(body?.title ?? ""), agent: String(body?.agent ?? ""), ...r, dir: String(body?.location?.directory ?? ""),
-        created: t, updated: t, messages: [], prompts: [], interrupts: 0, compacts: 0, waiters: [] };
+        created: t, updated: t, messages: [], prompts: [], interrupts: 0, compacts: 0, waiters: [],
+        ...(body?.model ? { modelRef: `${body.model.providerID}/${body.model.id}` } : {}) };
       this.sessions.set(s.id, s);
       return json({ data: { id: s.id } });
     }

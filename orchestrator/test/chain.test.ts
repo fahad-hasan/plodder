@@ -15,9 +15,11 @@ class FakeBackend implements Backend {
   turnSteps: number[] = [];         // assistant messages per turn, by prompt number (default 1), through messages()
   bareTurns = new Set<number>();    // prompt numbers (1-based) whose turn ends in reasoning only (Turn.endedBare)
   constructor(private root: string, private behave: Behaviour) {}
-  async createSession(_dir: string, agent: string, title: string): Promise<Session> {
+  models: (string | undefined)[] = [];   // the model each createSession asked for (plan 2026-12-15-coder-effort-dropdown)
+  async createSession(_dir: string, agent: string, title: string, model?: string): Promise<Session> {
     const id = `s${this.sessions.size + 1}`;
     this.sessions.set(id, { agent, title, replies: [] });
+    this.models.push(model);
     this.calls.push({ op: "create", session: id, agent, text: title });
     return { id };
   }
@@ -114,6 +116,25 @@ describe("runChain", () => {
     expect(b.prompts().map((c) => c.text === "continue")).toEqual([false, true]);
     expect(stateOf(f).steps[0].status).toBe("done");
     expect(readFileSync(join(dirname(f), "1-coder.md"), "utf8")).toContain("Fish added.");
+  });
+
+  // Plan 2026-12-15-coder-effort-dropdown: a Coder step's effort picks the local model's effort entry for its session.
+  test("a Coder step with an effort opens its session on that effort's model; other steps use the agent's own", async () => {
+    const effortModels = () => ({ low: "strata/m-effort-low", high: "strata/m-effort-high", xhigh: "strata/m-effort-xhigh" });
+    const b = new FakeBackend(root, ({ agent }) => (agent.startsWith("judge") ? "NOTES: none" : "Done."));
+    const f = chainFile([{ agent: "coder", model: "local", effort: "low" }, { agent: "judge", model: "local" }, { agent: "coder", model: "local" }]);
+    const st = await runChain(f, { ...deps(b), effortModels });
+    expect(b.models).toEqual(["strata/m-effort-low", undefined]);   // the judge found nothing, so the last Coder is skipped
+    expect(b.calls.find((c) => c.op === "create")!.text).toContain("effort low");
+    expect(st.result).toBe("done");
+  });
+  test("a Coder effort with no effort model fails the step instead of running at another level", async () => {
+    const b = new FakeBackend(root, () => "Done.");
+    const f = chainFile([{ agent: "coder", model: "local", effort: "high" }]);
+    const st = await runChain(f, { ...deps(b), effortModels: () => null });
+    expect(b.models).toEqual([]);
+    expect(st.steps[0].status).toBe("failed");
+    expect(st.steps[0].error).toContain("effort high");
   });
 
   test("log lines carry local time, like queue_job.ps1's own lines in the same log", async () => {

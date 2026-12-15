@@ -49,6 +49,9 @@ if ($PSBoundParameters.ContainsKey('InFile') -or $PSBoundParameters.ContainsKey(
 }
 $source = if ($InFile) { $InFile } else { $OpencodeJson }
 $promptDir = if ($OutFile) { "$OutFile.prompts" } else { Join-Path $PSScriptRoot 'generated' }
+# The live model's effort entries for chain steps that pick a level (plan 2026-12-15-coder-effort-dropdown): a keyless
+# map chain.ts reads, since it never reads opencode.json. Beside -OutFile in test mode.
+$effortFile = if ($OutFile) { "$OutFile.effort.json" } else { Join-Path $PSScriptRoot 'local-effort.json' }
 
 function Rule($action, $effect = 'allow', $resource = '*') { [ordered]@{ action = $action; resource = $resource; effect = $effect } }
 function Allow([string[]]$actions) { @(Rule '*' 'deny') + @($actions | ForEach-Object { Rule $_ }) }
@@ -195,7 +198,8 @@ if (Test-Path $Roles) {
 # the plain one sent neither. Only for local agents; start_llm_remote.ps1 rewrites the provider when the model changes,
 # so run this script again after a model switch.
 $defaultModel = [string]$oc.model
-if (($ThinkingCaps.Count -or $Effort.Count) -and $defaultModel -match '^([^/]+)/(.+)$') {
+$EffortMap = [ordered]@{}
+if ($defaultModel -match '^([^/]+)/(.+)$') {
     $prov, $key = $Matches[1], $Matches[2]
     $models = $oc.provider.$prov.models
     $base = if ($models) { $models.$key } else { $null }
@@ -223,6 +227,19 @@ if (($ThinkingCaps.Count -or $Effort.Count) -and $defaultModel -match '^([^/]+)/
             Set-Prop $eff 'options' ([pscustomobject]$opts)
             Set-Prop $models $effKey $eff
             $agents[$role]['model'] = "$prov/$effKey"
+        }
+        # Every level, no thinking cap, for a chain's Coder steps (plan 2026-12-15-coder-effort-dropdown); one a role
+        # above already made is the same entry and is kept.
+        foreach ($lvl in 'low', 'high', 'xhigh') {
+            $effKey = "$key-effort-$lvl"
+            if (-not $models.PSObject.Properties[$effKey]) {
+                $eff = $base | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+                Set-Prop $eff 'id' $(if ($base.id) { $base.id } else { $key })
+                Set-Prop $eff 'name' "$(if ($base.name) { $base.name } else { $key }) (effort $lvl)"
+                Set-Prop $eff 'options' ([pscustomobject]@{ reasoning_effort = $lvl })
+                Set-Prop $models $effKey $eff
+            }
+            $EffortMap[$lvl] = "$prov/$effKey"
         }
     } else { Write-Host "thinking caps and effort skipped: OpenCode's model $defaultModel is not in its provider list" }
 }
@@ -262,6 +279,8 @@ if ($prompts.Count) {
         if (-not (Test-Path $f) -or (Read-Text $f) -ne $prompts[$k]) { [IO.File]::WriteAllText($f, $prompts[$k], $utf8) }
     }
 }
+$effortJson = [pscustomobject]$EffortMap | ConvertTo-Json
+if (-not (Test-Path $effortFile) -or (Read-Text $effortFile) -ne $effortJson) { [IO.File]::WriteAllText($effortFile, $effortJson, $utf8) }
 $after = $oc | ConvertTo-Json -Depth 20
 if ($OutFile) { [IO.File]::WriteAllText($OutFile, $after, $utf8); Write-Host "written to $OutFile (no backup, live config untouched)"; exit 0 }
 if (($before | ConvertFrom-Json | ConvertTo-Json -Depth 20) -eq $after) { Write-Host 'opencode.json: already up to date'; exit 0 }

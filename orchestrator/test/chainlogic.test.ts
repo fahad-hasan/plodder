@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { changedFiles, chainWarnings, pendingJobs, collapseRounds, countFindings, expandRounds, plannerMode, turnDecision, withAutoCoders, type Step } from "../src/chainlogic";
+import { changedFiles, chainWarnings, pendingJobs, collapseRounds, countFindings, expandRounds, plannerMode, takesEffort, turnDecision, withAutoCoders, type Step } from "../src/chainlogic";
 
 const judge = (model: any = "minimax"): Step => ({ agent: "judge", model });
 const coder = (model: any = "local"): Step => ({ agent: "coder", model });
@@ -228,3 +228,30 @@ describe("pendingJobs (plan 2026-12-15-background-shell-step-end)", () => {
   });
 });
 
+
+// plan 2026-12-15-coder-effort-dropdown
+describe("effort", () => {
+  test("only local Coders, local Task Coders and Visual Reviews take an effort", () => {
+    expect(takesEffort({ agent: "coder", model: "local" })).toBe(true);
+    expect(takesEffort({ agent: "task-coder", model: "local" })).toBe(true);
+    expect(takesEffort({ agent: "visual-review", model: "opus" })).toBe(true);
+    expect(takesEffort({ agent: "coder", model: "opus" })).toBe(false);
+    expect(takesEffort({ agent: "judge", model: "local" })).toBe(false);
+    expect(takesEffort({ agent: "approval" })).toBe(false);
+  });
+  test("a Visual Review's effort goes to its Coder rounds and comes back on collapse", () => {
+    const flat = expandRounds([{ agent: "visual-review", model: "opus", rounds: 2, effort: "low" }]);
+    expect(flat).toEqual([
+      { agent: "visual-review", model: "opus" }, { agent: "coder", model: "local", effort: "low" },
+      { agent: "visual-review", model: "opus" }, { agent: "coder", model: "local", effort: "low" },
+    ]);
+    expect(collapseRounds(flat)).toEqual([{ agent: "visual-review", model: "opus", rounds: 2, effort: "low" }]);
+  });
+  test("no effort stays no effort", () => {
+    expect(expandRounds([{ agent: "visual-review", model: "opus" }])).toEqual([{ agent: "visual-review", model: "opus" }, { agent: "coder", model: "local" }]);
+  });
+  test("rounds with different Coder efforts do not merge", () => {
+    const steps: Step[] = [{ agent: "visual-review", model: "opus" }, { agent: "coder", model: "local", effort: "low" }, { agent: "visual-review", model: "opus" }, { agent: "coder", model: "local", effort: "xhigh" }];
+    expect(collapseRounds(steps)).toEqual([{ agent: "visual-review", model: "opus", rounds: 1, effort: "low" }, { agent: "visual-review", model: "opus", rounds: 1, effort: "xhigh" }]);
+  });
+});

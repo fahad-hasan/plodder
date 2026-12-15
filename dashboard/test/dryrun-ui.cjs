@@ -88,7 +88,7 @@ function startEnv() {
       console.log('shot', f);
     };
     const chips = async () => (await p.locator('#at-chain .stepchip').evaluateAll((els) => els.map((e) => {
-      const sel = e.querySelector('select'); const m = sel ? sel.options[sel.selectedIndex].text : (e.querySelector('.smodel')?.textContent ?? '');
+      const sel = e.querySelector('select:not([data-seffort])'); const m = sel ? sel.options[sel.selectedIndex].text : (e.querySelector('.smodel')?.textContent ?? '');
       return e.querySelector('b').textContent + (m ? ` (${m})` : '');
     }))).join(' > ');
     const rows = async (id) => (await p.locator(`#q-${id} .cstep`).evaluateAll((els) => els.map((e) => e.querySelector('b').textContent + ':' + e.querySelector('.chip').textContent))).join(' ');
@@ -159,9 +159,15 @@ function startEnv() {
         await p.selectOption('#at-chain [data-smodel="1"]', 'minimax'); await p.waitForTimeout(300);
       });
     // Config 8: Small change with a Coder that stalls.
-    const t8 = await addChain('ui8', 'change', 'Rename the button. dry:coder-local=stall', 'Coder (Local)');
-    expect('submitted steps ui5', JSON.stringify(t5?.chain), JSON.stringify([{ agent: 'planner', model: 'local' }, { agent: 'coder', model: 'local' }, { agent: 'quick-review', model: 'local' }, { agent: 'coder', model: 'local' }, { agent: 'judge', model: 'minimax' }, { agent: 'coder', model: 'local' }]));
-    expect('submitted steps ui6', JSON.stringify(t6?.chain), JSON.stringify([{ agent: 'judge', model: 'local' }, { agent: 'judge', model: 'minimax' }, { agent: 'coder', model: 'local' }]));
+    const t8 = await addChain('ui8', 'change', 'Rename the button. dry:coder-local=stall', 'Coder (Local)', async () => {
+      // Plan 2026-12-15-coder-effort-dropdown: a local Coder's effort dropdown shows Extra high until changed.
+      expect('effort: a new Coder shows Extra high', await p.locator('#at-chain [data-seffort="0"]').evaluate((x) => x.options[x.selectedIndex].text), 'Extra high');
+      expect('effort: only Coder-like chips have one', await p.locator('#at-chain [data-seffort]').count(), 1);
+      await p.selectOption('#at-chain [data-seffort="0"]', 'low'); await p.waitForTimeout(300);
+    });
+    expect('effort: queued with the chosen level', JSON.stringify(t8?.chain), JSON.stringify([{ agent: 'coder', model: 'local', effort: 'low' }]));
+    expect('submitted steps ui5', JSON.stringify(t5?.chain), JSON.stringify([{ agent: 'planner', model: 'local' }, { agent: 'coder', model: 'local', effort: 'xhigh' }, { agent: 'quick-review', model: 'local' }, { agent: 'coder', model: 'local', effort: 'xhigh' }, { agent: 'judge', model: 'minimax' }, { agent: 'coder', model: 'local', effort: 'xhigh' }]));
+    expect('submitted steps ui6', JSON.stringify(t6?.chain), JSON.stringify([{ agent: 'judge', model: 'local' }, { agent: 'judge', model: 'minimax' }, { agent: 'coder', model: 'local', effort: 'xhigh' }]));
 
     // Config 2 in the card: round 1, round 2, approval with a note.
     const c2 = `#q-${t2.id}`;
@@ -215,6 +221,8 @@ function startEnv() {
     for (const [t, want] of [[t2, ['planner-minimax', null, 'coder-local', 'judge-minimax', 'coder-local']], [t5, ['planner-local', 'coder-local', 'quick-review-local', null, 'judge-minimax', 'coder-local']], [t6, ['judge-local', 'judge-minimax', 'coder-local']], [t8, ['coder-local']]]) {
       const st = (await (await fetch(`${DASH}/api/queue/chain?id=${t.id}`)).json()).state;
       expect(`${t.id} agent ids`, JSON.stringify(st.steps.map((s) => (s.sessions.length ? [...new Set(s.sessions.map((x) => sesOf(x)?.agent))].join('|') : null))), JSON.stringify(want));
+      if (t === t8) expect('effort: the ui8 Coder sessions ran on the low entry', [...new Set(st.steps[0].sessions.map((x) => sesOf(x)?.modelRef))].join('|'), 'strata/m-effort-low');
+      if (t === t6) expect('effort: the ui6 Coder ran on the xhigh entry, the Judges on their own', JSON.stringify(st.steps.map((s) => sesOf(s.sessions[0])?.modelRef ?? null)), JSON.stringify([null, null, 'strata/m-effort-xhigh']));
       if (t === t2) {
         expect('ui2 note reached step 3', String(sesOf(st.steps[2].sessions[0]).prompts[0].includes('Note from the operator: Keep the reset button small.')), 'true');
         expect('ui2 answers', JSON.stringify(st.steps[0].answers), JSON.stringify([{ q1: 'b', q2: 'a' }, { q3: 'Only on the main screen' }]));   // the form sends option letters (q2: the recommended one, left checked)

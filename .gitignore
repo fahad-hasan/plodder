@@ -1,3 +1,4 @@
 node_modules/
 .superpowers/
 opencode/generated/
+opencode/local-effort.json

@@ -30,3 +30,18 @@ describe("lastTurn", () => {
     expect(t.error?.message).toBe("boom");
   });
 });
+
+// Plan 2026-12-15-coder-effort-dropdown: OpenCode's session.create takes model {providerID, id} next to agent.
+describe("createSession", () => {
+  test("sends a model ref only when given one", async () => {
+    const bodies: any[] = [];
+    const srv = Bun.serve({ port: 0, fetch: async (r) => { bodies.push(await r.json()); return Response.json({ data: { id: `s${bodies.length}` } }); } });
+    try {
+      const c = new OpencodeClient(`http://127.0.0.1:${srv.port}`);
+      expect((await c.createSession("D:\\p", "coder-local", "t", "strata/qwen4-35b-a3b-ud-q5_k_xl-effort-low")).id).toBe("s1");
+      await c.createSession("D:\\p", "judge-local", "t2");
+      expect(bodies[0]).toEqual({ title: "t", agent: "coder-local", location: { directory: "D:\\p" }, model: { providerID: "strata", id: "qwen4-35b-a3b-ud-q5_k_xl-effort-low" } });
+      expect("model" in bodies[1]).toBe(false);
+    } finally { srv.stop(true); }
+  });
+});
