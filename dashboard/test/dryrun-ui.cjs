@@ -270,6 +270,23 @@ function startEnv() {
     await p.locator('[data-addtask]').first().click(); await p.waitForTimeout(800);
     expect('form: only chain templates', (await p.locator('#at-tpl option').evaluateAll((os) => os.map((o) => o.value))).join(','), 'feature,feature-auto,change,bugfix,judge,judge-fix,investigate,quick');
     expect('form: no old-kind group or plan row', String(await p.locator('#at-tpl optgroup, #at-planrow').count()), '0');
+    // Operator 2026-12-16: "Continues from" starts clean when the chain opens with a Planner, otherwise the newest
+    // output; once the operator picks (or clears) it, changing the steps leaves it alone.
+    {
+      const v2 = (await p.locator('#at-dir option').evaluateAll((os) => os.map((o) => o.value))).find((x) => x.replace(/\\/g, '/').endsWith('/ui2'));
+      await p.selectOption('#at-dir', v2); await p.waitForTimeout(1200);
+      const from = () => p.locator('#at-from').inputValue();
+      const tpl = async (k) => { await p.selectOption('#at-tpl', k); await p.waitForTimeout(400); };
+      await tpl('feature'); const f1 = await from();
+      await tpl('change'); const c1 = await from();
+      await tpl('feature-auto'); const f2 = await from();
+      await p.selectOption('#at-from', outs2[0].id); await p.waitForTimeout(300);
+      await tpl('feature'); const f3 = await from();
+      await p.click('#at-fromx'); await p.waitForTimeout(300);
+      await tpl('change'); const c2 = await from();
+      expect('continues from: Planner first starts clean, Coder first takes the newest, a pick is kept',
+        [f1, c1 === outs2[0].id, f2, f3 === outs2[0].id, c2].join(' | '), ' | true |  | true | ');
+    }
     await p.keyboard.press('Escape'); await p.waitForTimeout(300);
     const ui8 = (await taskOf('ui8')).dir;
     for (const kind of ['change', 'feature', 'judge-fix']) {

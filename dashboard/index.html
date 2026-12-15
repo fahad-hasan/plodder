@@ -2157,6 +2157,9 @@ function agentLabel(id) {
 }
 const isCloud = (s) => s.agent !== "approval" && !!agentsReg?.models?.[s.model]?.cloud;
 let atSteps = [], atDrag = null, atOutputs = { dir: null, list: [] }, atEditId = null;   // atEditId: the queued job being edited (plan 2026-12-14-queue-edit)
+// "Continues from" follows the steps until the operator picks it (operator 2026-12-16): a chain that opens with a
+// Planner starts clean, any other continues from the newest output. atFromPicked: the folder it was picked in.
+let atFromPicked = null;
 
 /** Project folders (the roots' children) and display names, fetched once per page or again after a new project. */
 async function loadFolders(force) {
@@ -2223,7 +2226,7 @@ async function openAddTask(dir) {
   $("#at-menu").innerHTML = [...(agentsReg?.agents ?? []).map((a) => [a.key, a.label, a.description]), ["approval", "Approval", "Pauses here: you approve, add a note for the next step, or stop"]]
     .map(([k, l, d]) => `<button type="button" role="menuitem" data-sadd="${esc(k)}"><b>${esc(l)}</b><span>${esc(d ?? "")}</span></button>`).join("");
   $("#at-menu").hidden = true;
-  atOutputs = { dir: null, list: [] };
+  atOutputs = { dir: null, list: [] }; atFromPicked = null;
   atEditId = null; $("#at-dir").disabled = false; $("#at-newp").hidden = false; $("#at-submit").textContent = "Add to queue";
   $("#at-text").value = "";
   atImages = []; atNames = []; atThumbs();
@@ -2251,7 +2254,7 @@ async function openEditTask(id) {
   atImages = (j.images ?? []).map((x) => x.data); atNames = (j.images ?? []).map((x) => x.name); atThumbs();
   atRender();
   await atLoadOutputs(j.dir);
-  f.from.value = j.continuesFrom ?? "";
+  f.from.value = j.continuesFrom ?? ""; atFromPicked = f.dir.value;   // the job's own choice, kept
   if (j.continuesLost) { $("#at-err").textContent = "The output this job continued from is gone; choose another or start clean."; $("#at-err").hidden = false; }
   addTaskInfo();
 }
@@ -2304,7 +2307,7 @@ async function atFetchOutputs(dir) {
   if (atOutputs.dir !== dir) return;
   atOutputs = { dir, list: Array.isArray(list) ? list : [] };
   const when = (at) => { const d = new Date(at); return isNaN(d) ? "" : d.toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); };
-  $("#at-from").innerHTML = `<option value="">Nothing: start clean</option>` + atOutputs.list.map((o, i) => `<option value="${esc(o.id)}" ${i === 0 ? "selected" : ""}>${esc(o.label)}${when(o.at) ? ` (${esc(when(o.at))})` : ""}</option>`).join("");
+  $("#at-from").innerHTML = `<option value="">Nothing: start clean</option>` + atOutputs.list.map((o) => `<option value="${esc(o.id)}">${esc(o.label)}${when(o.at) ? ` (${esc(when(o.at))})` : ""}</option>`).join("");
   addTaskInfo();
 }
 function addTaskInfo() {
@@ -2316,6 +2319,7 @@ function addTaskInfo() {
   $("#at-modelrow").hidden = (q?.models ?? []).length < 2 || !atSteps.some((s) => s.model === "local" || s.agent === "visual-review");
   $("#at-fromrow").hidden = !dir;
   if (dir) atLoadOutputs(dir);
+  if (dir && atFromPicked !== dir && atOutputs.dir === dir) f.from.value = atSteps.find((s) => s.agent !== "approval")?.agent === "planner" ? "" : (atOutputs.list[0]?.id ?? "");
   $("#at-fromx").hidden = !f.from.value;
   const cloud = atSteps.filter(isCloud);
   $("#at-cloud").hidden = !cloud.length;
@@ -2711,7 +2715,8 @@ $("#at-tpl").addEventListener("change", async () => {
   atTemplate();
 });
 $("#at-text").addEventListener("input", addTaskInfo);
-$("#at-fromx").addEventListener("click", () => { $("#at-from").value = ""; addTaskInfo(); });
+$("#at-fromx").addEventListener("click", () => { $("#at-from").value = ""; atFromPicked = $("#at-dir").value; addTaskInfo(); });
+$("#at-from").addEventListener("change", () => { atFromPicked = $("#at-dir").value; });   // before the form's change handler
 $("#at-cancel").addEventListener("click", () => $("#addtask").close());
 $("#at-files").addEventListener("change", (e) => { atAddFiles(e.target.files); e.target.value = ""; });
 $("#addtask").addEventListener("paste", (e) => { const fs = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith("image/")); if (fs.length) { e.preventDefault(); atAddFiles(fs); } });
