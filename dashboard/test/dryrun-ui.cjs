@@ -489,7 +489,8 @@ function startEnv() {
     const FD = path.join(env.code, 'files-demo');
     const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');   // 1x1, a real image
     const demo = { 'src/app.js': "console.log('files')\n", '.env': 'K=1', 'notes #2 é.md': 'hi', 'img/p.png': PNG,
-      'src/long.js': Array.from({ length: 400 }, (_, i) => `const line${i + 1} = ${i + 1};`).join('\n') + '\n' };
+      'src/long.js': Array.from({ length: 400 }, (_, i) => `const line${i + 1} = ${i + 1};`).join('\n') + '\n',
+      'src/multi.js': '/* one\ntwo\nthree */\nconst x = "a";\n', 'src/huge.js': `const big = "${'x'.repeat(310000)}";\n` };
     for (let i = 0; i < 300; i++) demo[`.tmp/shots/s${String(i).padStart(3, '0')}.png`] = PNG;
     for (const [rel, body] of Object.entries(demo)) { fs.mkdirSync(path.dirname(path.join(FD, rel)), { recursive: true }); fs.writeFileSync(path.join(FD, rel), body); }
     const fapi = async (route, q, headers = {}) => {
@@ -541,6 +542,19 @@ function startEnv() {
     expect('files: a folder of 300 files opens in under 1 s', `${await wide.locator('[data-ffile^=".tmp/shots/"]').count()} ${t300 < 1000}`, '300 true');
     await wide.click('[data-ffile=".tmp/shots/s000.png"]'); await wide.waitForSelector('#fview img.fimg', { timeout: 5000 }).catch(() => {});
     expect('files: an image shows inline', await wide.locator('#fview img.fimg').evaluate((i) => i.complete && i.naturalWidth > 0).catch(() => false), true);
+    // Syntax colouring (Task 6): coloured spans per line, a block comment coloured on every line, big files plain.
+    const openF = async (rel, sel) => { await wide.click(`[data-ffile="${rel}"]`); if (sel) await wide.waitForSelector(sel, { timeout: 8000 }).catch(() => {}); else await wide.waitForTimeout(2000); };
+    await openF('src/app.js', '#fview .ln .hljs-string');
+    expect('hljs: a string is coloured', await wide.locator('#fview .ln .hljs-string').count() >= 1, true);
+    await openF('src/long.js', '#fview .ln[data-n="1"] .hljs-keyword');
+    expect('hljs: line numbers stay and keywords are coloured', `${await wide.locator('#fview .ln').count()} ${await wide.locator('#fview .ln[data-n="1"] .hljs-keyword').count()}`, '400 1');
+    await openF('src/multi.js', '#fview .ln[data-n="3"] .hljs-comment');
+    expect('hljs: a block comment is coloured on every line', await wide.evaluate(() => [1, 2, 3, 4].map((n) => document.querySelectorAll(`#fview .ln[data-n="${n}"] .hljs-comment`).length).join(',')), '1,1,1,0');
+    expect('hljs: the comment text is intact', await wide.locator('#fview .ln[data-n="2"]').textContent(), 'two');
+    await openF('src/huge.js');
+    expect('hljs: a file over 300 KB stays plain', `${await wide.locator('#fview .ln').count()} ${await wide.locator('#fview [class*="hljs-"]').count()}`, '1 0');
+    await wide.click('[data-ffile="src/multi.js"]'); await wide.waitForTimeout(800);
+    await wide.screenshot({ path: path.join(OUT, 'files-hljs.png') });
     await wide.close();
 
     const ph = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
