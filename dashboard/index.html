@@ -322,6 +322,38 @@
     .layout.detail-open .side, .layout:not(.detail-open) .detail { display: none; }
   }
   .back { display: inline-flex; align-items: center; gap: 4px; margin: 10px 0 6px; padding: 6px 10px 6px 4px; border: 0; background: none; color: var(--brand-ink); font: 600 15px var(--f-ui); cursor: pointer; }
+  /* Files tab (plan 2026-12-16-plodder-files-tab): tree and file side by side; on a phone one at a time. */
+  .files { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 16px; align-items: start; margin-top: 14px; }
+  .ftree { position: sticky; top: calc(var(--hh, 61px) + 8px); max-height: calc(100vh - var(--hh, 61px) - 24px); overflow: auto; padding: 4px; }
+  .frow { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 30px; padding: 3px 8px 3px calc(8px + 14px * min(var(--d, 0), 8)); border: 0; border-radius: 6px;
+    background: none; color: var(--ink); font: 14px var(--f-ui); text-align: left; cursor: pointer; }
+  .frow:hover { background: var(--raised); }
+  .frow.on { background: var(--brand-soft); color: var(--brand-ink); }
+  .frow.note { color: var(--muted); cursor: default; font-size: 13px; }
+  .frow .chev { width: 12px; flex: none; color: var(--muted); transition: transform .12s; }
+  .frow.open .chev { transform: rotate(90deg); }
+  .frow.ffile .chev { visibility: hidden; }
+  .frow .fname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .frow .fsize { flex: none; color: var(--muted); font-size: 12px; }
+  .fview { min-width: 0; }
+  .fhead { position: sticky; top: var(--hh, 61px); z-index: 1; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 0; background: var(--bg); border-bottom: 1px solid var(--line); }
+  .fpath { min-width: 0; overflow-wrap: anywhere; font: 14px var(--f-mono); }
+  .fcrumb { border: 0; background: none; padding: 2px; color: var(--brand-ink); font: inherit; cursor: pointer; }
+  .fbtn { padding: 5px 10px; font-size: 13px; }
+  .fbtn.on { border-color: var(--brand); color: var(--brand-ink); }
+  .fback { display: none; }
+  .fcode { margin: 10px 0 0; padding: 10px 0; overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: 8px; font: 12.5px/1.5 var(--f-mono); tab-size: 4; }
+  .fcode .ln { display: block; position: relative; min-height: 1.5em; padding: 0 12px 0 calc(var(--gw, 3ch) + 22px); white-space: pre; }
+  .fcode.wrap .ln { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .fcode .ln::before { content: attr(data-n); position: absolute; left: 0; width: calc(var(--gw, 3ch) + 8px); text-align: right; color: var(--muted); user-select: none; }
+  .fimg { display: block; max-width: 100%; height: auto; margin-top: 12px; border-radius: 8px; background: repeating-conic-gradient(#ffffff10 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
+  @media (pointer: coarse) { .frow { min-height: 40px; } }
+  @media (max-width: 960px) {
+    .files { grid-template-columns: minmax(0, 1fr); margin-top: 10px; }
+    .ftree { position: static; max-height: none; overflow: visible; }
+    .files.has-file .ftree, .files:not(.has-file) .fview { display: none; }
+    .fback { display: inline-flex; align-items: center; border: 0; background: none; padding: 6px 8px 6px 0; color: var(--brand-ink); font: 600 15px var(--f-ui); cursor: pointer; }
+  }
   .phead { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
   .pacts { display: flex; align-items: center; gap: 8px; }
   .iconbtn { display: inline-grid; place-items: center; width: 34px; height: 34px; flex: none; padding: 0; border: 0; border-radius: 50%; background: var(--brand); color: #fff; cursor: pointer; }
@@ -727,6 +759,103 @@ function sessionList(g, now, fold = 6) {
 }
 /** Project page (plan 2026-12-12-plodder-project-page): every session in the project and its subfolders, all time,
  *  in tabs like a harness run's page. */
+// ---------------- Files tab (plan 2026-12-16-plodder-files-tab) ----------------
+// Read-only tree and file view of a project, owner only. The poll leaves the pane alone; opening a file adds a history
+// entry, so a phone's back gesture returns to the tree where it was. Every request can later carry a commit as `ref`.
+const filesState = {};
+let filesHashPath = null;   // the file the URL names ("" = none), applied when the pane draws
+const fst = (dir) => filesState[dir] ??= { open: new Set([""]), lists: {}, file: null, data: null, wrap: null, treeY: 0 };
+// The URL's file wins until the pane applies it: otherwise the refresh after a back gesture would write the old file back.
+const filesCur = () => filesHashPath !== null ? filesHashPath || null : $("#files") ? fst($("#files").dataset.dir).file : null;
+const fsize = (n) => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB` : `${(n / 1048576).toFixed(1)} MB`;
+const fq = (dir, rel) => `dir=${encodeURIComponent(dir)}&path=${encodeURIComponent(rel)}`;
+const fnarrow = () => innerWidth <= 960;
+const fwrap = (st) => st.wrap ?? fnarrow();
+function filesPane(dir) { return `<div id="files" class="files" data-dir="${esc(dir)}"><div id="ftree" class="ftree card"></div><div id="fview" class="fview"></div></div>`; }
+async function filesGet(u) {
+  try { const r = await fetch(u, { signal: AbortSignal.timeout(15000) }); return r.ok ? await r.json() : { error: r.status === 403 ? "Owner only" : r.status === 404 ? "Not found" : `Could not load (${r.status})` }; }
+  catch { return { error: "No connection to the PC" }; }
+}
+async function filesList(dir, rel) { const st = fst(dir); st.lists[rel] = { loading: true }; st.lists[rel] = await filesGet(`/api/files/list?${fq(dir, rel)}`); filesDraw(); }
+async function filesRead(dir, rel) { const st = fst(dir), d = await filesGet(`/api/files/read?${fq(dir, rel)}`); if (st.file === rel) { st.data = { ...d, path: rel }; filesDraw(); } }
+function filesRows(st, rel, depth) {
+  const l = st.lists[rel], row = (text) => `<div class="frow note" data-d="${depth}" style="--d:${depth}">${text}</div>`;
+  if (!l || l.loading) return row("Loading...");
+  if (l.error) return row(esc(l.error));
+  if (!l.entries.length) return row("Empty folder");
+  return l.entries.map((e) => {
+    const p = rel ? `${rel}/${e.name}` : e.name;
+    if (e.type === "dir") { const o = st.open.has(p); return `<button class="frow fdir ${o ? "open" : ""}" data-fdir="${esc(p)}" data-d="${depth}" style="--d:${depth}"><span class="chev">›</span><span class="fname">${esc(e.name)}</span></button>${o ? filesRows(st, p, depth + 1) : ""}`; }
+    return `<button class="frow ffile ${st.file === p ? "on" : ""}" data-ffile="${esc(p)}" data-d="${depth}" style="--d:${depth}"><span class="chev"></span><span class="fname">${esc(e.name)}</span><span class="fsize">${fsize(e.size)}</span></button>`;
+  }).join("") + (l.more ? row(`${l.more} more not shown`) : "");
+}
+function filesViewHtml(dir, st) {
+  if (!st.file) return `<p class="empty">Pick a file on the left.</p>`;
+  const segs = st.file.split("/"), name = segs.pop(), d = st.data ?? {};
+  const crumbs = segs.map((x, i) => `<button class="fcrumb" data-fcrumb="${esc(segs.slice(0, i + 1).join("/"))}">${esc(x)}</button>/`).join("");
+  const head = `<div class="fhead"><button class="fback" data-fback>‹ Files</button><div class="fpath">${crumbs}<b>${esc(name)}</b></div><span class="grow"></span>
+    ${d.size !== undefined ? `<span class="small muted">${fsize(d.size)}</span>` : ""}${d.kind === "text" ? `<button class="btn2 fbtn ${fwrap(st) ? "on" : ""}" data-fwrap aria-pressed="${fwrap(st)}">Wrap</button>` : ""}<button class="btn2 fbtn" data-fcopy>Copy path</button></div>`;
+  if (d.path !== st.file) return head + `<p class="empty">Loading...</p>`;
+  if (d.error) return head + `<p class="empty">${esc(d.error)}</p>`;
+  if (d.kind === "image") return head + `<img class="fimg" alt="${esc(name)}" src="/api/files/raw?${fq(dir, st.file)}">`;
+  if (d.kind === "binary") return head + `<p class="empty">Binary file, ${fsize(d.size)}</p>`;
+  const lines = (d.text ?? "").split("\n");
+  if (lines.length > 1 && lines.at(-1) === "") lines.pop();
+  return head + (d.truncated ? `<p class="small muted">Showing the first 1 MB of ${fsize(d.size)}</p>` : "")
+    + `<pre class="fcode ${fwrap(st) ? "wrap" : ""}" style="--gw:${String(lines.length).length}ch"><code>${lines.map((l, i) => `<span class="ln" data-n="${i + 1}">${esc(l.replace(/\r$/, ""))}</span>`).join("")}</code></pre>`;
+}
+/** Draws the pane from its state; the file view only when what it shows changed, so its scroll stays. */
+function filesDraw() {
+  const box = $("#files");
+  if (!box) return;
+  const dir = box.dataset.dir, st = fst(dir);
+  if (filesHashPath !== null) {
+    const was = st.file;
+    st.file = filesHashPath || null; filesHashPath = null;
+    if (st.file) { const s = st.file.split("/"); for (let i = 1; i < s.length; i++) st.open.add(s.slice(0, i).join("/")); }
+    if (fnarrow() && was && !st.file) requestAnimationFrame(() => scrollTo(0, st.treeY));
+  }
+  for (const rel of st.open) if (!st.lists[rel]) filesList(dir, rel);
+  if (st.data?.asking && st.data.asking !== st.file) st.data = null;
+  if (st.file && st.data?.path !== st.file && !st.data?.asking) { st.data = { asking: st.file }; filesRead(dir, st.file); }
+  box.classList.toggle("has-file", !!st.file);
+  document.documentElement.style.setProperty("--hh", `${$("header")?.offsetHeight ?? 61}px`);
+  const t = $("#ftree"), top = t.scrollTop;
+  t.innerHTML = filesRows(st, "", 0); t.scrollTop = top;
+  const v = $("#fview"), key = `${st.file}|${st.data?.path === st.file ? st.data.error ?? st.data.size : "loading"}|${fwrap(st)}`;
+  if (v.dataset.key !== key) { v.dataset.key = key; v.innerHTML = filesViewHtml(dir, st); }
+}
+function filesOpen(st, rel) {
+  if (fnarrow() && !st.file && rel) st.treeY = scrollY;
+  const back = fnarrow() && st.file && !rel;
+  st.file = rel;
+  if (rel) st.data = null;   // read again on every open: a chain may have changed it
+  filesDraw();
+  const h = hashOf();
+  if (h !== location.hash) history.pushState({ plodder: 1, files: 1 }, "", h);
+  if (fnarrow()) scrollTo(0, back ? st.treeY : 0);
+}
+// Capture phase: the page's own click handler must not treat these buttons as picks of a card.
+document.addEventListener("click", (e) => {
+  const box = $("#files");
+  if (!box || !box.contains(e.target)) return;
+  const st = fst(box.dataset.dir), b = e.target.closest("[data-fdir],[data-ffile],[data-fback],[data-fwrap],[data-fcopy],[data-fcrumb]");
+  if (!b) return;
+  e.stopPropagation();
+  if (b.dataset.fdir !== undefined) { const p = b.dataset.fdir; if (st.open.has(p)) st.open.delete(p); else { st.open.add(p); if (st.lists[p]?.error) delete st.lists[p]; } filesDraw(); }
+  else if (b.dataset.ffile !== undefined) filesOpen(st, b.dataset.ffile);
+  else if (b.dataset.fback !== undefined) { if (history.state?.files) history.back(); else filesOpen(st, null); }
+  else if (b.dataset.fwrap !== undefined) { st.wrap = !fwrap(st); filesDraw(); }
+  else if (b.dataset.fcopy !== undefined) {
+    const d = box.dataset.dir, w = d.includes("\\");
+    navigator.clipboard?.writeText(d + (w ? "\\" : "/") + (w ? st.file.replace(/\//g, "\\") : st.file)).then(() => { b.textContent = "Copied"; setTimeout(() => { b.textContent = "Copy path"; }, 1500); }, () => {});
+  } else if (b.dataset.fcrumb !== undefined) {
+    const p = b.dataset.fcrumb, s = p.split("/");
+    for (let i = 1; i <= s.length; i++) st.open.add(s.slice(0, i).join("/"));
+    if (fnarrow()) filesOpen(st, null); else filesDraw();
+    requestAnimationFrame(() => document.querySelector(`[data-fdir="${CSS.escape(p)}"]`)?.scrollIntoView({ block: "nearest" }));
+  }
+}, true);
 function projectHtml(dir) {
   const repo = repoOf(dir), r = repoTree().find((x) => x.key === repo.key), now = detailSess?.now ?? Date.now();
   const all = (detailSess?.groups ?? []).flatMap((g) => g.sessions).sort((a, b) => (Number(b.busy) - Number(a.busy)) || b.updated - a.updated);
@@ -754,9 +883,9 @@ function projectHtml(dir) {
   const ss = `<section><div class="small muted" style="margin-bottom:8px">Every OpenCode session in ${esc(repo.path)} and its subfolders, all time: working first, then newest.</div>${all.length ? sessionList(g, now, 25) : `<p class="empty">No OpenCode sessions in this project yet.</p>`}</section>`;
   const tk = `<section>${tasks.length ? tasks.map(qItem).join("") : `<p class="empty">No queue tasks for this project.</p>`}</section>`;
   const rn = `<section>${rr.map((run) => runItem(run, [])).join("")}</section>`;
-  const tabs = [["overview", "Overview", ""], ["sessions", "Sessions", `${all.length}${working ? " ●" : ""}`], ...(tasks.length ? [["tasks", "Tasks", String(tasks.length)]] : []), ...(rr.length ? [["runs", "Runs", String(rr.length)]] : [])];
+  const tabs = [["overview", "Overview", ""], ["sessions", "Sessions", `${all.length}${working ? " ●" : ""}`], ...(tasks.length ? [["tasks", "Tasks", String(tasks.length)]] : []), ...(rr.length ? [["runs", "Runs", String(rr.length)]] : []), ...(nowd?.queue?.canEdit ? [["files", "Files", ""]] : [])];
   const tab = tabs.some(([k]) => k === dtab) ? dtab : "overview";
-  const body = { overview: ov, sessions: ss, tasks: tk, runs: rn }[tab];
+  const body = tab === "files" ? filesPane(repo.path) : { overview: ov, sessions: ss, tasks: tk, runs: rn }[tab];
   return `<div class="crumb">Project</div>
     <div class="dhead"><h1 class="title">${esc(r?.label ?? repo.name)}</h1>${working ? pill("s-active", `${working} working`) : ""}<span class="grow"></span></div>
     <div class="small muted" style="margin:4px 0 10px">${esc(repo.path)}</div>
@@ -1885,11 +2014,11 @@ let nowd = null;
 let mobileDetail = false;   // narrow screens: true shows the chosen item's details, false the project list
 // Navigation lives in the URL (operator 2026-12-07): the browser's back button, a reload, and coming back from an
 // OpenCode session all return to the same page, item and tab.  #now  #queue  #stats  #projects  #projects/<item>/<tab>
-const hashOf = () => view !== "projects" ? "#" + view : mobileDetail && selected ? `#projects/${encodeURIComponent(selected)}/${dtab}` : "#projects";
+const hashOf = () => view !== "projects" ? "#" + view : mobileDetail && selected ? `#projects/${encodeURIComponent(selected)}/${dtab}${dtab === "files" && filesCur() ? "/" + encodeURIComponent(filesCur()) : ""}` : "#projects";
 function readHash() {
-  const [v, sel, tab] = location.hash.slice(1).split("/");
+  const [v, sel, tab, fp] = location.hash.slice(1).split("/");
   view = viewOf();
-  if (v === "projects" && sel) { selected = decodeURIComponent(sel); mobileDetail = true; if (tab) dtab = tab; }
+  if (v === "projects" && sel) { selected = decodeURIComponent(sel); mobileDetail = true; if (tab) dtab = tab; filesHashPath = tab === "files" ? decodeURIComponent(fp ?? "") : null; }
   else if (v === "projects") mobileDetail = false;
 }
 function syncHash() {
@@ -2521,10 +2650,18 @@ async function refresh() {
       return;
     }
     if (selected.startsWith("dir:")) {
+      // The Files tab is not repainted by the poll (a scroll or a selection would be lost): the project list is.
+      if (dtab === "files" && $("#files") && $("#files").dataset.dir === repoOf(selected.slice(4)).path && nowd?.queue?.canEdit) {
+        const side = $(".side"), sy = side?.scrollTop ?? 0;
+        if (side) { side.innerHTML = projectsHtml(); side.scrollTop = sy; }
+        if (filesHashPath !== null) filesDraw();
+        showMood(); ok(); return;
+      }
       await loadDetailSess(selected.slice(4), true);
       await loadFolderDetails({ sessions: (detailSess?.groups ?? []).flatMap((g) => g.sessions).sort((a, b) => (Number(b.busy) - Number(a.busy)) || b.updated - a.updated) });
       showMood();
       paint(`<div class="layout ${mobileDetail ? "detail-open" : ""}"><aside class="side" aria-label="Projects">${projectsHtml()}</aside><div class="detail"><button class="back" data-back>\u2039 Projects</button>${projectHtml(selected.slice(4))}</div></div>`);
+      filesDraw();
       ok();
       return;
     }
@@ -2780,7 +2917,7 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").cat
 
 refresh();
 // Every 15 s in the background (operator 2026-12-14); a tab switch or tap refreshes at once (plan 2026-12-14-dash-click-lag).
-const POLL_MS = 15000;
+const POLL_MS = Number(new URLSearchParams(location.search).get("poll")) || 15000;   // ?poll=<ms>: the UI dry run
 setInterval(refresh, POLL_MS);
 </script>
 </body>

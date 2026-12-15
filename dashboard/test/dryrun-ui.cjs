@@ -487,7 +487,7 @@ function startEnv() {
 
     // Files tab API (plan 2026-12-16-plodder-files-tab, Task 2): owner-only, read-only, hidden paths refused.
     const FD = path.join(env.code, 'files-demo');
-    const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');   // 1x1, a real image
     const demo = { 'src/app.js': "console.log('files')\n", '.env': 'K=1', 'notes #2 é.md': 'hi', 'img/p.png': PNG,
       'src/long.js': Array.from({ length: 400 }, (_, i) => `const line${i + 1} = ${i + 1};`).join('\n') + '\n' };
     for (let i = 0; i < 300; i++) demo[`.tmp/shots/s${String(i).padStart(3, '0')}.png`] = PNG;
@@ -508,6 +508,58 @@ function startEnv() {
     expect('files: raw refuses a text file', (await fapi('raw', { path: 'src/app.js' })).status, 404);
     expect('files: another tailnet user is refused', (await fapi('list', { path: '' }, { 'tailscale-user-login': 'someone@else.example' })).status, 403);
     expect('files: a folder outside the roots is not found', (await (await fetch(`${DASH}/api/files/list?dir=${encodeURIComponent(env.tmp)}&path=`)).status), 404);
+
+    // Files tab UI (Task 3): two columns wide, one at a time on a phone, not repainted by the poll.
+    const fhash = (rel = '', q = '') => `${DASH}/${q}#projects/${encodeURIComponent('dir:' + FD)}/files${rel ? '/' + encodeURIComponent(rel) : ''}`;
+    const topNames = (pg) => pg.locator('#ftree .frow[data-d="0"] .fname').allTextContents();
+    const shown = (pg, sel) => pg.locator(sel).first().isVisible().catch(() => false);
+    const wide = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    wide.on('pageerror', (e) => errs.push('files wide: ' + e.message));
+    await wide.goto(fhash('', '?poll=1000')); await wide.waitForSelector('#ftree .frow', { timeout: 10000 }).catch(() => {});
+    expect('files: the tab shows for this PC', await wide.locator('.dtabs [data-dtab="files"]').count(), 1);
+    expect('files: the tree lists the top level', (await topNames(wide)).join(','), '.tmp,img,src,notes #2 é.md');
+    await wide.click('[data-fdir="src"]'); await wide.click('[data-ffile="src/app.js"]');
+    await wide.waitForSelector('#fview .ln', { timeout: 5000 }).catch(() => {});
+    expect('files: wide shows tree and file side by side', `${await shown(wide, '#ftree')} ${await shown(wide, '#fview .fcode')}`, 'true true');
+    expect('files: line 1 is numbered', `${await wide.locator('#fview .ln').first().getAttribute('data-n')}|${await wide.locator('#fview .ln').first().textContent()}`, "1|console.log('files')");
+    await wide.click('[data-ffile="src/long.js"]'); await wide.waitForSelector('#fview .ln[data-n="400"]', { timeout: 5000 }).catch(() => {});
+    await wide.evaluate(() => { document.querySelector('#fview .ln[data-n="200"]').scrollIntoView(); document.querySelector('#fview .fcode').__kept = 1; });
+    const y0 = await wide.evaluate(() => scrollY);
+    await wide.waitForTimeout(3500);   // three polls at ?poll=1000
+    expect('files: scroll survives a refresh and the file is not repainted', `${await wide.evaluate(() => scrollY) === y0 && y0 > 0} ${await wide.evaluate(() => document.querySelector('#fview .fcode')?.__kept === 1)}`, 'true true');
+    await wide.screenshot({ path: path.join(OUT, 'files-wide.png') });
+    const t0 = Date.now();
+    await wide.click('[data-fdir=".tmp"]'); await wide.click('[data-fdir=".tmp/shots"]');
+    await wide.waitForSelector('[data-ffile=".tmp/shots/s299.png"]', { timeout: 5000 }).catch(() => {});
+    const t300 = Date.now() - t0;
+    expect('files: a folder of 300 files opens in under 1 s', `${await wide.locator('[data-ffile^=".tmp/shots/"]').count()} ${t300 < 1000}`, '300 true');
+    await wide.click('[data-ffile=".tmp/shots/s000.png"]'); await wide.waitForSelector('#fview img.fimg', { timeout: 5000 }).catch(() => {});
+    expect('files: an image shows inline', await wide.locator('#fview img.fimg').evaluate((i) => i.complete && i.naturalWidth > 0).catch(() => false), true);
+    await wide.close();
+
+    const ph = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    ph.on('pageerror', (e) => errs.push('files phone: ' + e.message));
+    await ph.goto(fhash()); await ph.waitForSelector('#ftree .frow', { timeout: 10000 }).catch(() => {});
+    const noSideways = () => ph.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+    expect('files: phone shows the tree alone', `${await shown(ph, '#ftree .frow')} ${await shown(ph, '#fview')} ${await noSideways()}`, 'true false true');
+    expect('files: phone rows are at least 40 px', await ph.locator('#ftree .frow').first().evaluate((r) => r.getBoundingClientRect().height >= 40), true);
+    await ph.tap('[data-ffile="notes #2 é.md"]'); await ph.waitForSelector('#fview .ln', { timeout: 5000 }).catch(() => {});
+    expect('files: phone opens the file alone with a back button', `${await shown(ph, '#ftree')} ${await shown(ph, '#fview .fback')} ${await noSideways()}`, 'false true true');
+    expect('files: the hash round-trips the name', await ph.evaluate(() => decodeURIComponent(location.hash.split('/')[3] ?? '')), 'notes #2 é.md');
+    await ph.reload(); await ph.waitForSelector('#fview .ln', { timeout: 10000 }).catch(() => {});
+    expect('files: a reload reopens the file', await ph.locator('#fview .ln').first().textContent().catch(() => ''), 'hi');
+    await ph.screenshot({ path: path.join(OUT, 'files-phone-file.png') });
+    await ph.goBack(); await ph.waitForTimeout(1500);
+    expect('files: back returns to the tree', `${await shown(ph, '#ftree .frow')} ${await shown(ph, '#fview')}`, 'true false');
+    await ph.screenshot({ path: path.join(OUT, 'files-phone-tree.png') });
+    await ph.close();
+
+    const guest = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    await guest.route('**/api/now', async (route) => { const r = await route.fetch(); const j = await r.json(); j.queue.canEdit = false; await route.fulfill({ response: r, json: j }); });
+    await guest.route('**/api/queue', async (route) => { const r = await route.fetch(); const j = await r.json(); j.canEdit = false; await route.fulfill({ response: r, json: j }); });
+    await guest.goto(fhash()); await guest.waitForTimeout(3000);
+    expect('files: no tab and no tree without edit rights', `${await guest.locator('[data-dtab="files"]').count()} ${await guest.locator('#files').count()}`, '0 0');
+    await guest.close();
 
     const trace = path.join(env.calls, 'trace.jsonl');
     expect('nothing read opencode.json', fs.existsSync(trace) ? fs.readFileSync(trace, 'utf8').trim() : '', '');
