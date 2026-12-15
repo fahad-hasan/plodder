@@ -175,6 +175,8 @@
   .sess { border-top: 1px solid var(--line, rgba(127,127,127,.2)); margin-top: 8px; padding-top: 8px; }
   .sess.on { border-left: 3px solid var(--run); padding-left: 8px; }
   .clamp1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .schips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+  .snow { margin-top: 2px; }
   .step summary { cursor: pointer; color: var(--muted); font-size: 12px; }
   .step pre { white-space: pre-wrap; word-break: break-word; font-size: 12px; background: var(--bg); padding: 6px 8px; border-radius: 8px; margin: 4px 0 0; max-height: 220px; overflow: auto; }
   .legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--muted); margin-top: 8px; }
@@ -838,9 +840,15 @@ function sessItem(x, runKey) {
   // Inside a run card a session row opens the run on its Sessions tab, so the card has one meaning when clicked
   // (operator 2026-12-09: the clicks overlapped); a session on its own opens its own page.
   const target = runKey ? `data-sel="${esc(runKey)}" data-open-tab="sessions" title="Open the run's sessions"` : `data-sel="sess:${esc(x.id)}"`;
+  // Line 1: "Step N · Role" for a chain step (else the title) and the time or a live dot; line 2: the agent (only when
+  // line 1 does not name the role), models and cost; "now:" on one line with the full text on hover
+  // (plan 2026-12-15-dashboard-cleanup part 2).
+  const step = stepLabel(x.title), doing = x.live?.doing ?? "working";
+  const chips = `${step ? "" : `<span class="ikind" title="${x.harness ? "started by a harness run" : "started by hand"}">${esc(x.agent || "session")}</span>`}${modelChips(x.models)}${costChip(x.cloud)}`;
   return `<div class="item ${selected === "sess:" + x.id ? "sel" : ""} ${x.busy ? "on" : ""}" ${target} role="button" tabindex="0">
-    <div class="row"><span class="ikind" title="${x.harness ? "started by a harness run" : "started by hand"}">${esc(x.agent || "session")}</span>${modelChips(x.models)}${costChip(x.cloud)}<span class="grow clamp1">${esc(cleanTitle(x.title))}</span>${x.busy ? `<span class="dot live" title="working"></span>` : `<span class="small muted mono">${clock(x.updated)}</span>`}</div>
-    ${x.busy ? `<div class="small clamp2" style="margin-top:2px">now: <b>${esc(x.live?.doing ?? "working")}</b></div>` : ""}
+    <div class="row nowrap"><b class="grow clamp1" title="${esc(cleanTitle(x.title))}">${esc(step ?? cleanTitle(x.title))}</b>${x.busy ? `<span class="dot live" title="working"></span>` : `<span class="small muted mono">${clock(x.updated)}</span>`}</div>
+    ${chips ? `<div class="schips">${chips}</div>` : ""}
+    ${x.busy ? `<div class="small clamp1 snow" title="${esc(doing)}">now: <b>${esc(doing)}</b></div>` : ""}
   </div>`;
 }
 function projectsHtml() {
@@ -1863,6 +1871,8 @@ const ICON = {
 const pill = (cls, word) => `<span class="chip ${cls}">${esc(word)}</span>`;
 const statCell = (k, v, sub = "") => `<div class="sc"><div class="sk">${esc(k)}</div><div class="sv">${esc(v)}</div><div class="ss">${esc(sub)}</div></div>`;
 const cleanTitle = (t) => String(t || "(untitled)").replace(/^harness: /, "").replace(/^queue: /, "");
+// "harness: chain mxoi50g2zjgc step 4 Coder (local, effort high" -> "Step 4 · Coder"; null when not a chain step.
+const stepLabel = (t) => { const m = cleanTitle(t).match(/^chain \S+ step (\d+) ([^(|]+?)\s*(?:[(|]|$)/); return m ? `Step ${m[1]} · ${m[2]}` : null; };
 const shortTitle = (t, n = 80) => { const s = String(t || "").split(/\n|(?<=[.!?])\s/)[0].trim(); return s.length > n ? s.slice(0, s.lastIndexOf(" ", n - 1) > 20 ? s.lastIndexOf(" ", n - 1) : n - 1) + "…" : s; };
 const fmtDate = (t) => new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).replace(",", " ·");
 const fmtWhen = (t) => (Date.now() - t < 20 * 3600e3 ? clock(t) : fmtDate(t));
