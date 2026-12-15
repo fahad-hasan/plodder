@@ -220,8 +220,58 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
       ? "A Visual Review follows this step and compares screenshots with the reference images. Before you finish, save fresh screenshots of the product showing the same kind of views as the references, and list their paths in your report."
       : "";
   };
+  // ---- operator requests newer than the plan of record (plan 2026-12-15-judge-carried-request) ----
+  // A plan this chain did not make (borrowed from the project, or carried forward) can be older than later requests:
+  // mxoexgjevlgo judged a raid retune against the older balance plan and its Coder reverted it. Every step therefore
+  // gets the requests of the chains its input came from (up to 5 hops) and of the chains that finished work after the
+  // plan and before this chain, oldest first, marked as winning over the plan.
+  const chainsDir = join(dir, ".harness", "chains");
+  const chainOfPath = (p?: string): string | undefined => {
+    if (!p) return undefined;
+    const rel = relative(chainsDir, resolve(p)), t = rel.split(/[\\/]/)[0];
+    return t && rel !== t && !rel.startsWith("..") && t !== chain.task ? t : undefined;
+  };
+  const chainJson = (t: string) => { try { return readJson(join(chainsDir, t, "chain.json")); } catch { return undefined; } };
+  const mtime = (f: string) => { try { return statSync(f).mtimeMs; } catch { return 0; } };
+  // Worked out again when the plan of record changes: a Planner step in this chain makes it the chain's own.
+  let newerMemo: { plan?: string; list: { task: string; text: string }[] } | undefined;
+  const newerRequests = (): { task: string; text: string }[] => {
+    if (newerMemo && newerMemo.plan === st.planOfRecord) return newerMemo.list;
+    newerMemo = { plan: st.planOfRecord, list: findNewer() };
+    return newerMemo.list;
+  };
+  const findNewer = (): { task: string; text: string }[] => {
+    const p = st.planOfRecord;
+    if (p && resolve(p).startsWith(resolve(cdir) + sep)) return [];   // this chain's own Planner made the plan
+    const picked = new Map<string, number>();
+    for (let t = chainOfPath(chain.input), k = 0; t && k < 5 && !picked.has(t); k++) {
+      const cj = chainJson(t);
+      if (!cj) break;
+      picked.set(t, mtime(join(chainsDir, t, "chain.json")));
+      t = chainOfPath(cj.input);
+    }
+    if (p && existsSync(p) && existsSync(chainsDir)) {
+      const since = mtime(p), until = mtime(file);
+      for (const n of readdirSync(chainsDir)) {
+        if (n === chain.task || picked.has(n)) continue;
+        const ms = mtime(join(chainsDir, n, "chain.json"));
+        if (!ms || ms <= since || ms >= until) continue;
+        try { if (!readJson(join(chainsDir, n, "state.json")).steps?.some((x: any) => x?.status === "done")) continue; } catch { continue; }
+        picked.set(n, ms);
+      }
+    }
+    return [...picked].sort((a, b) => a[1] - b[1]).slice(-6)
+      .map(([task]) => ({ task, text: String(chainJson(task)?.request ?? "").trim() })).filter((x) => x.text);
+  };
+  const newerText = () => {
+    const list = newerRequests();
+    if (!list.length) return "";
+    const from = chainOfPath(chain.input), cut = (t: string) => (t.length > 4000 ? `${t.slice(0, 4000)} [...]` : t);
+    return `Operator requests newer than the plan of record (oldest first). Where one differs from the plan, the request wins and its changes are intended: do not undo them to match the plan.\n\n${list
+      .map((r) => `Chain ${r.task}${r.task === from ? " (the input came from this chain)" : ""}:\n${cut(r.text)}`).join("\n\n")}`;
+  };
   const stepInput = (i: number) => [
-    requestText(), blocksText(inputBlocks(i)), st.planOfRecord ? `Plan of record: ${st.planOfRecord}` : "", noteText(i), imagesText(), shotsText(i),
+    requestText(), blocksText(inputBlocks(i)), newerText(), st.planOfRecord ? `Plan of record: ${st.planOfRecord}` : "", noteText(i), imagesText(), shotsText(i),
   ].filter(Boolean).join("\n\n");
   const earlierFindings = (i: number) => {
     const b = reviewsBefore(i).flatMap(blockOf);
@@ -351,7 +401,7 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     const pj = planJsonFor(judgePlan());
     const requirements = pj ? readJson(pj).requirements : undefined;
     const request = opFindings ? "(none given: judge the product against what it is plainly for)" : chain.request;
-    return [judgePrompt({ requirements, request }), opFindings ? requestText() : "", `PROJECT: ${dir}`, earlierFindings(i), noteText(i), imagesText()].filter(Boolean).join("\n\n");
+    return [judgePrompt({ requirements, request }), opFindings ? requestText() : "", newerText(), `PROJECT: ${dir}`, earlierFindings(i), noteText(i), imagesText()].filter(Boolean).join("\n\n");
   }
 
   /** The cloud Judge reads code only: judge_pack.ps1 packs the spec, the builder's notes, the test run and the source,
@@ -362,7 +412,10 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     // The request is the spec, unless the chain opens with this review: then it is the operator's findings, sent as such.
     let reqF: string | undefined;
     if (!opFindings) { reqF = join(cdir, "request.md"); writeFileSync(reqF, chain.request); }
-    const spec = [judgePlan(), reqF].filter((p): p is string => !!p);
+    // Newer requests go first: they win over the plan (plan 2026-12-15-judge-carried-request).
+    let newerF: string | undefined;
+    if (newerRequests().length) { newerF = join(cdir, "newer-requests.md"); writeFileSync(newerF, newerText()); }
+    const spec = [newerF, judgePlan(), reqF].filter((p): p is string => !!p);
     let notesF: string | undefined;
     if (input.length && !reviewsBefore(i).length) {
       notesF = join(cdir, `${n}-judge.notes.md`);
@@ -376,7 +429,7 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     if (!existsSync(packF)) throw new Error("judge_pack.ps1 wrote no pack");
     return [
       `Judge this build. The pack below holds the spec (${opFindings ? "the plan of record, if there is one" : "the request and the plan of record"}), the builder's notes, the project's test run and every project file.`,
-      opFindings ? requestText() : "", earlierFindings(i), noteText(i), imagesText(), `PACK:\n${readText(packF)}`,
+      opFindings ? requestText() : "", newerText(), earlierFindings(i), noteText(i), imagesText(), `PACK:\n${readText(packF)}`,
     ].filter(Boolean).join("\n\n");
   }
 

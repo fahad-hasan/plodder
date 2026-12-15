@@ -1,5 +1,5 @@
 import { describe, expect, test, beforeEach, afterEach } from "bun:test";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, utimesSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { runChain, type ChainFile, type ChainState } from "../src/chain";
@@ -711,6 +711,96 @@ describe("runChain", () => {
     const b = new FakeBackend(root, ({ agent }) => (agent.startsWith("judge") ? "NOTES\nnone" : "Fixed."));
     await runChain(f, deps(b));
     expect(b.prompts("judge-local")[0].text).toContain("- R1 (must): Shadows everywhere.");
+  });
+
+  // plan 2026-12-15-judge-carried-request: a plan this chain did not make can be older than the operator's later
+  // requests (mxoexgjevlgo judged a raid retune against the older balance plan and its Coder reverted it).
+  const T0 = Date.parse("2026-12-15T06:00:00Z") / 1000;   // seconds, for utimesSync
+  const at = (p: string, minutes: number) => utimesSync(join(root, p), T0 + minutes * 60, T0 + minutes * 60);
+  /** A finished (or failed) earlier chain t<n>, its chain.json stamped `minutes` after T0. Returns its Coder output. */
+  const pastChain = (task: string, request: string, minutes: number, o: { done?: boolean; input?: string } = {}) => {
+    put(root, `.harness/chains/${task}/chain.json`, JSON.stringify({ task, dir: root, request, images: [], steps: [coder], ...(o.input ? { input: o.input } : {}) }));
+    put(root, `.harness/chains/${task}/state.json`, JSON.stringify({ step: 1, steps: [{ status: o.done === false ? "failed" : "done", sessions: [] }] }));
+    put(root, `.harness/chains/${task}/1-coder.md`, `Done: ${request}`);
+    at(`.harness/chains/${task}/chain.json`, minutes);
+    return join(root, `.harness/chains/${task}/1-coder.md`);
+  };
+  /** The old project plan at T0 + 0, a later retune chain at +10, and this chain at +20. */
+  const history = () => {
+    projectPlan(); at(".harness/runs/run-5/plan.md", 0);
+    return pastChain("t0", "Retune the raids: waveSizes [4, 6, 8].", 10);
+  };
+  const run = async (steps: Step[], over: Partial<ChainFile>, reply: (agent: string) => string) => {
+    const f = chainFile(steps, over); at(".harness/chains/t1/chain.json", 20);
+    const b = new FakeBackend(root, ({ agent }) => reply(agent));
+    await runChain(f, deps(b));
+    return { f, b };
+  };
+  const judgeReply = (agent: string) => (agent.startsWith("judge") ? "NOTES\n- [major] seen: something" : "Fixed.");
+  const NEWER = "Operator requests newer than the plan of record";
+
+  test("1. a judge checking another chain's output gets that chain's request as newer than the plan, and so does its Coder", async () => {
+    const input = history();
+    const { b } = await run([{ agent: "judge", model: "local" }, coder], { request: "Check the last round's config changes.", input }, judgeReply);
+    for (const who of ["judge-local", "coder-local"]) {
+      const t = b.prompts(who)[0].text!;
+      expect(t).toContain(`${NEWER} (oldest first). Where one differs from the plan, the request wins`);
+      expect(t).toContain("Chain t0 (the input came from this chain):\nRetune the raids: waveSizes [4, 6, 8].");
+    }
+  });
+  test("1b. a cloud judge packs the newer requests first in the spec", async () => {
+    const input = history();
+    onSpawn = (argv) => { const m = argv.join(" ").match(/-Out '([^']+)'/); if (m) writeFileSync(m[1], "PACK"); return 0; };
+    const { f, b } = await run([{ agent: "judge", model: "minimax" }, coder], { request: "Check the last round's config changes.", input }, (a) => (a.startsWith("judge") ? "NOTES\nnone" : "Fixed."));
+    expect(spawns.find((a) => a.join(" ").includes("judge_pack.ps1"))!.join(" ")).toMatch(/-Spec @\('[^']*newer-requests\.md'/);
+    expect(readFileSync(join(dirname(f), "newer-requests.md"), "utf8")).toContain("Retune the raids: waveSizes [4, 6, 8].");
+    expect(b.prompts("judge-minimax")[0].text).toContain(NEWER);
+  });
+  test("2. a judge opening a chain with no input still sees requests made after the borrowed plan", async () => {
+    history();
+    const { b } = await run([{ agent: "judge", model: "local" }, coder], { request: "The raids feel off." }, judgeReply);
+    const j = b.prompts("judge-local")[0].text!;
+    expect(j).toContain("- R1 (must): Shadows everywhere.");          // the borrowed plan is still there
+    expect(j).toContain("Chain t0:\nRetune the raids: waveSizes [4, 6, 8].");
+  });
+  test("3. a plain Coder chain pointed at a borrowed plan also gets the newer requests", async () => {
+    history();
+    const { b } = await run([coder], { request: "Make the boss a bit bigger." }, () => "Done.");
+    const t = b.prompts("coder-local")[0].text!;
+    expect(t).toContain("Plan of record:");
+    expect(t).toContain("Chain t0:\nRetune the raids: waveSizes [4, 6, 8].");
+  });
+  test("4. two hops: a check of a check still reaches the original request", async () => {
+    projectPlan(); at(".harness/runs/run-5/plan.md", 30);                // a plan newer than both earlier chains
+    const c0 = pastChain("t7", "Retune the raids: waveSizes [4, 6, 8].", 5);
+    const c1 = pastChain("t8", "Check it.", 8, { input: c0 });
+    const { b } = await run([{ agent: "judge", model: "local" }, coder], { request: "Check that check.", input: c1 }, judgeReply);
+    const j = b.prompts("judge-local")[0].text!;
+    expect(j).toContain("Chain t7:\nRetune the raids");
+    expect(j).toContain("Chain t8 (the input came from this chain):\nCheck it.");
+  });
+  test("5. chains from before the plan, failed chains and later chains are left out", async () => {
+    history();
+    pastChain("t2", "Old request before the plan.", -5);
+    pastChain("t3", "A chain that failed.", 12, { done: false });
+    pastChain("t4", "Queued after this chain.", 25);
+    const { b } = await run([coder], { request: "Small fix." }, () => "Done.");
+    const t = b.prompts("coder-local")[0].text!;
+    expect(t).toContain("Chain t0:");
+    for (const x of ["t2", "t3", "t4"]) expect(t).not.toContain(`Chain ${x}`);
+  });
+  test("6. a chain whose own Planner made the plan gets no newer requests", async () => {
+    history();
+    onSpawn = fakePlanner;
+    const f = chainFile([{ agent: "planner", model: "opus" }, coder]); at(".harness/chains/t1/chain.json", 20);
+    const b = new FakeBackend(root, () => "Built.");
+    await runChain(f, deps(b));
+    expect(b.prompts("coder-local")[0].text).not.toContain(NEWER);
+  });
+  test("7. an input that is not a chain's output adds nothing on its own", async () => {
+    put(root, "notes/bugs.md", "The score never resets.");
+    const { b } = await run([coder], { input: join(root, "notes/bugs.md") }, () => "Done.");
+    expect(b.prompts("coder-local")[0].text).not.toContain(NEWER);
   });
 
   test("turns.jsonl records token counts; no temp files left behind", async () => {
