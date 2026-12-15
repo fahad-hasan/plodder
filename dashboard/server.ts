@@ -13,6 +13,7 @@ import { basename, dirname, join } from "node:path";
 import { createResolver, strataSlot, strataTimings } from "./modelserver";
 import { chainCost, chainSessionIds, transpileTs } from "./chaincost";
 import { createProject } from "./newproject";
+import { listDir, parseRef, projectDir, rawImage, readText } from "./files";
 import { DownWatch, taskNotes, type Note, type TaskSnap } from "./notify";
 import { newVapidKeys, sendPush, validSub, type PushSub, type VapidKeys } from "./webpush";
 
@@ -952,6 +953,23 @@ Bun.serve({
       const out: string[] = [];
       for (const root of cfg.roots) { try { for (const n of readdirSync(root, { withFileTypes: true })) if (n.isDirectory() && !n.name.startsWith(".")) out.push(join(root, n.name).replace(/\//g, "\\")); } catch { /* missing root */ } }
       return json(out.sort((a, b) => a.localeCompare(b)));
+    }
+    if (url.pathname.startsWith("/api/files/")) {
+      // The Files tab (plan 2026-12-16-plodder-files-tab): read-only and owner-only, a project below the roots, hidden
+      // paths refused. ref is the working tree only for now; a commit id comes later with the same answers.
+      if (!who(req).canEdit) return json({ error: "owner only" }, 403);
+      const ref = parseRef(url.searchParams.get("ref"));
+      if (!ref) return json({ error: "only the working tree for now" }, 400);
+      const proj = projectDir(cfg.roots, url.searchParams.get("dir") ?? ""), rel = url.searchParams.get("path") ?? "";
+      const route = url.pathname.slice("/api/files/".length);
+      if (proj && route === "list") { const r = listDir(proj, rel); if (r) return json(r); }
+      if (proj && route === "read") { const r = readText(proj, rel); if (r) return json(r); }
+      if (proj && route === "raw") {
+        const r = rawImage(proj, rel);
+        if (r) return new Response(Bun.file(r.file), { headers: { "content-type": r.type, "cache-control": "no-cache", "x-content-type-options": "nosniff",
+          "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'" } });
+      }
+      return json({ error: "not found" }, 404);
     }
     if (url.pathname === "/api/runs") {
       const out = [], label = names(), busy = await busyDirs();

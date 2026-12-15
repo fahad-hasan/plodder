@@ -485,6 +485,30 @@ function startEnv() {
     console.log('notifier log:', slog.split('\n').filter((l) => l.startsWith('notify:')).join(' / ') || '(none)');
     expect('notifier announced a step or a chain end', /notify: .*(done|failed|stopped)/.test(slog), true);
 
+    // Files tab API (plan 2026-12-16-plodder-files-tab, Task 2): owner-only, read-only, hidden paths refused.
+    const FD = path.join(env.code, 'files-demo');
+    const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const demo = { 'src/app.js': "console.log('files')\n", '.env': 'K=1', 'notes #2 é.md': 'hi', 'img/p.png': PNG,
+      'src/long.js': Array.from({ length: 400 }, (_, i) => `const line${i + 1} = ${i + 1};`).join('\n') + '\n' };
+    for (let i = 0; i < 300; i++) demo[`.tmp/shots/s${String(i).padStart(3, '0')}.png`] = PNG;
+    for (const [rel, body] of Object.entries(demo)) { fs.mkdirSync(path.dirname(path.join(FD, rel)), { recursive: true }); fs.writeFileSync(path.join(FD, rel), body); }
+    const fapi = async (route, q, headers = {}) => {
+      const r = await fetch(`${DASH}/api/files/${route}?${new URLSearchParams({ dir: FD, ...q })}`, { headers });
+      const type = r.headers.get('content-type') ?? '';
+      return { status: r.status, type, nosniff: r.headers.get('x-content-type-options'), body: type.includes('json') ? await r.json() : null };
+    };
+    const flist = await fapi('list', { path: '' });
+    expect('files: the list shows src, img and the odd name, not .env', `${flist.status} ${flist.body?.entries?.map((e) => e.name).join(',')}`, '200 .tmp,img,src,notes #2 é.md');
+    expect('files: read a text file', (await fapi('read', { path: 'src/app.js' })).body?.text, "console.log('files')\n");
+    expect('files: .env is not found', (await fapi('read', { path: '.env' })).status, 404);
+    expect('files: climbing out is not found', (await fapi('read', { path: '../..' })).status, 404);
+    expect('files: a commit ref is not supported yet', (await fapi('list', { path: '', ref: 'abc123' })).status, 400);
+    const fraw = await fapi('raw', { path: 'img/p.png' });
+    expect('files: raw image', `${fraw.status} ${fraw.type} ${fraw.nosniff}`, '200 image/png nosniff');
+    expect('files: raw refuses a text file', (await fapi('raw', { path: 'src/app.js' })).status, 404);
+    expect('files: another tailnet user is refused', (await fapi('list', { path: '' }, { 'tailscale-user-login': 'someone@else.example' })).status, 403);
+    expect('files: a folder outside the roots is not found', (await (await fetch(`${DASH}/api/files/list?dir=${encodeURIComponent(env.tmp)}&path=`)).status), 404);
+
     const trace = path.join(env.calls, 'trace.jsonl');
     expect('nothing read opencode.json', fs.existsSync(trace) ? fs.readFileSync(trace, 'utf8').trim() : '', '');
     expect('page errors', errs.join(' | ') || 'none', 'none');
