@@ -395,6 +395,18 @@ function startEnv() {
     expect('prompt chart: the lone point is drawn', pc.dots, 1);
     expect('prompt chart: note names no fixed speed', /1,000/.test(pc.note), false);
 
+    // A section drawn open by default (a session's only prompt) stays closed once closed, across the live repaint
+    // (operator 2026-12-15: "cant collapse this once expanded"); one opened by hand stays open.
+    const dk = await p.evaluate(() => {
+      const html = '<details data-key="pr-x-0" open><summary>First prompt</summary><pre>a</pre></details><details data-key="sys-x"><summary>Agent instructions</summary><pre>b</pre></details>';
+      paint(html);
+      document.querySelector('[data-key="pr-x-0"]').open = false;
+      document.querySelector('[data-key="sys-x"]').open = true;
+      paint(html);
+      return `${document.querySelector('[data-key="pr-x-0"]').open} ${document.querySelector('[data-key="sys-x"]').open}`;
+    });
+    expect('details: a closed default-open section stays closed, an opened one stays open', dk, 'false true');
+
     // Notifications (plan 2026-12-14-plodder-notifications): the bell, device sign-up rules, the tap link, the notifier.
     await p.goto(`${DASH}/#queue`); await p.waitForTimeout(1500);
     expect('bell in the header', await p.locator('#bell').isVisible(), true);

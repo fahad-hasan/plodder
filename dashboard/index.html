@@ -1672,6 +1672,8 @@ function paint(h) {
   if (a && $("#main").contains(a) && (a.tagName === "TEXTAREA" || (a.tagName === "INPUT" && a.type === "text"))) return;
   const keyOf = (x) => x.dataset.key ?? x.closest(".step")?.querySelector("time")?.textContent + x.closest(".card")?.querySelector(".tid")?.textContent;
   const openDetails = new Set([...document.querySelectorAll("details[open]")].map(keyOf));
+  // A closed section stays closed too, even one drawn open by default (a session's only prompt): operator 2026-12-15.
+  const closedDetails = new Set([...document.querySelectorAll("details[data-key]:not([open])")].map(keyOf));
   const y = window.scrollY, sy = $(".side")?.scrollTop ?? 0;
   // Boxes scrolled inside the page (a long prompt, a log) keep their place: found again by their position in the tree.
   const main = $("#main"), pathOf = (el) => { const p = []; for (let x = el; x !== main; x = x.parentElement) p.unshift([...x.parentElement.children].indexOf(x)); return p; };
@@ -1683,7 +1685,7 @@ function paint(h) {
     if (el && el.tagName === s.tag) { el.scrollTop = s.top; el.scrollLeft = s.left; }
   }
   if ($(".side")) $(".side").scrollTop = sy;
-  document.querySelectorAll("details").forEach((x) => { if (openDetails.has(keyOf(x))) x.open = true; });
+  document.querySelectorAll("details").forEach((x) => { if (openDetails.has(keyOf(x))) x.open = true; else if (closedDetails.has(keyOf(x))) x.open = false; });
   window.scrollTo(0, y);
   $("#live").textContent = "";
 }
