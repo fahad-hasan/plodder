@@ -2651,7 +2651,9 @@ async function refresh() {
     }
     if (selected.startsWith("dir:")) {
       // The Files tab is not repainted by the poll (a scroll or a selection would be lost): the project list is.
-      if (dtab === "files" && $("#files") && $("#files").dataset.dir === repoOf(selected.slice(4)).path && nowd?.queue?.canEdit) {
+      // Only while the page shows the same thing: on a phone, going back to the list (or opening the item) flips detail-open.
+      if (dtab === "files" && $("#files") && $("#files").dataset.dir === repoOf(selected.slice(4)).path && nowd?.queue?.canEdit
+        && $(".layout")?.classList.contains("detail-open") === mobileDetail) {
         const side = $(".side"), sy = side?.scrollTop ?? 0;
         if (side) { side.innerHTML = projectsHtml(); side.scrollTop = sy; }
         if (filesHashPath !== null) filesDraw();

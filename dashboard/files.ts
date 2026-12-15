@@ -24,9 +24,13 @@ export function parseRef(ref: string | null): Ref | null {
 
 const segments = (rel: string) => rel.replace(/\\/g, "/").split("/").filter(Boolean);
 
-/** True when any segment of the path is one the Files tab never shows. */
+/** True when any segment of the path is one the Files tab never shows, in any case. A segment with a `:` (a Windows
+ *  stream) or ending in a dot or a space (Windows drops those, so `service.json.` opens service.json) is refused too. */
 export function isHidden(rel: string): boolean {
-  return segments(rel).some((s) => HIDDEN.has(s.toLowerCase()) || s.startsWith(".env") || s.startsWith("._"));
+  return segments(rel).some((seg) => {
+    const s = seg.toLowerCase();
+    return HIDDEN.has(s) || s.startsWith(".env") || s.startsWith("._") || s.includes(":") || (/[. ]$/.test(s) && s !== "." && s !== "..");
+  });
 }
 
 const win = process.platform === "win32";
@@ -55,7 +59,8 @@ export function resolveIn(project: string, rel: string): string | null {
   const segs = segments(norm);
   if (segs.some((s) => s === ".." || s === ".") || isHidden(norm)) return null;
   const p = real(join(project, ...segs));
-  return p && inside(project, p) ? p : null;
+  // Checked again on the real path: the file system may have matched a different spelling (case, a short name).
+  return p && inside(project, p) && !isHidden(p.slice(project.length)) ? p : null;
 }
 
 const relOut = (rel: string) => segments(rel).join("/");

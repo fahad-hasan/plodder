@@ -30,6 +30,19 @@ describe("isHidden", () => {
     test(`shows ${p || "(root)"}`, () => expect(isHidden(p)).toBe(false));
 });
 
+// Final review: the hidden rules hold whatever the case, and Windows name tricks are refused.
+describe("hidden by any spelling", () => {
+  for (const p of [".ENV", ".Env.production", "NODE_MODULES/x", ".GIT/HEAD", "Secrets/k.txt", "SERVICE.JSON", "x/._Y"])
+    test(`isHidden ${p}`, () => expect(isHidden(p)).toBe(true));
+  for (const p of ["service.json.", "service.json ", "secrets.", ".git.", "service.json::$DATA", "a.txt:stream", "src/a.js."])
+    test(`refuses the Windows trick ${JSON.stringify(p)}`, () => expect(isHidden(p)).toBe(true));
+  test("a different case of .env does not open it", () => { expect(resolveIn(proj, ".ENV")).toBeNull(); expect(readText(proj, ".Env")).toBeNull(); });
+  test("a .Env.production file is not listed", () => {
+    writeFileSync(join(proj, ".Env.production"), "K=3");
+    expect(listDir(proj, "")!.entries.map((e) => e.name)).not.toContain(".Env.production");
+  });
+});
+
 describe("projectDir", () => {
   test("a folder inside a root gives its realpath", () => expect(projectDir([root], proj)).toBe(proj));
   test("a folder outside every root gives null", () => expect(projectDir([root], outside)).toBeNull());

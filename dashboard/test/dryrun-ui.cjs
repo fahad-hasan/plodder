@@ -552,6 +552,9 @@ function startEnv() {
     await ph.goBack(); await ph.waitForTimeout(1500);
     expect('files: back returns to the tree', `${await shown(ph, '#ftree .frow')} ${await shown(ph, '#fview')}`, 'true false');
     await ph.screenshot({ path: path.join(OUT, 'files-phone-tree.png') });
+    // Final review: "‹ Projects" from the Files tab must return to the project list on a phone.
+    await ph.tap('.detail [data-back]'); await ph.waitForTimeout(1500);
+    expect('files: phone back from the Files tab shows the project list', `${await shown(ph, '.side')} ${await shown(ph, '#files')}`, 'true false');
     await ph.close();
 
     const guest = await browser.newPage({ viewport: { width: 1280, height: 800 } });
