@@ -99,6 +99,11 @@ try {
         Check 'judge-local allows shell' (Allowed 'judge-local' 'shell')
         Check 'coder-local allows edit and shell' ((Allowed 'coder-local' 'edit') -and (Allowed 'coder-local' 'shell'))
         Check "default_agent -eq coder-local (got: $($out.default_agent))" ($out.default_agent -eq 'coder-local')
+        # Plan 2026-12-16-dcp-harness: DCP's compress tool for the local Coders only; the plugin is loaded; its config pinned.
+        foreach ($id in $ids) { $want = $id -in 'coder-local', 'task-coder-local'; Check "$id $(if ($want) { 'allows' } else { 'does not allow' }) compress" ((Allowed $id 'compress') -eq $want) }
+        Check "plugin list has the DCP plugin (got: $(@($out.plugin) -join ', '))" ((@($out.plugin) | Where-Object { $_ -match '^file:///.+opencode-dcp$' }).Count -eq 1)
+        $dcpCfg = if (Test-Path "$outFile.dcp.jsonc") { Get-Content "$outFile.dcp.jsonc" -Raw | ConvertFrom-Json } else { $null }
+        Check 'DCP config beside -OutFile: autoUpdate false, debug false' ([bool]$dcpCfg -and $dcpCfg.autoUpdate -eq $false -and $dcpCfg.debug -eq $false)
         # The coders run on the plain default model, as the old code agent did: no model key, so no effort or thinking.
         foreach ($id in 'coder-local', 'task-coder-local') { Check "$id has no model key (default model, no effort/thinking)" (-not $agents.$id.PSObject.Properties['model']) }
         Check "judge-local runs on the effort-xhigh variant (got: $($agents.'judge-local'.model))" ([string]$agents.'judge-local'.model -match '-effort-xhigh$')
