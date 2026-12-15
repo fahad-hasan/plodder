@@ -849,7 +849,9 @@ Bun.serve({
     }
     // PWA files: manifest, service worker (must be served from the root to control the whole page) and icons. Icons are
     // no-cache and linked with ?v=N: with max-age a day and fixed names, a reinstall kept the old icon (2026-12-06).
-    const STATIC: Record<string, string> = { "/manifest.webmanifest": "application/manifest+json", "/sw.js": "text/javascript", "/mascot.js": "text/javascript" };
+    const STATIC: Record<string, string> = { "/manifest.webmanifest": "application/manifest+json", "/sw.js": "text/javascript", "/mascot.js": "text/javascript",
+      // highlight.js 11.13.0 (BSD-3-Clause) for the Files tab's code colouring, loaded on the first file view.
+      "/vendor/hljs/highlight.min.js": "text/javascript", "/vendor/hljs/powershell.min.js": "text/javascript" };
     if (STATIC[url.pathname]) return new Response(Bun.file(join(here, url.pathname.slice(1))), { headers: { "content-type": STATIC[url.pathname], "cache-control": "no-cache" } });
     if (url.pathname === "/favicon.ico") return new Response(Bun.file(join(here, "icons", "icon-192.png")), { headers: { "content-type": "image/png", "cache-control": "no-cache" } });
     const icon = url.pathname.match(/^\/icons\/([\w-]+\.(png|svg))$/);

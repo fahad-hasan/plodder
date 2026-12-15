@@ -509,6 +509,12 @@ function startEnv() {
     expect('files: another tailnet user is refused', (await fapi('list', { path: '' }, { 'tailscale-user-login': 'someone@else.example' })).status, 403);
     expect('files: a folder outside the roots is not found', (await (await fetch(`${DASH}/api/files/list?dir=${encodeURIComponent(env.tmp)}&path=`)).status), 404);
 
+    // Syntax colouring (Task 5): the vendored highlight.js files, and nothing else under /vendor.
+    const vend = async (u) => { const r = await fetch(DASH + u); return `${r.status} ${r.status === 200 ? r.headers.get('content-type') : ''}`.trim(); };
+    expect('hljs: core script served', await vend('/vendor/hljs/highlight.min.js'), '200 text/javascript');
+    expect('hljs: powershell served', await vend('/vendor/hljs/powershell.min.js'), '200 text/javascript');
+    expect('hljs: nothing else under /vendor', `${await vend('/vendor/hljs/..%2F..%2Fserver.ts')} ${await vend('/vendor/hljs/other.js')} ${await vend('/vendor/x.js')}`, '404 404 404');
+
     // Files tab UI (Task 3): two columns wide, one at a time on a phone, not repainted by the poll.
     const fhash = (rel = '', q = '') => `${DASH}/${q}#projects/${encodeURIComponent('dir:' + FD)}/files${rel ? '/' + encodeURIComponent(rel) : ''}`;
     const topNames = (pg) => pg.locator('#ftree .frow[data-d="0"] .fname').allTextContents();
