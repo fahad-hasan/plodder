@@ -8,13 +8,14 @@
 // Config (optional): dashboard.json next to this file: { "port": 4097, "roots": ["D:/Code"], "opencode": "http://127.0.0.1:4096" }
 
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { createResolver, strataSlot, strataTimings } from "./modelserver";
 import { chainCost, chainSessionIds, transpileTs } from "./chaincost";
 import { createProject } from "./newproject";
 import { listDir, parseRef, projectDir, rawImage, readText } from "./files";
 import { parseServers, realOps, Runner } from "./servers";
+import { sshUserFor } from "./sshlink";
 import { DownWatch, taskNotes, type Note, type TaskSnap } from "./notify";
 import { newVapidKeys, sendPush, validSub, type PushSub, type VapidKeys } from "./webpush";
 
@@ -888,6 +889,10 @@ Bun.serve({
       if (!existsSync(f)) return json({ error: "agents.json missing" }, 404);
       return new Response(Bun.file(f), { headers: { "content-type": "application/json", "cache-control": "no-cache" } });
     }
+    if (url.pathname === "/sshlink.js") {
+      // The SSH button's rules (plan 2026-12-17-plodder-ssh-button), one pure file the page imports as an ES module.
+      return new Response(transpileTs(readFileSync(join(here, "sshlink.ts"), "utf8")), { headers: { "content-type": "text/javascript", "cache-control": "no-cache" } });
+    }
     if (url.pathname === "/chainlogic.js") {
       // The chain rules are one pure TypeScript file shared with the orchestrator; the page imports it as an ES module.
       const f = join(here, "..", "orchestrator", "src", "chainlogic.ts");
@@ -925,7 +930,11 @@ Bun.serve({
       }
       return json({ error: "unknown action" }, 404);
     }
-    if (url.pathname === "/api/whoami") return json({ ...who(req), owner: owner ? owner.replace(/^(.).*(@.*)$/, "$1...$2") : "" });
+    if (url.pathname === "/api/whoami") {
+      // sshUser: the Windows user for the SSH button, given to the owner only (plan 2026-12-17-plodder-ssh-button).
+      const w = who(req);
+      return json({ ...w, owner: owner ? owner.replace(/^(.).*(@.*)$/, "$1...$2") : "", sshUser: sshUserFor(w.canEdit, userInfo().username) });
+    }
     if (url.pathname === "/api/queue") return json({ ...queue.view(), canEdit: who(req).canEdit, now: Date.now() });
     if (url.pathname === "/api/queue/plan" || url.pathname === "/api/queue/log" || url.pathname === "/api/queue/outputs" || url.pathname === "/api/queue/chain" || url.pathname === "/api/queue/output" || url.pathname === "/api/queue/job") {
       const r = await queueCall(`${url.pathname.slice("/api/queue".length)}${url.search}`);
