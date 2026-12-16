@@ -820,7 +820,7 @@ function serversInner(dir) {
     const btn = (a, label) => `<button class="btn" data-srv="${a}" data-name="${esc(s.name)}"${dis}>${label}</button>`;
     const doing = { start: "Starting...", stop: "Stopping...", restart: "Restarting..." }[st.busy.get(s.name)];
     const btns = doing ? `<button class="btn" disabled>${doing}</button>` : s.orphan ? (on ? btn("stop", "Stop") : "") : on ? btn("stop", "Stop") + btn("restart", "Restart") : btn("start", "Start");
-    const open = s.url ? `<a class="btn" href="${esc(s.url)}" target="_blank" rel="noopener">Open \u2197</a>` : "";
+    const open = s.url ? `<a class="btn" href="${esc(s.url)}" target="_blank" rel="noopener">Open \u2197</a><button class="btn" data-srvcopy="${esc(s.url)}">Copy link</button>` : "";
     const key = `${dir}|${s.name}`, isOpen = srvOpen.has(key), log = st.logs[s.name];
     const err = st.err[s.name] ? `<div class="srverr" style="width:100%">${esc(st.err[s.name])}</div>` : "";
     return `<div class="srvrow" data-name="${esc(s.name)}" title="${esc(s.command)}"><span class="dot ${dot}"></span><span class="sname">${esc(s.name)}</span>
@@ -2846,6 +2846,8 @@ document.addEventListener("click", (e) => {
   if (nb) { if (nb.dataset.sel) { selected = nb.dataset.sel; mobileDetail = true; if (view !== "projects") go("projects"); else refresh(); } else go("queue"); return; }
 });
 $("#main").addEventListener("click", (e) => {
+  const cp = e.target.closest("[data-srvcopy]");
+  if (cp) { navigator.clipboard?.writeText(cp.dataset.srvcopy).then(() => { cp.textContent = "Copied"; setTimeout(() => { cp.textContent = "Copy link"; }, 1500); }, () => { cp.textContent = "Copy failed"; }); return; }
   const sv = e.target.closest("[data-srv]");
   if (sv) { const box = sv.closest("#servers"); if (box && !sv.disabled) serversAction(box.dataset.dir, sv.dataset.name, sv.dataset.srv); return; }
   const qt = e.target.closest("[data-qtask]");

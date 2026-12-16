@@ -648,6 +648,19 @@ function startEnv() {
     await svg.goto(shash(SD)); await svg.waitForTimeout(3000);
     expect('servers card: none without edit rights', await svg.locator('#servers').count(), 0);
     await svg.close();
+    // Copy link (follow-up): a server with a link gets a Copy link button beside Open. Serve is off in the dry run, so the
+    // answer is given a link here.
+    const cctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, permissions: ['clipboard-read', 'clipboard-write'] });
+    const sc = await cctx.newPage();
+    await sc.route('**/api/servers?*', async (route) => { const r = await route.fetch(); const j = await r.json();
+      for (const x of j.servers ?? []) if (x.name === 'web') Object.assign(x, { state: 'running', url: 'https://pc.example.ts.net:5150', startedAt: Date.now() });
+      await route.fulfill({ response: r, json: j }); });
+    await sc.goto(`${DASH}/#projects/${encodeURIComponent('dir:' + SD)}/overview`); await sc.waitForSelector('#servers [data-srvcopy]', { timeout: 10000 }).catch(() => {});
+    await sc.click('#servers [data-srvcopy]').catch(() => {});
+    await sc.waitForTimeout(300);
+    expect('servers card: Copy link copies the link', `${await sc.locator('#servers [data-srvcopy]').first().textContent().catch(() => '')} ${await sc.evaluate(() => navigator.clipboard.readText()).catch(() => 'ERR')}`, 'Copied https://pc.example.ts.net:5150');
+    await sc.screenshot({ path: path.join(OUT, 'servers-copy.png') });
+    await cctx.close();
 
     const ph = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     ph.on('pageerror', (e) => errs.push('files phone: ' + e.message));
