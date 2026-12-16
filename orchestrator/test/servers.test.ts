@@ -269,3 +269,58 @@ describe("Runner", () => {
     expect(readFileSync(r.logPath(proj, "job"), "utf8")).toContain("TAIL");
   });
 });
+
+// Final review fixes (plan 2026-12-16-plodder-servers): no request held past Bun's 10 s idle limit, async OS calls,
+// an unknown liveness never orphans a server, and a running entry that left servers.json can still be stopped.
+describe("Runner after review", () => {
+  let dir = "";
+  const proj = "/tmp/projects/demo";
+  const web: ServerDef = { name: "web", command: "serve --port {port}", port: 5101 };
+  afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); });
+
+  test("a slow server returns starting within a few seconds", async () => {
+    const f = fakeOps(40);   // 40 polls at 250 ms = 10 s
+    const r = new Runner((dir = mkdtempSync(join(tmpdir(), "servers-state-"))), f.ops);
+    const t = Date.now(), s = await r.start(proj, web);
+    expect(s.state).toBe("starting");
+    expect(Date.now() - t).toBeLessThan(5000);
+  });
+
+  test("async ops are awaited", async () => {
+    const f = fakeOps(1);
+    const ops: Ops = { ...f.ops, isAlive: async (pid, t) => f.ops.isAlive(pid, t), killTree: async (pid) => f.ops.killTree(pid),
+      spawnDetached: async (...a) => f.ops.spawnDetached(...a) };
+    const r = new Runner((dir = mkdtempSync(join(tmpdir(), "servers-state-"))), ops, 5000);
+    const s = await r.start(proj, web);
+    expect(s.state).toBe("running");
+    f.alive.set(s.pid!, false); f.open.delete(5101);
+    expect((await r.list(proj, [web]))[0].state).toBe("exited");
+  });
+
+  test("an unknown liveness keeps the server", async () => {
+    const f = fakeOps(1);
+    let unknown = false;
+    const ops: Ops = { ...f.ops, isAlive: (pid, t) => (unknown ? null : f.ops.isAlive(pid, t)) };
+    const r = new Runner((dir = mkdtempSync(join(tmpdir(), "servers-state-"))), ops, 5000);
+    await r.start(proj, web);
+    unknown = true;
+    const [l] = await r.list(proj, [web]);
+    expect(l.state).toBe("running");
+    expect(f.calls.off).toEqual([]);
+    expect(existsSync(r.statePath(proj, "web"))).toBe(true);
+  });
+
+  test("a running entry that left servers.json is listed and can be stopped", async () => {
+    const f = fakeOps(1), r = new Runner((dir = mkdtempSync(join(tmpdir(), "servers-state-"))), f.ops, 5000);
+    const s = await r.start(proj, web);
+    await r.start("/tmp/projects/other", { name: "web", command: "x", port: 5102 });
+    expect(r.orphans(proj, ["web"])).toEqual([]);
+    const lost = r.orphans(proj, ["game"]);
+    expect(lost).toEqual([{ name: "web", command: "serve --port 5101", port: 5101 }]);
+    const t = await r.stop(proj, lost[0]);
+    expect(t.state).toBe("stopped");
+    expect(f.calls.kill).toEqual([s.pid!]);
+    expect(f.calls.off).toEqual([5101]);
+    expect(r.orphans(proj, [])).toEqual([]);
+  });
+});

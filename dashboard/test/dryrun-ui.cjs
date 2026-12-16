@@ -541,6 +541,16 @@ function startEnv() {
     const sj2 = (await sapi('')).body?.servers?.find((x) => x.name === 'job');
     expect('servers: the job exits with code 0', `${sj2?.state} ${sj2?.exitCode}`, 'exited 0');
     expect('servers: the job log has its output', /built/.test((await sapi('/log?name=job')).body?.text ?? ''), true);
+    // Final review: a running entry that leaves servers.json is still listed and can be stopped, but not started.
+    await sapi('start', { name: 'web' });
+    const sfull = fs.readFileSync(path.join(SD, 'servers.json'), 'utf8');
+    fs.writeFileSync(path.join(SD, 'servers.json'), JSON.stringify({ servers: [JSON.parse(sfull).servers[1]] }));
+    const orph = (await sapi('')).body?.servers?.find((x) => x.name === 'web');
+    expect('servers: a removed running entry is still listed', `${orph?.state} ${orph?.orphan}`, 'running true');
+    expect('servers: a removed entry cannot be started', (await sapi('restart', { name: 'web' })).status, 404);
+    expect('servers: a removed entry can be stopped', (await sapi('stop', { name: 'web' })).body?.state, 'stopped');
+    expect('servers: once stopped it leaves the list', (await sapi('')).body?.servers?.map((x) => x.name).join(','), 'job');
+    fs.writeFileSync(path.join(SD, 'servers.json'), sfull);
     expect('servers: another tailnet user is refused', (await sapi('', undefined, { 'tailscale-user-login': 'someone@else.example' })).status, 403);
     expect('servers: a POST from another tailnet user is refused', (await sapi('start', { name: 'web' }, { 'x-harness': '1', 'tailscale-user-login': 'someone@else.example' })).status, 403);
     expect('servers: a POST without x-harness is refused', (await sapi('start', { name: 'web' }, {})).status, 403);

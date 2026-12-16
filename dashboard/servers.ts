@@ -1,9 +1,9 @@
 // Project servers: a project declares its servers and jobs in servers.json at its root, and the owner starts,
 // stops and restarts them from the project page (plan 2026-12-16-plodder-servers).
 // A server has a port and gets a tailnet-only HTTPS link through Tailscale Serve; a job has no port and runs to the end.
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { basename, join } from "node:path";
 
@@ -59,12 +59,15 @@ export type ServerState = {
   pid?: number; startedAt?: number; exitCode?: number | null; url?: string; error?: string;
 };
 
-// Everything that touches the operating system, so the runner can be tested with a fake.
+// Everything that touches the operating system, so the runner can be tested with a fake. The real calls are async:
+// the dashboard is one Bun process, and a blocking PowerShell call would stall every page.
+type Maybe<T> = T | Promise<T>;
 export interface Ops {
-  spawnDetached(cmd: string, cwd: string, env: Record<string, string>, log: string): number;
-  killTree(pid: number): void;
+  spawnDetached(cmd: string, cwd: string, env: Record<string, string>, log: string): Maybe<number>;
+  killTree(pid: number): Maybe<void>;
   // startedAt guards against a reused pid: a live process that started at another time is not ours.
-  isAlive(pid: number, startedAt: number): boolean;
+  // null = could not tell (the check failed or timed out): the server is kept, never written off.
+  isAlive(pid: number, startedAt: number): Maybe<boolean | null>;
   portOpen(port: number): Promise<boolean>;
   serveOn(port: number): Promise<string | null>;
   serveOff(port: number): Promise<void>;
@@ -73,10 +76,13 @@ export interface Ops {
 
 type Saved = { pid: number; startedAt: number; command: string; port: number | null; url: string | null };
 const LOG_MAX = 1024 * 1024, LOG_KEEP = 256 * 1024, POLL_MS = 250;
+// Bun ends a request that is idle for 10 s, so Start waits only a few seconds for the port; the card keeps
+// asking while a server is starting, and the link is added once the port answers.
+const START_WAIT_MS = 3000, STOP_WAIT_POLLS = 8;
 
 export class Runner {
   private locks = new Map<string, Promise<unknown>>();
-  constructor(private stateDir: string, private ops: Ops, private startWaitMs = 20000) {}
+  constructor(private stateDir: string, private ops: Ops, private startWaitMs = START_WAIT_MS) {}
 
   private base(proj: string, name: string) { return join(this.stateDir, `${projectKey(proj)}__${name}`); }
   statePath(proj: string, name: string) { return this.base(proj, name) + ".json"; }
@@ -115,7 +121,7 @@ export class Runner {
       } catch { return this.shape(def, { state: "stopped" }); }
     }
     const base = { pid: saved.pid, startedAt: saved.startedAt };
-    if (!this.ops.isAlive(saved.pid, saved.startedAt)) {
+    if ((await this.ops.isAlive(saved.pid, saved.startedAt)) === false) {
       const code = lastExit(this.tail(this.logPath(proj, def.name)));
       if (saved.port !== null) await this.ops.serveOff(saved.port);
       writeFileSync(this.exitPath(proj, def.name), JSON.stringify({ code }));
@@ -151,14 +157,14 @@ export class Runner {
     const command = commandFor(def);
     const env: Record<string, string> = def.port !== null ? { PORT: String(def.port) } : {};
     let pid: number;
-    try { pid = this.ops.spawnDetached(command, proj, env, log); } catch (e) {
+    try { pid = await this.ops.spawnDetached(command, proj, env, log); } catch (e) {
       return this.shape(def, { state: "stopped", error: `could not start: ${(e as Error).message}` });
     }
     const saved: Saved = { pid, startedAt: this.ops.now(), command, port: def.port, url: null };
     this.save(proj, def.name, saved);
     if (def.port !== null) {
       const until = Date.now() + this.startWaitMs;
-      while (Date.now() < until && this.ops.isAlive(pid, saved.startedAt) && !(await this.ops.portOpen(def.port)))
+      while (Date.now() < until && (await this.ops.isAlive(pid, saved.startedAt)) !== false && !(await this.ops.portOpen(def.port)))
         await Bun.sleep(POLL_MS);
     }
     return this.status(proj, def);
@@ -171,14 +177,30 @@ export class Runner {
   private async doStop(proj: string, def: ServerDef): Promise<ServerState> {
     const saved = this.read(proj, def.name);
     if (saved) {
-      if (this.ops.isAlive(saved.pid, saved.startedAt)) this.ops.killTree(saved.pid);
+      if ((await this.ops.isAlive(saved.pid, saved.startedAt)) !== false) await this.ops.killTree(saved.pid);
       if (saved.port !== null) await this.ops.serveOff(saved.port);
       rmSync(this.statePath(proj, def.name), { force: true });
       // Give the port a moment to close, so a Restart does not see it as taken.
-      if (saved.port !== null) for (let i = 0; i < 20 && (await this.ops.portOpen(saved.port)); i++) await Bun.sleep(POLL_MS);
+      if (saved.port !== null) for (let i = 0; i < STOP_WAIT_POLLS && (await this.ops.portOpen(saved.port)); i++) await Bun.sleep(POLL_MS);
     }
     rmSync(this.exitPath(proj, def.name), { force: true });
     return this.shape(def, { state: "stopped" });
+  }
+
+  // Entries of this project that still have a state file but are no longer in servers.json (renamed, removed, or the
+  // file is broken), so they can still be seen and stopped.
+  orphans(proj: string, known: string[]): ServerDef[] {
+    const prefix = `${projectKey(proj)}__`, names = new Set(known.map((n) => n.toLowerCase())), out: ServerDef[] = [];
+    let files: string[] = [];
+    try { files = readdirSync(this.stateDir); } catch { return out; }
+    for (const f of files) {
+      if (!f.startsWith(prefix) || !f.endsWith(".json")) continue;
+      const name = f.slice(prefix.length, -".json".length);
+      if (names.has(name.toLowerCase()) || !/^[a-z0-9][a-z0-9_-]{0,39}$/i.test(name)) continue;
+      const saved = this.read(proj, name);
+      if (saved) out.push({ name, command: saved.command, port: saved.port });
+    }
+    return out;
   }
 
   restart(proj: string, def: ServerDef): Promise<ServerState> {
@@ -217,25 +239,36 @@ function trimLog(file: string) {
 }
 
 // The real operating system. Windows is the PC; the POSIX branch serves the Mac dry run.
+// Every outside command runs async with a time limit, so a hung PowerShell or tailscale never stalls the dashboard.
+async function run(cmd: string[], ms: number): Promise<{ code: number | null; out: string }> {
+  try {
+    const p = Bun.spawn(cmd, { stdout: "pipe", stderr: "pipe", stdin: "ignore", windowsHide: true });
+    const timer = setTimeout(() => p.kill(), ms);
+    const [out, code] = await Promise.all([new Response(p.stdout).text(), p.exited]);
+    clearTimeout(timer);
+    return { code: p.signalCode ? null : code, out };
+  } catch { return { code: null, out: "" }; }
+}
+
 export function realOps(): Ops {
   const win = process.platform === "win32";
   const serve = process.env.PLODDER_SERVE !== "off";
   const tsExe = win && existsSync("C:\\Program Files\\Tailscale\\tailscale.exe") ? "C:\\Program Files\\Tailscale\\tailscale.exe" : "tailscale";
   let dns: string | null = null;
-  const ps = (cmd: string) => spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", cmd], { encoding: "utf8", windowsHide: true });
+  const ps = (cmd: string, ms = 15000) => run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", cmd], ms);
   const q = (s: string) => s.replace(/'/g, "''");
   return {
-    spawnDetached(cmd, cwd, env, log) {
+    async spawnDetached(cmd, cwd, env, log) {
       if (win) {
         // A wrapper batch file: its lines are read one at a time, so %errorlevel% is the command's own exit code.
         // "call" keeps npm.cmd and the like from ending the wrapper early.
         const wrapper = log.replace(/\.log$/, ".cmd");
         const sets = Object.entries(env).map(([k, v]) => `set "${k}=${v}"`);
         writeFileSync(wrapper, ["@echo off", ...sets, `cd /d "${cwd}"`, `call ${cmd}`, "echo [plodder] exit %errorlevel%", ""].join("\r\n"));
-        const r = ps(`$p = Start-Process -FilePath cmd.exe -ArgumentList '/d /s /c ""${q(wrapper)}" >> "${q(log)}" 2>&1"' ` +
-          `-WorkingDirectory '${q(cwd)}' -WindowStyle Hidden -PassThru; $p.Id`);
-        const pid = Number((r.stdout || "").trim().split(/\s+/).pop());
-        if (!pid) throw new Error((r.stderr || "Start-Process gave no pid").trim().slice(0, 300));
+        const r = await ps(`$p = Start-Process -FilePath cmd.exe -ArgumentList '/d /s /c ""${q(wrapper)}" >> "${q(log)}" 2>&1"' ` +
+          `-WorkingDirectory '${q(cwd)}' -WindowStyle Hidden -PassThru; $p.Id`, 30000);
+        const pid = Number(r.out.trim().split(/\s+/).pop());
+        if (!pid) throw new Error("Start-Process gave no process id");
         return pid;
       }
       const fd = openSync(log, "a");
@@ -246,15 +279,18 @@ export function realOps(): Ops {
         return child.pid;
       } finally { closeSync(fd); }
     },
-    killTree(pid) {
-      if (win) spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true });
+    async killTree(pid) {
+      if (win) await run(["taskkill", "/PID", String(pid), "/T", "/F"], 15000);
       else try { process.kill(-pid, "SIGKILL"); } catch {}
     },
-    isAlive(pid, startedAt) {
+    async isAlive(pid, startedAt) {
       if (win) {
-        const r = ps(`$p = Get-Process -Id ${Number(pid)} -ErrorAction SilentlyContinue; if ($p) { [DateTimeOffset]::new($p.StartTime).ToUnixTimeMilliseconds() }`);
-        const t = Number((r.stdout || "").trim());
-        return t > 0 && Math.abs(t - startedAt) < 15000;
+        const r = await ps(`$p = Get-Process -Id ${Number(pid)} -ErrorAction SilentlyContinue; if ($p) { [DateTimeOffset]::new($p.StartTime).ToUnixTimeMilliseconds() } else { 'none' }`);
+        const out = r.out.trim();
+        if (out === "none") return false;
+        const t = Number(out);
+        if (r.code !== 0 || !(t > 0)) return null;
+        return Math.abs(t - startedAt) < 15000;
       }
       try { process.kill(pid, 0); return true; } catch { return false; }
     },
@@ -269,19 +305,17 @@ export function realOps(): Ops {
     },
     async serveOn(port) {
       if (!serve) return null;
-      const r = spawnSync(tsExe, ["serve", "--bg", `--https=${port}`, `http://127.0.0.1:${port}`], { encoding: "utf8", windowsHide: true, timeout: 30000 });
-      if (r.status !== 0) return null;
+      const r = await run([tsExe, "serve", "--bg", `--https=${port}`, `http://127.0.0.1:${port}`], 30000);
+      if (r.code !== 0) return null;
       if (!dns) {
-        try {
-          const st = spawnSync(tsExe, ["status", "--json"], { encoding: "utf8", windowsHide: true, timeout: 15000 });
-          dns = String(JSON.parse(st.stdout).Self.DNSName || "").replace(/\.$/, "") || null;
-        } catch { dns = null; }
+        try { dns = String(JSON.parse((await run([tsExe, "status", "--json"], 15000)).out).Self.DNSName || "").replace(/\.$/, "") || null; }
+        catch { dns = null; }
       }
       return dns ? `https://${dns}:${port}` : null;
     },
     async serveOff(port) {
       if (!serve) return;
-      spawnSync(tsExe, ["serve", `--https=${port}`, "off"], { encoding: "utf8", windowsHide: true, timeout: 30000 });
+      await run([tsExe, "serve", `--https=${port}`, "off"], 30000);
     },
     now: () => Date.now(),
   };

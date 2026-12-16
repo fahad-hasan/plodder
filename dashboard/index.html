@@ -819,12 +819,12 @@ function serversInner(dir) {
     const up = on && s.startedAt ? `<span class="small muted">${s.state === "running" ? "up " : "for "}${dur(Date.now() - s.startedAt)}</span>` : "";
     const btn = (a, label) => `<button class="btn" data-srv="${a}" data-name="${esc(s.name)}"${dis}>${label}</button>`;
     const doing = { start: "Starting...", stop: "Stopping...", restart: "Restarting..." }[st.busy.get(s.name)];
-    const btns = doing ? `<button class="btn" disabled>${doing}</button>` : on ? btn("stop", "Stop") + btn("restart", "Restart") : btn("start", "Start");
+    const btns = doing ? `<button class="btn" disabled>${doing}</button>` : s.orphan ? (on ? btn("stop", "Stop") : "") : on ? btn("stop", "Stop") + btn("restart", "Restart") : btn("start", "Start");
     const open = s.url ? `<a class="btn" href="${esc(s.url)}" target="_blank" rel="noopener">Open \u2197</a>` : "";
     const key = `${dir}|${s.name}`, isOpen = srvOpen.has(key), log = st.logs[s.name];
     const err = st.err[s.name] ? `<div class="srverr" style="width:100%">${esc(st.err[s.name])}</div>` : "";
     return `<div class="srvrow" data-name="${esc(s.name)}" title="${esc(s.command)}"><span class="dot ${dot}"></span><span class="sname">${esc(s.name)}</span>
-      <span class="sstate ${cls}">${word}</span>${s.port ? `<span class="small muted">port ${s.port}</span>` : `<span class="small muted">job</span>`}${up}
+      <span class="sstate ${cls}">${word}</span>${s.port ? `<span class="small muted">port ${s.port}</span>` : `<span class="small muted">job</span>`}${up}${s.orphan ? `<span class="small" style="color:var(--warn)">no longer in servers.json</span>` : ""}
       <span class="sbtns">${open}${btns}</span>${err}
       <details class="srvlog" data-srvlog="${esc(s.name)}" data-key="srvlog:${esc(key)}"${isOpen ? " open" : ""}><summary>Log</summary>${isOpen ? `<pre>${log === undefined ? "Loading..." : log ? esc(log) : "(empty)"}</pre>` : ""}</details></div>`;
   }).join("");

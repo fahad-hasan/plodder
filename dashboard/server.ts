@@ -846,7 +846,7 @@ const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { sta
 Bun.serve({
   hostname: "127.0.0.1",
   port: cfg.port,
-  async fetch(req) {
+  async fetch(req, server) {
     const url = new URL(req.url);
     if (url.pathname === "/" || url.pathname === "/index.html") {
       return new Response(Bun.file(join(here, "index.html")), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
@@ -981,6 +981,8 @@ Bun.serve({
       // Project servers (plan 2026-12-16-plodder-servers): owner-only; the list is re-read from the project's servers.json
       // on every request, so the project decides what can run.
       const route = url.pathname.slice("/api/servers".length).replace(/^\//, "");
+      // A Restart can take several seconds on Windows; lift Bun's 10 s idle limit for these requests.
+      (server as any)?.timeout?.(req, 60);
       const action = /^(start|stop|restart)$/.test(route) ? route : null;
       if (action && (req.method !== "POST" || req.headers.get("x-harness") !== "1")) return json({ error: "POST from the dashboard only" }, 403);
       if (!who(req).canEdit) return json({ error: "owner only" }, 403);
@@ -990,8 +992,14 @@ Bun.serve({
       const file = join(proj, "servers.json");
       const hasFile = existsSync(file);
       const { servers, errors } = parseServers(hasFile ? readFileSync(file, "utf8") : null);
-      if (route === "") return json({ servers: await serverRunner.list(proj, servers), errors, hasFile });
-      const def = servers.find((d) => d.name === (body ? body.name : url.searchParams.get("name")));
+      // Entries that still run but left servers.json (renamed, removed, or the file broke) stay visible and stoppable.
+      const lost = serverRunner.orphans(proj, servers.map((d) => d.name));
+      if (route === "") {
+        const states = await serverRunner.list(proj, [...servers, ...lost]);
+        return json({ servers: states.map((x, i) => (i >= servers.length ? { ...x, orphan: true } : x)), errors, hasFile });
+      }
+      const name = body ? body.name : url.searchParams.get("name");
+      const def = servers.find((d) => d.name === name) ?? (action === "stop" || route === "log" ? lost.find((d) => d.name === name) : undefined);
       if (!def) return json({ error: "not found" }, 404);
       if (route === "log") return json({ text: serverRunner.log(proj, def.name) });
       return json(await serverRunner[action as "start" | "stop" | "restart"](proj, def));
