@@ -92,7 +92,8 @@ function fakeOps(openAfterPolls = 2) {
   const alive = new Map<number, boolean>(), portOf = new Map<number, number>();
   const open = new Set<number>(), pending = new Map<number, number>();
   const calls = { spawn: [] as { cmd: string; cwd: string; env: Record<string, string>; log: string; pid: number }[],
-    kill: [] as number[], on: [] as number[], off: [] as number[], hosts: [] as string[], probes: 0 };
+    kill: [] as number[], on: [] as number[], off: [] as number[], hosts: [] as string[], probes: 0,
+    proxies: [] as { listen: number; target: string; pid: number }[], proxyKill: [] as number[] };
   const v6 = new Set<number>(), tunnel = { printUrl: true, missing: false };
   const ops: Ops = {
     spawnDetached(cmd, cwd, env, log) {
@@ -111,7 +112,9 @@ function fakeOps(openAfterPolls = 2) {
       if (left !== undefined) { if (left <= 1) { pending.delete(port); open.add(port); } else pending.set(port, left - 1); }
       return open.has(port) ? (v6.has(port) ? "::1" : "127.0.0.1") : null;
     },
-    async serveOn(port, host) { calls.on.push(port); calls.hosts.push(host); return `https://pc.example.ts.net:${port}`; },
+    async serveOn(port, target) { calls.on.push(port); calls.hosts.push(target); return `https://pc.example.ts.net:${port}`; },
+    startProxy(listen, target) { const pid = nextPid++; alive.set(pid, true); calls.proxies.push({ listen, target, pid }); return pid; },
+    stopProxy(pid) { calls.proxyKill.push(pid); alive.set(pid, false); },
     async serveOff(port) { calls.off.push(port); },
     now() { return (t += 1000); },
     tunnelCommand(target) { return tunnel.missing ? null : `tunnel ${target}`; },
@@ -366,7 +369,115 @@ describe("review minors", () => {
     const r = new Runner(dir, f.ops, 5000);
     const s = await r.start(proj, web);
     expect(s.state).toBe("running");
-    expect(f.calls.hosts).toEqual(["::1"]);
+    expect(f.calls.proxies.map((p) => p.target)).toEqual(["http://[::1]:5101"]);
+    expect(f.calls.hosts).toEqual(["http://127.0.0.1:5201"]);
+  });
+});
+
+// Plan 2026-12-16-servers-no-cache: Serve and Share reach a server through a no-store proxy on port + 100.
+describe("no-cache proxy", () => {
+  let dir = "";
+  const proj = "/tmp/projects/demo";
+  const web: ServerDef = { name: "web", command: "serve --port {port}", port: 5101 };
+  const setup = () => { dir = mkdtempSync(join(tmpdir(), "servers-state-")); const f = fakeOps(1); return { f, r: new Runner(dir, f.ops, 5000) }; };
+  afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); });
+
+  test("start puts a proxy in front of the server and points Serve at it", async () => {
+    const { f, r } = setup();
+    const s = await r.start(proj, web);
+    expect(s.state).toBe("running");
+    expect(f.calls.proxies.map(({ listen, target }) => ({ listen, target }))).toEqual([{ listen: 5201, target: "http://127.0.0.1:5101" }]);
+    expect(f.calls.on).toEqual([5101]);
+    expect(f.calls.hosts).toEqual(["http://127.0.0.1:5201"]);
+    expect(s.url).toBe("https://pc.example.ts.net:5101");
+  });
+
+  test("a later status read starts no second proxy", async () => {
+    const { f, r } = setup();
+    await r.start(proj, web);
+    await r.list(proj, [web]); await r.list(proj, [web]);
+    expect(f.calls.proxies.length).toBe(1);
+  });
+
+  test("stop ends the proxy", async () => {
+    const { f, r } = setup();
+    await r.start(proj, web);
+    await r.stop(proj, web);
+    expect(f.calls.proxyKill).toEqual([f.calls.proxies[0].pid]);
+  });
+
+  test("a server that exits takes its proxy with it", async () => {
+    const { f, r } = setup();
+    const s = await r.start(proj, web);
+    f.alive.set(s.pid!, false);
+    expect((await r.list(proj, [web]))[0].state).toBe("exited");
+    expect(f.calls.proxyKill).toEqual([f.calls.proxies[0].pid]);
+  });
+
+  test("a proxy that died while the server runs is started again, Serve unchanged", async () => {
+    const { f, r } = setup();
+    await r.start(proj, web);
+    f.alive.set(f.calls.proxies[0].pid, false);
+    const [l] = await r.list(proj, [web]);
+    expect(l.state).toBe("running");
+    expect(f.calls.proxies.length).toBe(2);
+    expect(f.calls.proxies[1].listen).toBe(5201);
+    expect(f.calls.on).toEqual([5101]);
+  });
+
+  test("share tunnels to the proxy", async () => {
+    const { f, r } = setup();
+    await r.start(proj, web);
+    await r.share(proj, web);
+    expect(f.calls.spawn.filter((c) => c.cmd.startsWith("tunnel ")).map((c) => c.cmd)).toEqual(["tunnel http://127.0.0.1:5201"]);
+  });
+});
+
+describe("nocache.ts", () => {
+  test("passes status, body, POST and redirects through, and forbids caching", async () => {
+    const { startNoCacheProxy } = await import("../../dashboard/nocache");
+    const up = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
+      const u = new URL(req.url);
+      if (u.pathname === "/go") return new Response(null, { status: 302, headers: { Location: "/there" } });
+      if (req.method === "POST") return new Response("got " + (await req.text()), { status: 201 });
+      return new Response("hello " + u.pathname + u.search, { headers: { "Cache-Control": "max-age=3600", ETag: '"v1"', "Last-Modified": "Mon, 14 Dec 2026 19:02:46 GMT", "Content-Type": "text/javascript" } });
+    } });
+    const px = startNoCacheProxy(0, `http://127.0.0.1:${up.port}`);
+    try {
+      const base = `http://127.0.0.1:${px.port}`;
+      const a = await fetch(base + "/src/models.js?v=2");
+      expect(a.status).toBe(200);
+      expect(await a.text()).toBe("hello /src/models.js?v=2");
+      expect(a.headers.get("cache-control")).toBe("no-store");
+      expect(a.headers.get("etag")).toBeNull();
+      expect(a.headers.get("last-modified")).toBeNull();
+      expect(a.headers.get("content-type")).toBe("text/javascript");
+      const b = await fetch(base + "/save", { method: "POST", body: "data" });
+      expect(b.status).toBe(201);
+      expect(await b.text()).toBe("got data");
+      const c = await fetch(base + "/go", { redirect: "manual" });
+      expect(c.status).toBe(302);
+      expect(c.headers.get("location")).toBe("/there");
+    } finally { px.stop(true); up.stop(true); }
+  });
+
+  test("bridges WebSockets (dev servers' live reload)", async () => {
+    const { startNoCacheProxy } = await import("../../dashboard/nocache");
+    const up = Bun.serve({ port: 0, hostname: "127.0.0.1",
+      fetch(req, srv) { return srv.upgrade(req) ? undefined : new Response("no"); },
+      websocket: { message(ws, m) { ws.send("echo " + m); } } });
+    const px = startNoCacheProxy(0, `http://127.0.0.1:${up.port}`);
+    try {
+      const ws = new WebSocket(`ws://127.0.0.1:${px.port}/hmr`);
+      const got = await new Promise<string>((res, rej) => {
+        ws.onopen = () => ws.send("hi");
+        ws.onmessage = (e) => res(String(e.data));
+        ws.onerror = () => rej(new Error("ws error"));
+        setTimeout(() => rej(new Error("timeout")), 5000);
+      });
+      expect(got).toBe("echo hi");
+      ws.close();
+    } finally { px.stop(true); up.stop(true); }
   });
 });
 
@@ -387,7 +498,7 @@ describe("share publicly", () => {
     const { f, r } = setup();
     await r.start(proj, web);
     const s = await r.share(proj, web);
-    expect(tunnels(f).map((c) => c.cmd)).toEqual(["tunnel http://127.0.0.1:5101"]);
+    expect(tunnels(f).map((c) => c.cmd)).toEqual(["tunnel http://127.0.0.1:5201"]);
     expect(tunnels(f)[0].log.endsWith(".tunnel.log")).toBe(true);
     expect(s.sharing).toBe("on");
     expect(s.publicUrl).toMatch(/^https:\/\/quiet-fox-\d+\.trycloudflare\.com$/);
@@ -395,11 +506,11 @@ describe("share publicly", () => {
     expect(l.publicUrl).toBe(s.publicUrl);
   });
 
-  test("a server on ::1 is tunnelled there", async () => {
+  test("a server on ::1 is tunnelled through the proxy", async () => {
     const { f, r } = setup(); f.v6.add(5101);
     await r.start(proj, web);
     await r.share(proj, web);
-    expect(tunnels(f)[0].cmd).toBe("tunnel http://[::1]:5101");
+    expect(tunnels(f)[0].cmd).toBe("tunnel http://127.0.0.1:5201");
   });
 
   test("share twice makes one tunnel", async () => {

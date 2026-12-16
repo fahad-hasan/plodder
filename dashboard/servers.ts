@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 export type ServerDef = { name: string; command: string; port: number | null };
 
@@ -72,7 +72,11 @@ export interface Ops {
   isAlive(pid: number, startedAt: number): Maybe<boolean | null>;
   // The address that answered (127.0.0.1, else ::1 for a server that bound localhost as IPv6), or null.
   portOpen(port: number): Promise<string | null>;
-  serveOn(port: number, host: string): Promise<string | null>;
+  // Points Tailscale Serve's https port at target (the server's no-cache proxy).
+  serveOn(port: number, target: string): Promise<string | null>;
+  // The no-cache proxy (nocache.ts) on 127.0.0.1:listen in front of target, detached; its pid (plan 2026-12-16-servers-no-cache).
+  startProxy(listen: number, target: string, log: string): Maybe<number>;
+  stopProxy(pid: number): Maybe<void>;
   serveOff(port: number): Promise<void>;
   now(): number;
   // The command that opens a public quick tunnel to target (http://host:port), or null when cloudflared is missing.
@@ -80,7 +84,11 @@ export interface Ops {
 }
 
 type Tunnel = { pid: number; startedAt: number; url: string | null };
-type Saved = { pid: number; startedAt: number; command: string; port: number | null; url: string | null; tunnel?: Tunnel };
+type Proxy = { pid: number; startedAt: number };
+type Saved = { pid: number; startedAt: number; command: string; port: number | null; url: string | null; tunnel?: Tunnel; proxy?: Proxy };
+// Serve and Share reach a server through its no-cache proxy on port + PROXY_OFFSET (5200-5299, outside the server range).
+export const PROXY_OFFSET = 100;
+const proxyUrl = (port: number) => `http://127.0.0.1:${port + PROXY_OFFSET}`;
 const LOG_MAX = 1024 * 1024, LOG_KEEP = 256 * 1024, POLL_MS = 250;
 // Bun ends a request that is idle for 10 s, so Start waits only a few seconds for the port; the card keeps
 // asking while a server is starting, and the link is added once the port answers.
@@ -97,6 +105,7 @@ export class Runner {
   statePath(proj: string, name: string) { return this.base(proj, name) + ".json"; }
   logPath(proj: string, name: string) { return this.base(proj, name) + ".log"; }
   tunnelLogPath(proj: string, name: string) { return this.base(proj, name) + ".tunnel.log"; }
+  proxyLogPath(proj: string, name: string) { return this.base(proj, name) + ".proxy.log"; }
   private exitPath(proj: string, name: string) { return this.base(proj, name) + ".exit"; }
 
   private read(proj: string, name: string): Saved | null {
@@ -133,6 +142,7 @@ export class Runner {
     const base = { pid: saved.pid, startedAt: saved.startedAt };
     if ((await this.ops.isAlive(saved.pid, saved.startedAt)) === false) {
       await this.endTunnel(saved);
+      await this.endProxy(saved);
       const code = lastExit(this.tail(this.logPath(proj, def.name)));
       if (saved.port !== null) await this.ops.serveOff(saved.port);
       writeFileSync(this.exitPath(proj, def.name), JSON.stringify({ code }));
@@ -142,8 +152,9 @@ export class Runner {
     if (saved.port === null) return this.shape(def, { ...base, state: "running" });
     const host = await this.ops.portOpen(saved.port);
     if (!host) return this.shape(def, { ...base, state: "starting" });
+    await this.ensureProxy(proj, def.name, saved, `http://${host.includes(":") ? `[${host}]` : host}:${saved.port}`);
     if (!saved.url) {
-      saved.url = await this.ops.serveOn(saved.port, host);
+      saved.url = await this.ops.serveOn(saved.port, proxyUrl(saved.port));
       if (saved.url) this.save(proj, def.name, saved);
     }
     const share = await this.tunnelState(proj, def.name, saved);
@@ -166,6 +177,24 @@ export class Runner {
     return t.url ? { sharing: "on", publicUrl: t.url } : { sharing: "starting" };
   }
 
+  // A running server always has its proxy: started once the port answers, and again if it died (Serve keeps pointing
+  // at the same proxy port, so the link does not change).
+  private async ensureProxy(proj: string, name: string, saved: Saved, target: string) {
+    const p = saved.proxy;
+    if (p && (await this.ops.isAlive(p.pid, p.startedAt)) !== false) return;
+    try {
+      const pid = await this.ops.startProxy(saved.port! + PROXY_OFFSET, target, this.proxyLogPath(proj, name));
+      saved.proxy = { pid, startedAt: this.ops.now() };
+    } catch { delete saved.proxy; }
+    this.save(proj, name, saved);
+  }
+
+  private async endProxy(saved: Saved) {
+    const p = saved.proxy;
+    if (p && (await this.ops.isAlive(p.pid, p.startedAt)) !== false) await this.ops.stopProxy(p.pid);
+    delete saved.proxy;
+  }
+
   private async endTunnel(saved: Saved) {
     const t = saved.tunnel;
     if (t && (await this.ops.isAlive(t.pid, t.startedAt)) !== false) await this.ops.killTree(t.pid);
@@ -183,7 +212,7 @@ export class Runner {
     if (now.sharing) return now;
     const saved = this.read(proj, def.name), host = await this.ops.portOpen(def.port);
     if (!saved || !host) return { ...now, error: "start the server first" };
-    const cmd = this.ops.tunnelCommand(`http://${host.includes(":") ? `[${host}]` : host}:${def.port}`);
+    const cmd = this.ops.tunnelCommand(proxyUrl(def.port));
     if (!cmd) return { ...now, error: "cloudflared is not installed" };
     const log = this.tunnelLogPath(proj, def.name);
     writeFileSync(log, ""); // a link from an earlier share must never be read as this one's
@@ -250,6 +279,7 @@ export class Runner {
     const saved = this.read(proj, def.name);
     if (saved) {
       await this.endTunnel(saved);
+      await this.endProxy(saved);
       if ((await this.ops.isAlive(saved.pid, saved.startedAt)) !== false) await this.ops.killTree(saved.pid);
       if (saved.port !== null) await this.ops.serveOff(saved.port);
       rmSync(this.statePath(proj, def.name), { force: true });
@@ -375,6 +405,12 @@ export function realOps(): Ops {
         return child.pid;
       } finally { closeSync(fd); }
     },
+    async startProxy(listen, target, log) {
+      // This process's own executable runs nocache.ts: bun itself, or opencode.exe acting as bun on the PC.
+      const nocache = join(import.meta.dir, "nocache.ts");
+      return this.spawnDetached(`"${process.execPath}" "${nocache}" ${listen} ${target}`, dirname(nocache), { BUN_BE_BUN: "1" }, log);
+    },
+    async stopProxy(pid) { await this.killTree(pid); },
     async killTree(pid) {
       if (win) await run(["taskkill", "/PID", String(pid), "/T", "/F"], 15000);
       else try { process.kill(-pid, "SIGKILL"); } catch {}
@@ -394,9 +430,9 @@ export function realOps(): Ops {
       for (const host of ["127.0.0.1", "::1"]) if (await answers(host, port)) return host;
       return null;
     },
-    async serveOn(port, host) {
+    async serveOn(port, target) {
       if (!serve) return null;
-      const r = await run([tsExe, "serve", "--bg", `--https=${port}`, `http://${host.includes(":") ? `[${host}]` : host}:${port}`], 30000);
+      const r = await run([tsExe, "serve", "--bg", `--https=${port}`, target], 30000);
       if (r.code !== 0) return null;
       if (!dns) {
         try { dns = String(JSON.parse((await run([tsExe, "status", "--json"], 15000)).out).Self.DNSName || "").replace(/\.$/, "") || null; }
