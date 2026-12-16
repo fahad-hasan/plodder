@@ -14,6 +14,7 @@ import { createResolver, strataSlot, strataTimings } from "./modelserver";
 import { chainCost, chainSessionIds, transpileTs } from "./chaincost";
 import { createProject } from "./newproject";
 import { listDir, parseRef, projectDir, rawImage, readText } from "./files";
+import { parseServers, realOps, Runner } from "./servers";
 import { DownWatch, taskNotes, type Note, type TaskSnap } from "./notify";
 import { newVapidKeys, sendPush, validSub, type PushSub, type VapidKeys } from "./webpush";
 
@@ -24,6 +25,9 @@ const cfg = { port: 4097, roots: ["D:/Code"], opencode: "http://127.0.0.1:4096",
   keyDir: join(homedir(), ".unsloth", "studio", "auth"), serverLog: "D:/Code/_utils/logs/llamacpp.err.log", stackJson: "D:/Code/_utils/llm-stack.json",
   opencodeJson: join(homedir(), ".config", "opencode", "opencode.json"), openrouterKey: "D:/Code/_harness/secrets/openrouter.key",
   vramTotal: 16 * 1024 ** 3, historyHours: 6, queuePort: 4099, ...(existsSync(cfgFile) ? JSON.parse(readFileSync(cfgFile, "utf8")) : {}) };
+
+// Project servers' state and logs live next to the harness (D:\\Code\\_harness\\servers), so they outlive a dashboard restart.
+const serverRunner = new Runner(process.env.PLODDER_SERVERS_DIR || join(dirname(here), "servers"), realOps());
 
 function readJson(p: string): any { try { return JSON.parse(readFileSync(p, "utf8")); } catch { return null; } }
 const normPath = (s: any) => String(s ?? "").replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
@@ -972,6 +976,25 @@ Bun.serve({
           "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'" } });
       }
       return json({ error: "not found" }, 404);
+    }
+    if (url.pathname === "/api/servers" || url.pathname.startsWith("/api/servers/")) {
+      // Project servers (plan 2026-12-16-plodder-servers): owner-only; the list is re-read from the project's servers.json
+      // on every request, so the project decides what can run.
+      const route = url.pathname.slice("/api/servers".length).replace(/^\//, "");
+      const action = /^(start|stop|restart)$/.test(route) ? route : null;
+      if (action && (req.method !== "POST" || req.headers.get("x-harness") !== "1")) return json({ error: "POST from the dashboard only" }, 403);
+      if (!who(req).canEdit) return json({ error: "owner only" }, 403);
+      const body: any = action ? await req.json().catch(() => ({})) : null;
+      const proj = projectDir(cfg.roots, String((body ? body.dir : url.searchParams.get("dir")) ?? ""));
+      if (!proj || (route !== "" && route !== "log" && !action)) return json({ error: "not found" }, 404);
+      const file = join(proj, "servers.json");
+      const hasFile = existsSync(file);
+      const { servers, errors } = parseServers(hasFile ? readFileSync(file, "utf8") : null);
+      if (route === "") return json({ servers: await serverRunner.list(proj, servers), errors, hasFile });
+      const def = servers.find((d) => d.name === (body ? body.name : url.searchParams.get("name")));
+      if (!def) return json({ error: "not found" }, 404);
+      if (route === "log") return json({ text: serverRunner.log(proj, def.name) });
+      return json(await serverRunner[action as "start" | "stop" | "restart"](proj, def));
     }
     if (url.pathname === "/api/runs") {
       const out = [], label = names(), busy = await busyDirs();

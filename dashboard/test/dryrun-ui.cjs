@@ -510,6 +510,46 @@ function startEnv() {
     expect('files: another tailnet user is refused', (await fapi('list', { path: '' }, { 'tailscale-user-login': 'someone@else.example' })).status, 403);
     expect('files: a folder outside the roots is not found', (await (await fetch(`${DASH}/api/files/list?dir=${encodeURIComponent(env.tmp)}&path=`)).status), 404);
 
+    // Project servers API (plan 2026-12-16-plodder-servers, Task 3): owner-only, servers.json re-read per request, Serve off.
+    const SD = path.join(env.code, 'servers-demo');
+    fs.mkdirSync(SD, { recursive: true });
+    fs.writeFileSync(path.join(SD, 'servers.json'), JSON.stringify({ servers: [
+      { name: 'web', command: `node -e "require('http').createServer((q,s)=>s.end('hi')).listen(process.env.PORT,'127.0.0.1')"`, port: 5150 },
+      { name: 'job', command: `node -e "console.log('built')"` },
+    ] }));
+    const sapi = async (route, body, headers = { 'x-harness': '1' }) => {
+      const r = body === undefined
+        ? await fetch(`${DASH}/api/servers${route}${route.includes('?') ? '&' : '?'}dir=${encodeURIComponent(SD)}`, { headers })
+        : await fetch(`${DASH}/api/servers/${route}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ dir: SD, ...body }) });
+      return { status: r.status, body: await r.json().catch(() => null) };
+    };
+    const states = (b) => (b?.servers ?? []).map((x) => `${x.name}:${x.state}`).join(',');
+    const sl = await sapi('');
+    expect('servers: both entries listed, stopped', `${sl.status} ${states(sl.body)} ${sl.body?.hasFile} ${sl.body?.errors?.length}`, '200 web:stopped,job:stopped true 0');
+    const sw = await sapi('start', { name: 'web' });
+    expect('servers: start web runs it', `${sw.status} ${sw.body?.state}`, '200 running');
+    const hi = await fetch('http://127.0.0.1:5150/').then((r) => r.text()).catch((e) => 'ERR ' + e.message);
+    expect('servers: the web server answers', hi, 'hi');
+    expect('servers: no link with Serve off', sw.body?.url ?? null, null);
+    const ss = await sapi('stop', { name: 'web' });
+    expect('servers: stop web', `${ss.status} ${ss.body?.state}`, '200 stopped');
+    const gone = await fetch('http://127.0.0.1:5150/').then(() => 'open').catch(() => 'refused');
+    expect('servers: port 5150 is closed after stop', gone, 'refused');
+    const sj = await sapi('start', { name: 'job' });
+    expect('servers: start job', `${sj.status} ${sj.body?.state}`, '200 running');
+    await new Promise((r) => setTimeout(r, 2000));
+    const sj2 = (await sapi('')).body?.servers?.find((x) => x.name === 'job');
+    expect('servers: the job exits with code 0', `${sj2?.state} ${sj2?.exitCode}`, 'exited 0');
+    expect('servers: the job log has its output', /built/.test((await sapi('/log?name=job')).body?.text ?? ''), true);
+    expect('servers: another tailnet user is refused', (await sapi('', undefined, { 'tailscale-user-login': 'someone@else.example' })).status, 403);
+    expect('servers: a POST from another tailnet user is refused', (await sapi('start', { name: 'web' }, { 'x-harness': '1', 'tailscale-user-login': 'someone@else.example' })).status, 403);
+    expect('servers: a POST without x-harness is refused', (await sapi('start', { name: 'web' }, {})).status, 403);
+    expect('servers: an unknown name is not found', (await sapi('start', { name: 'nope' })).status, 404);
+    expect('servers: a folder outside the roots is not found', (await (await fetch(`${DASH}/api/servers?dir=${encodeURIComponent(env.tmp)}`)).status), 404);
+    const nofile = path.join(env.code, 'no-servers'); fs.mkdirSync(nofile, { recursive: true });
+    const nf = await (await fetch(`${DASH}/api/servers?dir=${encodeURIComponent(nofile)}`)).json().catch(() => null);
+    expect('servers: no servers.json gives an empty list', `${nf?.hasFile} ${nf?.servers?.length}`, 'false 0');
+
     // Syntax colouring (Task 5): the vendored highlight.js files, and nothing else under /vendor.
     const vend = async (u) => { const r = await fetch(DASH + u); return `${r.status} ${r.status === 200 ? r.headers.get('content-type') : ''}`.trim(); };
     expect('hljs: core script served', await vend('/vendor/hljs/highlight.min.js'), '200 text/javascript');

@@ -96,6 +96,8 @@ export async function startDryRun(o: { dashboard?: boolean; failAt?: "queue"; qu
       HOME: home, PATH: `${bin}:${process.env.PATH ?? ""}`, OPENCODE_URL: oc.url, HARNESS_CHAIN_CLI: join(HERE, "fakecli.ts"),
       PLODDER_QUEUE_LAUNCH: "spawn", BUN_OPTIONS: `--preload=${join(HERE, "tracer.ts")}`, DRYRUN_DIR: tmp,
       HARNESS_EFFORT_FILE: join(tmp, "local-effort.json"),
+      // Project servers: never touch the Mac's own Tailscale Serve in a dry run (plan 2026-12-16-plodder-servers).
+      PLODDER_SERVE: "off",
     });
     // apply-config's effort map, for chains whose Coder steps carry an effort (plan 2026-12-15-coder-effort-dropdown).
     writeFileSync(env.HARNESS_EFFORT_FILE, JSON.stringify({ low: "strata/m-effort-low", high: "strata/m-effort-high", xhigh: "strata/m-effort-xhigh" }));
