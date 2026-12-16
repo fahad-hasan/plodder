@@ -835,11 +835,31 @@ describe("build guide", () => {
     expect(first).toContain("Build a counter page.");
   });
 
-  test("review steps get no guide", async () => {
+  test("a Quick Review gets no guide", async () => {
     put(root, ".harness/project.json", JSON.stringify({ kind: "game" }));
     const b = new FakeBackend(root, () => "NOTES\nnone");
     await runChain(chainFile([{ agent: "quick-review", model: "local" }]), gdeps(b));
     expect(b.prompts()[0].text).not.toContain("BUILD GUIDE");
+    expect(b.prompts()[0].text).not.toContain("CHECK GUIDE");
+  });
+
+  // plan 2026-12-16-guides-for-all-agents
+  test("a local Judge's first message carries the Check part, not the Build part", async () => {
+    put(root, ".harness/project.json", JSON.stringify({ kind: "game" }));
+    const b = new FakeBackend(root, () => "NOTES\nnone");
+    await runChain(chainFile([{ agent: "judge", model: "local" }]), gdeps(b));
+    const first = b.prompts()[0].text!;
+    expect(first).toContain("CHECK GUIDE (opencode/guides/game.md, Check part; follow it):\n- Play it.");
+    expect(first).not.toContain("scale by frame time");
+  });
+
+  test("an Investigate step gets the Check part", async () => {
+    put(root, ".harness/project.json", JSON.stringify({ kind: "game" }));
+    const b = new FakeBackend(root, () => "NOTES\nnone");
+    await runChain(chainFile([{ agent: "investigate", model: "local" }]), gdeps(b));
+    const first = b.prompts()[0].text!;
+    expect(first).toContain("CHECK GUIDE (opencode/guides/game.md, Check part; follow it):\n- Play it.");
+    expect(first).not.toContain("BUILD GUIDE");
   });
 
   test("no project.json, an unknown kind or a broken file give no guide", async () => {

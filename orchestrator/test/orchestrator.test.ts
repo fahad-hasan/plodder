@@ -724,6 +724,33 @@ describe("planner v2 in the build, and recovery", () => {
     writeFileSync(join(dir, "plan.md"), "# Plan: approved\n");
   };
 
+  // plan 2026-12-16-guides-for-all-agents
+  test("an approved plan's scope kind becomes the project's project.json; the project's own file wins", async () => {
+    put(root, "guides-src/game.md", "# Guide: game\n\n## Build (worker)\n\n- Time.\n");
+    put(root, "guides-src/web.md", "# Guide: web\n\n## Build (worker)\n\n- Forms.\n");
+    const pd = join(root, "approved");
+    const tasks = [{ ...card("t1"), covers: ["R1"] }, { ...card("t2", { depends_on: ["t1"] }), covers: ["R2"] }];
+    writePlan(pd, tasks);
+    writeFileSync(join(pd, "scope.json"), JSON.stringify({ request: "x", scope: { goal: "g", domain: "d", domain_slug: "d", kind: "game", features: [], questions: [] } }));
+    await new Orchestrator({ root, request: "x", backend: new FakeBackend(root, honest(tasks)), log: quiet, planDir: pd, guidesDir: join(root, "guides-src") }).run();
+    expect(JSON.parse(readFileSync(join(root, ".harness", "project.json"), "utf8"))).toEqual({ kind: "game" });
+    writeFileSync(join(pd, "scope.json"), JSON.stringify({ request: "x", scope: { goal: "g", domain: "d", domain_slug: "d", kind: "web", features: [], questions: [] } }));
+    rmSync(join(root, ".harness", "runs"), { recursive: true, force: true });
+    await new Orchestrator({ root, request: "x", backend: new FakeBackend(root, honest(tasks)), log: quiet, planDir: pd, guidesDir: join(root, "guides-src") }).run();
+    expect(JSON.parse(readFileSync(join(root, ".harness", "project.json"), "utf8"))).toEqual({ kind: "game" });
+  });
+
+  test("a scope kind with no guide (or none) writes no project.json", async () => {
+    put(root, "guides-src/game.md", "# Guide: game\n\n## Build (worker)\n\n- Time.\n");
+    const pd = join(root, "approved");
+    const tasks = [{ ...card("t1"), covers: ["R1"] }, { ...card("t2", { depends_on: ["t1"] }), covers: ["R2"] }];
+    writePlan(pd, tasks);
+    writeFileSync(join(pd, "scope.json"), JSON.stringify({ request: "x", scope: { goal: "g", domain: "d", domain_slug: "d", kind: "none", features: [], questions: [] } }));
+    const st = await new Orchestrator({ root, request: "x", backend: new FakeBackend(root, honest(tasks)), log: quiet, planDir: pd, guidesDir: join(root, "guides-src") }).run();
+    expect(st.outcome).toBe("done");
+    expect(existsSync(join(root, ".harness", "project.json"))).toBe(false);
+  });
+
   test("an approved plan is built as is: no planner call; cards carry their requirements and contracts", async () => {
     const pd = join(root, "approved");
     const tasks = [{ ...card("t1"), covers: ["R1"] }, { ...card("t2", { depends_on: ["t1"] }), covers: ["R2"] }];
@@ -879,6 +906,35 @@ describe("continuous worker (plan v2): a safety net, guidance in the prompt", ()
     expect(st.tasks.t1.state).toBe("failed");
     expect(st.outcome).toBe("failed");
     expect(events().some((e) => e.kind === "model_unreachable")).toBe(true);
+  });
+
+  // plan 2026-12-16-guides-for-all-agents
+  test("the design turn gets the Build part and the judge the Check part of the project's guide", async () => {
+    const guides = join(root, "guides-src");
+    put(root, "guides-src/game.md", "# Guide: game\n\n## Build (worker)\n\n- Time: scale by frame time.\n\n## Check (judge)\n\n- Play it.\n");
+    put(root, ".harness/project.json", JSON.stringify({ kind: "game" }));
+    put(root, "index.html", "<h1>hi</h1>");
+    const tasks = [card("t1")];
+    const base = honest(tasks);
+    const judged: string[] = [];
+    const fake = new PollingFake(root, (ctx) => {
+      if (ctx.agent === "harness-judge") { judged.push(ctx.text); return "NOTES\nnone"; }
+      if (ctx.agent === "harness-reviewer") return OK;
+      return base(ctx);
+    });
+    await v2(fake, { guidesDir: guides, acceptance: true, judge: true, probe: async () => ({ ok: true, errors: [], renderer: "ANGLE (AMD Radeon)", frames: [{ name: "started", file: "s.png", mean: 50, spread: 20, change: null }] }) }).run();
+    expect(fake.designs[0].text).toContain("BUILD GUIDE (opencode/guides/game.md, Build part; follow it):\n- Time: scale by frame time.");
+    expect(fake.designs[0].text).not.toContain("Play it.");
+    expect(judged.length).toBe(1);
+    expect(judged[0]).toContain("CHECK GUIDE (opencode/guides/game.md, Check part; follow it):\n- Play it.");
+    expect(judged[0]).not.toContain("scale by frame time");
+  });
+
+  test("without a declared kind the design turn and judge get no guide", async () => {
+    put(root, "guides-src/game.md", "# Guide: game\n\n## Build (worker)\n\n- Time.\n\n## Check (judge)\n\n- Play it.\n");
+    const fake = new PollingFake(root, honest([card("t1")]));
+    await v2(fake, { guidesDir: join(root, "guides-src") }).run();
+    expect(fake.designs[0].text).not.toContain("GUIDE (opencode/guides");
   });
 
   test("two tasks share one worker session; turn events are well formed; state says continuous", async () => {

@@ -10,6 +10,7 @@ import { makePlan, validatePlan, validatePlanLenient, PLANNER_AGENT, type Requir
 import { runAcceptance, fixTask, buildCommand, isGpu, type Check, type Probe, type AcceptanceResult, type StepTimeline } from "./acceptance";
 import { timelineBlock } from "./timeline";
 export { describeField, settled, timelineBlock } from "./timeline";
+import { GUIDES_DIR, guidePart, projectKind, declareKind } from "./guides";
 import { WorkerSession, WORKER_AGENT, handover, taskMessage as v2TaskMessage, designMessage, DESIGN_FILE } from "./worker";
 import { WRITE_TOOLS, type Backend, type Session, type Turn } from "./opencode";
 import { verifyCandidates as projectChecks, checksNow, playtestNow, writePointer, readPointer, latestCheckpoint, checkpointSnapshot, readWorkerTasks, type RunPointer, type WorkerTasks } from "./checks";
@@ -109,6 +110,7 @@ export interface Options {
   planDir?: string;         // an approved plan (plan.json from `cli.ts plan`): build it instead of planning
   retryFailed?: boolean;    // with resume: failed tasks run again, even in a finished run
   skillsDir?: string;       // harness skills (plan/*.md, domains/*.md) for planning in one go
+  guidesDir?: string;       // product guides (opencode/guides); tests point it at their own
   acceptance?: boolean;     // check the built product after the last task (default: on; runs what the project declares)
   probe?: Probe;            // tests replace the browser
   // Continuous worker (plan v2). Defaults are starting points, all run options (CLI flags), none tuned to a project.
@@ -497,6 +499,7 @@ export class Orchestrator {
       if (problems.length) throw new Error(`the plan in ${this.o.planDir} is not valid:\n- ${problems.join("\n- ")}`);
       source = this.o.planDir;
       for (const f of ["plan.md", "scope.json", "plan.json"]) if (existsSync(join(this.o.planDir, f))) copyFileSync(join(this.o.planDir, f), join(this.dir, f));
+      try { this.declareKind(JSON.parse(readFileSync(join(this.o.planDir, "scope.json"), "utf8").replace(/^\uFEFF/, "")).scope?.kind); } catch {}
       this.say(`Building the approved plan from ${this.o.planDir}`);
     } else {
       this.say(`Planning (${this.continuous ? `continuous: planner, then ${this.st.workerAgent}` : "phased: planner, task cards"})...`);
@@ -508,6 +511,7 @@ export class Orchestrator {
         lenient: this.continuous, agent: this.o.plannerAgent,
       });
       doc = r.plan; source = "planned in one go (recommendations used)";
+      this.declareKind(r.scope.kind);
       writeFileSync(join(this.dir, "plan.md"), r.markdown);
       if (r.briefText) writeFileSync(join(this.dir, "brief.md"), r.briefText);
       writeFileSync(join(this.dir, "plan.json"), JSON.stringify(r.plan, null, 2));
@@ -515,6 +519,13 @@ export class Orchestrator {
     this.st.plan = { requirements: doc.requirements, contracts: doc.contracts, assumptions: doc.assumptions, out_of_scope: doc.out_of_scope, source };
     return normalize({ summary: doc.summary, test_command: doc.test_command, tasks: doc.tasks.map((t) => ({ ...t, depends_on: [...t.depends_on] })) });
   }
+
+  /** The planner's guide kind for a new build, written to .harness/project.json (the project's own file wins), so
+   *  this build's worker and judge and later chains get the guide (plan 2026-12-16-guides-for-all-agents). */
+  private declareKind(kind: unknown) {
+    if (declareKind(this.o.root, kind, this.o.guidesDir ?? GUIDES_DIR)) this.event("kind_declared", { kind });
+  }
+  private guide(part: "Build" | "Check") { return guidePart(this.o.guidesDir ?? GUIDES_DIR, projectKind(this.o.root), part); }
 
   /** v3 Part A: the worker's first turn. It thinks the whole build through once and writes .harness/design.md, so the
    *  milestones after it are implementation (the baseline's shape: one long think, then fast building). Guidance, not a
@@ -526,7 +537,7 @@ export class Orchestrator {
     const planMd = existsSync(join(this.dir, "plan.md")) ? readFileSync(join(this.dir, "plan.md"), "utf8") : JSON.stringify(this.st.graph, null, 1);
     const brief = existsSync(join(this.dir, "brief.md")) ? readFileSync(join(this.dir, "brief.md"), "utf8") : "";
     this.say(`Design: the worker thinks the whole build through and writes ${DESIGN_FILE}`);
-    let turn = await this.turn(s, designMessage({ summary: this.st.graph!.summary, planMarkdown: planMd, brief, repoMap: repoMap(this.o.root, 6_000), verify: this.st.verify ?? [] }), { kind: "design" });
+    let turn = await this.turn(s, designMessage({ summary: this.st.graph!.summary, planMarkdown: planMd, brief, repoMap: repoMap(this.o.root, 6_000), verify: this.st.verify ?? [], guide: this.guide("Build") }), { kind: "design" });
     this.ws!.after(turn);
     if (!existsSync(file) && turn.finish !== "error") {
       this.event("design_missing", { attempt: 1, finish: turn.finish ?? "done" });
@@ -1269,7 +1280,8 @@ export class Orchestrator {
       if (!turn) {
         const s = await this.o.backend.createSession(this.o.root, "harness-judge", "harness: judge");
         if (!previous?.length) { this.st.judgeSession = s.id; this.save(); }
-        turn = await this.turn(s, text, { kind: "judge" });
+        // A fresh session gets the guide's Check part; a warm re-check already has it.
+        turn = await this.turn(s, [text, this.guide("Check")].filter(Boolean).join("\n\n"), { kind: "judge" });
       }
       if (turn.finish === "error") throw new Error(`the judge's turn errored: ${turn.error?.message ?? "no message"}`);
       const block = turn.text.slice(Math.max(0, turn.text.lastIndexOf("NOTES")));

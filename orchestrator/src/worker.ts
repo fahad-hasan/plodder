@@ -71,12 +71,13 @@ export function taskMessage(o: { task: Task; planContext: string; testCommand: s
 }
 
 /** The worker's first turn in continuous mode (v3 Part A): one long think about the whole build, written down. */
-export function designMessage(o: { summary: string; planMarkdown: string; brief?: string; repoMap: string; verify: string[] }): string {
+export function designMessage(o: { summary: string; planMarkdown: string; brief?: string; repoMap: string; verify: string[]; guide?: string }): string {
   return [
     "DESIGN TURN. Before any milestone, think the whole build through once and write the design. The plan below says what the user gets; how to build it is yours.",
     `PROJECT: ${o.summary}`,
     `THE PLAN (approved scope, requirements and milestones)\n${o.planMarkdown}`,
     o.brief ? `DOMAIN BRIEF (research the planner did)\n${o.brief}` : "",
+    o.guide ?? "",
     `REPO MAP:\n${o.repoMap || "(empty project)"}`,
     o.verify.length ? `Checks that pass now and must keep passing: ${o.verify.join(" ; ")}` : "",
     [

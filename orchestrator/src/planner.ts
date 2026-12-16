@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { join } from "node:path";
 import { extractJson, validate, ancestors, orderProblems, type Graph, type Task } from "./graph";
 import type { Backend, Session, Turn } from "./opencode";
+import { guideKinds } from "./guides";
 
 export const PRIORITIES = ["must", "should", "could", "wont"] as const;
 // `ui`: a script drives the running product (keys, clicks, requests). Older plans call it `playtest`; still accepted.
@@ -18,7 +19,7 @@ export const CHECKS = ["unit", "ui", "playtest", "screenshot", "build", "manual"
 export interface Feature { name: string; priority: (typeof PRIORITIES)[number]; reason: string }
 export interface Question { id: string; question: string; why: string; options: string[]; recommended: string }
 export interface Scope {
-  goal: string; domain: string; domain_slug: string; brief?: string;
+  goal: string; domain: string; domain_slug: string; kind?: string; brief?: string;
   features: Feature[]; questions: Question[];
 }
 export interface Requirement { id: string; text: string; priority: "must" | "should" | "could"; check: (typeof CHECKS)[number] }
@@ -55,7 +56,7 @@ const RID = /^R[0-9]{1,2}$/;
 export function validateScope(s: any, briefExists: (slug: string) => boolean): string[] {
   const e: string[] = [];
   if (typeof s !== "object" || s === null || Array.isArray(s)) return ["the reply must be one JSON object"];
-  for (const k of Object.keys(s)) if (!["goal", "domain", "domain_slug", "brief", "features", "questions"].includes(k)) e.push(`unknown key "${k}"`);
+  for (const k of Object.keys(s)) if (!["goal", "domain", "domain_slug", "kind", "brief", "features", "questions"].includes(k)) e.push(`unknown key "${k}"`);
   if (typeof s.goal !== "string" || s.goal.trim().length < 15) e.push("goal must restate the request in one sentence");
   if (typeof s.domain !== "string" || s.domain.trim().length < 3) e.push("domain must name the kind of product");
   if (typeof s.domain_slug !== "string" || !SLUG.test(s.domain_slug)) e.push("domain_slug must be lowercase words joined by hyphens, like booking-web-app");
@@ -226,10 +227,11 @@ export function renderPlan(r: { scope: Scope; answers: Record<string, string>; p
 }
 
 // ------------------------------------------------------------------ the two stages
-const SCOPE_SHAPE = `{
+export const SCOPE_SHAPE = `{
   "goal": "the request restated in one sentence",
   "domain": "the kind of product, e.g. web app for booking rooms, command-line tool, library",
   "domain_slug": "booking-web-app",
+  "kind": "which product guide fits: one of ${[...guideKinds(), "none"].join(", ")}; none if no guide fits",
   "brief": "markdown domain brief (only when no brief exists for this slug)",
   "features": [{ "name": "...", "priority": "must|should|could|wont", "reason": "one line" }],
   "questions": [{ "id": "q1", "question": "...", "why": "one line: what changes in the build depending on the answer", "options": ["...", "..."], "recommended": "one of the options, copied exactly" }]
@@ -239,6 +241,7 @@ const SCOPE_SHAPE_CONTINUOUS = `{
   "goal": "the request restated in one sentence",
   "domain": "the kind of product, e.g. web app for booking rooms, command-line tool, library",
   "domain_slug": "booking-web-app",
+  "kind": "which product guide fits: one of ${[...guideKinds(), "none"].join(", ")}; none if no guide fits",
   "features": [{ "name": "...", "priority": "must|should|could|wont", "reason": "one line" }],
   "questions": [{ "id": "q1", "question": "...", "why": "one line: what changes in the build depending on the answer", "options": ["...", "..."], "recommended": "one of the options, copied exactly" }]
 }`;

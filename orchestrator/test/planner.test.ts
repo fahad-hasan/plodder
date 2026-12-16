@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { makePlan, validatePlan, repairPlan, validateScope, renderPlan, scopeStage, planStage, followUpStage, validateQuestions, renderQuestions, resolveAnswers } from "../src/planner";
+import { makePlan, validatePlan, repairPlan, validateScope, renderPlan, scopeStage, planStage, followUpStage, validateQuestions, renderQuestions, resolveAnswers, SCOPE_SHAPE } from "../src/planner";
 import type { Backend, Session, Turn } from "../src/opencode";
 
 const scope = (over: any = {}) => ({
@@ -26,6 +26,17 @@ const plan = (over: any = {}) => ({
 
 describe("scope checks", () => {
   test("a good scope passes", () => expect(validateScope(scope(), () => false)).toEqual([]));
+  // plan 2026-12-16-guides-for-all-agents: the guide kind is optional and never refused (an unknown one counts as none)
+  test("the scope may name a guide kind", () => {
+    expect(validateScope(scope({ kind: "game" }), () => false)).toEqual([]);
+    expect(validateScope(scope({ kind: "none" }), () => false)).toEqual([]);
+    expect(validateScope(scope({ kind: "spaceship" }), () => false)).toEqual([]);
+  });
+  test("the scope shape asks for the kind, listing the guides", () => {
+    expect(SCOPE_SHAPE).toContain('"kind"');
+    const line = SCOPE_SHAPE.split("\n").find((l) => l.includes('"kind"'))!;
+    for (const k of ["game", "web", "api", "cli", "none"]) expect(line).toContain(k);
+  });
   test("a new domain needs a brief; an existing one does not", () => {
     expect(validateScope(scope({ brief: undefined }), () => false).join()).toContain("no brief");
     expect(validateScope(scope({ brief: undefined }), () => true)).toEqual([]);

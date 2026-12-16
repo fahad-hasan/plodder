@@ -13,6 +13,7 @@ import { projectPlans, renameRetry } from "./chainfs";
 import { changedFiles, pendingJobs, countFindings, plannerMode, turnDecision, type Effort, type ModelKey, type Step } from "./chainlogic";
 import { OpencodeClient, type Backend, type Session } from "./opencode";
 import { judgePrompt } from "./orchestrator";
+import { GUIDES_DIR, guidePart, projectKind } from "./guides";
 
 export interface ChainFile { task: string; dir: string; request: string; images: string[]; input?: string; steps: Step[] }
 export interface StepState {
@@ -39,7 +40,6 @@ export interface ChainDeps {
 
 const HERE = import.meta.dir;
 const AGENTS_FILE = join(HERE, "..", "..", "opencode", "agents.json");
-const GUIDES_DIR = join(HERE, "..", "..", "opencode", "guides");
 // Written by opencode\apply-config.ps1 (keyless): {"low": "<provider>/<model>-effort-low", "high": ..., "xhigh": ...},
 // the live local model with reasoning_effort set (plan 2026-12-15-coder-effort-dropdown).
 // HARNESS_EFFORT_FILE: the dry run's own map.
@@ -273,22 +273,14 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     return `Operator requests newer than the plan of record (oldest first). Where one differs from the plan, the request wins and its changes are intended: do not undo them to match the plan.\n\n${list
       .map((r) => `Chain ${r.task}${r.task === from ? " (the input came from this chain)" : ""}:\n${cut(r.text)}`).join("\n\n")}`;
   };
-  // The Build part of the guide for the kind the project declares in .harness/project.json (plan
-  // 2026-12-16-coder-build-guide), for Coder steps: the prompt's "read the guide" line was mostly skipped. The harness
-  // never guesses a kind: no file, an unknown kind or a missing guide gives nothing.
-  const buildGuide = (): string => {
-    try {
-      const kind = readJson(join(dir, ".harness", "project.json"))?.kind;
-      if (typeof kind !== "string" || !/^[a-z0-9-]+$/.test(kind)) return "";
-      const text = readText(join(deps.guidesDir ?? GUIDES_DIR, `${kind}.md`)).replace(/\r/g, "");
-      const part = text.match(/^## Build[^\n]*\n([\s\S]*?)(?=^## |(?![\s\S]))/m)?.[1].trim();
-      return part ? `BUILD GUIDE (opencode/guides/${kind}.md, Build part; follow it):\n${part}` : "";
-    } catch { return ""; }
-  };
+  // The project's guide (guides.ts): Coders get the Build part (plan 2026-12-16-coder-build-guide); a local Judge and
+  // Investigate get the Check part (plan 2026-12-16-guides-for-all-agents). The prompts' "read the guide" line was
+  // mostly skipped.
+  const guide = (part: "Build" | "Check") => guidePart(deps.guidesDir ?? GUIDES_DIR, projectKind(dir), part);
   const isCoder = (i: number) => chain.steps[i].agent === "coder" || chain.steps[i].agent === "task-coder";
   const stepInput = (i: number) => [
     requestText(), blocksText(inputBlocks(i)), newerText(), st.planOfRecord ? `Plan of record: ${st.planOfRecord}` : "", noteText(i), imagesText(), shotsText(i),
-    isCoder(i) ? buildGuide() : "",
+    isCoder(i) ? guide("Build") : chain.steps[i].agent === "investigate" ? guide("Check") : "",
   ].filter(Boolean).join("\n\n");
   const earlierFindings = (i: number) => {
     const b = reviewsBefore(i).flatMap(blockOf);
@@ -418,7 +410,7 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     const pj = planJsonFor(judgePlan());
     const requirements = pj ? readJson(pj).requirements : undefined;
     const request = opFindings ? "(none given: judge the product against what it is plainly for)" : chain.request;
-    return [judgePrompt({ requirements, request }), opFindings ? requestText() : "", newerText(), `PROJECT: ${dir}`, earlierFindings(i), noteText(i), imagesText()].filter(Boolean).join("\n\n");
+    return [judgePrompt({ requirements, request }), opFindings ? requestText() : "", newerText(), `PROJECT: ${dir}`, earlierFindings(i), noteText(i), imagesText(), guide("Check")].filter(Boolean).join("\n\n");
   }
 
   /** The cloud Judge reads code only: judge_pack.ps1 packs the spec, the builder's notes, the test run and the source,
