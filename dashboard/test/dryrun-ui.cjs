@@ -597,6 +597,48 @@ function startEnv() {
     await wide.screenshot({ path: path.join(OUT, 'files-hljs.png') });
     await wide.close();
 
+    // Servers card (plan 2026-12-16-plodder-servers, Task 4): on the project Overview, owner only, phone-sized.
+    const shash = (dir) => `${DASH}/?poll=1000#projects/${encodeURIComponent('dir:' + dir)}/overview`;
+    const rowText = (pg, name) => pg.locator(`#servers .srvrow[data-name="${name}"]`).innerText().catch(() => '');
+    const waitRow = async (pg, name, re, ms = 8000) => { const t = Date.now(); while (Date.now() - t < ms) { if (re.test(await rowText(pg, name))) return true; await pg.waitForTimeout(200); } return false; };
+    const sv = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    sv.on('pageerror', (e) => errs.push('servers wide: ' + e.message));
+    await sv.goto(shash(SD)); await sv.waitForSelector('#servers .srvrow', { timeout: 10000 }).catch(() => {});
+    expect('servers card: two rows on the Overview', await sv.locator('#servers .srvrow').count(), 2);
+    expect('servers card: the job shows its exit', await waitRow(sv, 'job', /Exited \(code 0\)/), true);
+    await sv.click('#servers .srvrow[data-name="web"] [data-srv="start"]').catch(() => {});
+    expect('servers card: Start makes web Running', await waitRow(sv, 'web', /Running/), true);
+    expect('servers card: Stop and Restart while running', `${await sv.locator('.srvrow[data-name="web"] [data-srv="stop"]').count()} ${await sv.locator('.srvrow[data-name="web"] [data-srv="restart"]').count()} ${await sv.locator('.srvrow[data-name="web"] [data-srv="start"]').count()}`, '1 1 0');
+    await sv.click('#servers [data-srvlog="job"] summary').catch(() => {});
+    await sv.waitForSelector('#servers [data-srvlog="job"] pre', { timeout: 5000 }).catch(() => {});
+    expect('servers card: the job log opens', /built/.test(await sv.locator('#servers [data-srvlog="job"] pre').innerText().catch(() => '')), true);
+    await sv.waitForTimeout(2500);   // two polls at ?poll=1000
+    expect('servers card: the log stays open across polls', await sv.locator('#servers [data-srvlog="job"][open]').count(), 1);
+    await sv.screenshot({ path: path.join(OUT, 'servers-wide.png') });
+    await sv.click('#servers .srvrow[data-name="web"] [data-srv="stop"]').catch(() => {});
+    expect('servers card: Stop returns web to Stopped', await waitRow(sv, 'web', /Stopped/), true);
+    await sv.goto(shash(path.join(env.code, 'no-servers'))); await sv.waitForFunction(() => { const b = document.querySelector('#servers'); return b && /no-servers$/.test(b.dataset.dir) && !/Loading/.test(b.innerText); }, null, { timeout: 10000 }).catch(() => {});
+    expect('servers card: a project without servers.json says how to add one', await sv.locator('#servers').innerText().catch(() => ''), 'Add servers.json to this project to run its servers from here.');
+    await sv.close();
+    const svp = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    svp.on('pageerror', (e) => errs.push('servers phone: ' + e.message));
+    await svp.goto(shash(SD)); await svp.waitForSelector('#servers .srvrow', { timeout: 10000 }).catch(() => {});
+    await svp.locator('#servers .srvrow[data-name="web"] [data-srv="start"]').tap().catch(() => {});
+    expect('servers card: Start from the phone', await waitRow(svp, 'web', /Running/), true);
+    expect('servers card: no sideways scroll on a phone', await svp.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true);
+    expect('servers card: rows are touch-sized', await svp.locator('#servers .srvrow').first().evaluate((r) => r.getBoundingClientRect().height >= 40, null, { timeout: 3000 }).catch(() => false), true);
+    await svp.locator('#servers').scrollIntoViewIfNeeded().catch(() => {});
+    await svp.screenshot({ path: path.join(OUT, 'servers-phone.png') });
+    await svp.locator('#servers .srvrow[data-name="web"] [data-srv="stop"]').tap().catch(() => {});
+    expect('servers card: Stop from the phone', await waitRow(svp, 'web', /Stopped/), true);
+    await svp.close();
+    const svg = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    await svg.route('**/api/now', async (route) => { const r = await route.fetch(); const j = await r.json(); j.queue.canEdit = false; await route.fulfill({ response: r, json: j }); });
+    await svg.route('**/api/queue', async (route) => { const r = await route.fetch(); const j = await r.json(); j.canEdit = false; await route.fulfill({ response: r, json: j }); });
+    await svg.goto(shash(SD)); await svg.waitForTimeout(3000);
+    expect('servers card: none without edit rights', await svg.locator('#servers').count(), 0);
+    await svg.close();
+
     const ph = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     ph.on('pageerror', (e) => errs.push('files phone: ' + e.message));
     await ph.goto(fhash()); await ph.waitForSelector('#ftree .frow', { timeout: 10000 }).catch(() => {});

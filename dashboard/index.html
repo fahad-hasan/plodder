@@ -357,6 +357,21 @@
   .fcode .hljs-deletion { color: #FF7D7D; }
   .fcode .hljs-emphasis { font-style: italic; } .fcode .hljs-strong { font-weight: 700; }
   .fimg { display: block; max-width: 100%; height: auto; margin-top: 12px; border-radius: 8px; background: repeating-conic-gradient(#ffffff10 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
+  /* Servers card (plan 2026-12-16-plodder-servers): a project's own servers and jobs, owner only. */
+  .srvcard { margin-top: 16px; }
+  .srvrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 34px; padding: 6px 0; border-top: 1px solid var(--line); }
+  .srvrow:first-of-type { border-top: 0; }
+  .srvrow .sname { font-weight: 600; overflow-wrap: anywhere; }
+  .srvrow .sstate { font-size: 13px; }
+  .srvrow .sstate.run { color: var(--done); } .srvrow .sstate.start { color: var(--warn); } .srvrow .sstate.bad { color: var(--fail); } .srvrow .sstate.idle { color: var(--muted); }
+  .srvrow .sbtns { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+  .srvrow .btn[disabled] { opacity: .5; cursor: default; }
+  .srverr { margin: 4px 0; color: var(--warn); font-size: 13px; overflow-wrap: anywhere; }
+  .srvlog { width: 100%; }
+  .srvlog summary { cursor: pointer; color: var(--brand-ink); font-size: 13px; }
+  .srvlog pre { max-height: 280px; overflow: auto; margin: 6px 0 0; padding: 8px 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
+    font: 12px/1.45 var(--f-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+  @media (pointer: coarse) { .srvrow { min-height: 44px; } .srvrow .btn { min-height: 36px; padding: 6px 12px; font-size: 13px; } }
   @media (pointer: coarse) { .frow { min-height: 40px; } }
   @media (max-width: 960px) {
     .files { grid-template-columns: minmax(0, 1fr); margin-top: 10px; }
@@ -781,6 +796,83 @@ const fsize = (n) => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(n
 const fq = (dir, rel) => `dir=${encodeURIComponent(dir)}&path=${encodeURIComponent(rel)}`;
 const fnarrow = () => innerWidth <= 960;
 const fwrap = (st) => st.wrap ?? fnarrow();
+// Servers card (plan 2026-12-16-plodder-servers): the list comes from /api/servers and is kept per project, so a repaint
+// by the poll draws the last answer at once; an open log is a <details data-key>, which paint() keeps open and scrolled.
+const srv = {};   // dir -> { data, logs: { name: text }, busy: Map<name, action>, err: { name: text } }
+const srvOf = (dir) => (srv[dir] ??= { data: null, logs: {}, busy: new Map(), err: {} });
+const srvOpen = new Set();   // "dir|name" of open logs
+function serversCard(dir) {
+  if (!nowd?.queue?.canEdit) return "";
+  return `<section class="srvcard"><h2>Servers</h2><div id="servers" class="card" data-dir="${esc(dir)}">${serversInner(dir)}</div></section>`;
+}
+function serversInner(dir) {
+  const st = srvOf(dir), d = st.data;
+  if (!d) return `<div class="small muted">Loading...</div>`;
+  if (d.error) return `<div class="small muted">${esc(d.error)}</div>`;
+  if (!d.hasFile) return `<div class="small muted">Add servers.json to this project to run its servers from here.</div>`;
+  const errs = d.errors.map((e) => `<div class="srverr">${esc(e)}</div>`).join("");
+  const rows = d.servers.map((s) => {
+    const on = s.state === "running" || s.state === "starting", busy = st.busy.has(s.name), dis = busy ? " disabled" : "";
+    const [cls, word] = s.state === "running" ? ["run", "Running"] : s.state === "starting" ? ["start", "Starting"]
+      : s.state === "exited" ? [s.exitCode ? "bad" : "idle", s.exitCode === null || s.exitCode === undefined ? "Exited" : `Exited (code ${s.exitCode})`] : ["idle", "Stopped"];
+    const dot = { run: "ok", start: "warn", bad: "bad", idle: "" }[cls];
+    const up = on && s.startedAt ? `<span class="small muted">${s.state === "running" ? "up " : "for "}${dur(Date.now() - s.startedAt)}</span>` : "";
+    const btn = (a, label) => `<button class="btn" data-srv="${a}" data-name="${esc(s.name)}"${dis}>${label}</button>`;
+    const doing = { start: "Starting...", stop: "Stopping...", restart: "Restarting..." }[st.busy.get(s.name)];
+    const btns = doing ? `<button class="btn" disabled>${doing}</button>` : on ? btn("stop", "Stop") + btn("restart", "Restart") : btn("start", "Start");
+    const open = s.url ? `<a class="btn" href="${esc(s.url)}" target="_blank" rel="noopener">Open \u2197</a>` : "";
+    const key = `${dir}|${s.name}`, isOpen = srvOpen.has(key), log = st.logs[s.name];
+    const err = st.err[s.name] ? `<div class="srverr" style="width:100%">${esc(st.err[s.name])}</div>` : "";
+    return `<div class="srvrow" data-name="${esc(s.name)}" title="${esc(s.command)}"><span class="dot ${dot}"></span><span class="sname">${esc(s.name)}</span>
+      <span class="sstate ${cls}">${word}</span>${s.port ? `<span class="small muted">port ${s.port}</span>` : `<span class="small muted">job</span>`}${up}
+      <span class="sbtns">${open}${btns}</span>${err}
+      <details class="srvlog" data-srvlog="${esc(s.name)}" data-key="srvlog:${esc(key)}"${isOpen ? " open" : ""}><summary>Log</summary>${isOpen ? `<pre>${log === undefined ? "Loading..." : log ? esc(log) : "(empty)"}</pre>` : ""}</details></div>`;
+  }).join("");
+  return errs + (rows || `<div class="small muted">servers.json lists no servers.</div>`);
+}
+function serversDraw(dir) {
+  const el = $("#servers");
+  if (!el || el.dataset.dir !== dir) return;
+  const pre = [...el.querySelectorAll(".srvlog pre")].map((p) => [p.closest(".srvlog").dataset.srvlog, p.scrollTop, p.scrollTop + p.clientHeight >= p.scrollHeight - 4]);
+  el.innerHTML = serversInner(dir);
+  for (const [name, top, atEnd] of pre) { const p = el.querySelector(`.srvlog[data-srvlog="${CSS.escape(name)}"] pre`); if (p) p.scrollTop = atEnd ? p.scrollHeight : top; }
+}
+let srvTimer = 0;
+async function serversLoad(dir) {
+  const st = srvOf(dir), q = `dir=${encodeURIComponent(dir)}`;
+  try {
+    const r = await fetch(`/api/servers?${q}`, { signal: AbortSignal.timeout(30000) });
+    st.data = r.ok ? await r.json() : { error: r.status === 403 ? "Owner only" : `Could not load the servers (${r.status})` };
+  } catch { st.data = st.data ?? { error: "No connection to the PC" }; }
+  await Promise.all((st.data?.servers ?? []).filter((s) => srvOpen.has(`${dir}|${s.name}`)).map(async (s) => {
+    try { const r = await fetch(`/api/servers/log?${q}&name=${encodeURIComponent(s.name)}`); if (r.ok) st.logs[s.name] = (await r.json()).text; } catch {}
+  }));
+  serversDraw(dir);
+  // Something still starting: look again soon rather than at the next poll.
+  clearTimeout(srvTimer);
+  if ((st.data?.servers ?? []).some((s) => s.state === "starting")) srvTimer = setTimeout(() => { if ($("#servers")?.dataset.dir === dir) serversLoad(dir); }, 2000);
+}
+async function serversAction(dir, name, action) {
+  const st = srvOf(dir);
+  if (st.busy.has(name)) return;
+  st.busy.set(name, action); delete st.err[name]; serversDraw(dir);
+  try {
+    const r = await fetch(`/api/servers/${action}`, { method: "POST", headers: { "content-type": "application/json", "x-harness": "1" }, body: JSON.stringify({ dir, name }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) st.err[name] = j.error ?? `Could not ${action} (${r.status})`;
+    else if (j.error) st.err[name] = j.error;
+  } catch { st.err[name] = "No connection to the PC"; }
+  st.busy.delete(name);
+  await serversLoad(dir);
+}
+document.addEventListener("toggle", (e) => {
+  const d = e.target.closest?.(".srvlog"), box = d?.closest("#servers");
+  if (!d || !box) return;
+  const dir = box.dataset.dir, key = `${dir}|${d.dataset.srvlog}`;
+  if (d.open === srvOpen.has(key)) return;
+  if (d.open) { srvOpen.add(key); serversLoad(dir).then(() => { const p = $("#servers")?.querySelector(`.srvlog[data-srvlog="${CSS.escape(d.dataset.srvlog)}"] pre`); if (p) p.scrollTop = p.scrollHeight; }); }
+  else { srvOpen.delete(key); serversDraw(dir); }
+}, true);
 function filesPane(dir) { return `<div id="files" class="files" data-dir="${esc(dir)}"><div id="ftree" class="ftree card"></div><div id="fview" class="fview"></div></div>`; }
 async function filesGet(u) {
   try { const r = await fetch(u, { signal: AbortSignal.timeout(15000) }); return r.ok ? await r.json() : { error: r.status === 403 ? "Owner only" : r.status === 404 ? "Not found" : `Could not load (${r.status})` }; }
@@ -919,7 +1011,7 @@ function projectHtml(dir) {
     ${cloud > 0 ? statCell("Cloud", usd(cloud), "tokens times price") : statCell("Last active", last ? clock(last) : "-", last ? `${new Date(last).toLocaleDateString([], { month: "short", day: "numeric" })}, ${steps} steps in all` : "")}
   </div>`;
   const recent = all.slice(0, 5), qRecent = tasks.slice(0, 4);
-  const ov = strip + `<div style="margin-top:16px">${folderModelHtml(folderDetails(g))}</div>
+  const ov = strip + serversCard(repo.path) + `<div style="margin-top:16px">${folderModelHtml(folderDetails(g))}</div>
     ${qRecent.length ? `<section><div class="isec">Latest tasks</div>${qRecent.map(qItem).join("")}</section>` : ""}
     <section><h2>Latest sessions</h2>${all.length ? sessionList({ dir: repo.path, sessions: recent }, now, 5) : `<p class="empty">No OpenCode sessions in this project yet.</p>`}
     ${all.length > 5 ? `<button class="btn2" data-dtab="sessions" style="margin-top:8px">All ${all.length} sessions</button>` : ""}</section>`;
@@ -2707,6 +2799,7 @@ async function refresh() {
       showMood();
       paint(`<div class="layout ${mobileDetail ? "detail-open" : ""}"><aside class="side" aria-label="Projects">${projectsHtml()}</aside><div class="detail"><button class="back" data-back>\u2039 Projects</button>${projectHtml(selected.slice(4))}</div></div>`);
       filesDraw();
+      if ($("#servers")) serversLoad($("#servers").dataset.dir);
       ok();
       return;
     }
@@ -2753,6 +2846,8 @@ document.addEventListener("click", (e) => {
   if (nb) { if (nb.dataset.sel) { selected = nb.dataset.sel; mobileDetail = true; if (view !== "projects") go("projects"); else refresh(); } else go("queue"); return; }
 });
 $("#main").addEventListener("click", (e) => {
+  const sv = e.target.closest("[data-srv]");
+  if (sv) { const box = sv.closest("#servers"); if (box && !sv.disabled) serversAction(box.dataset.dir, sv.dataset.name, sv.dataset.srv); return; }
   const qt = e.target.closest("[data-qtask]");
   if (qt) { highlightTask = qt.dataset.qtask; if (view === "queue") refresh(); else go("queue"); return; }
   const st = e.target.closest("[data-stop]");
