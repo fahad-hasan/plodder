@@ -13,7 +13,7 @@ import { projectPlans, renameRetry } from "./chainfs";
 import { changedFiles, pendingJobs, countFindings, plannerMode, turnDecision, type Effort, type ModelKey, type Step } from "./chainlogic";
 import { OpencodeClient, type Backend, type Session } from "./opencode";
 import { judgePrompt } from "./orchestrator";
-import { GUIDES_DIR, guidePart, projectKind } from "./guides";
+import { GUIDES_DIR, declareKind, guidePart, projectKind } from "./guides";
 
 export interface ChainFile { task: string; dir: string; request: string; images: string[]; input?: string; steps: Step[] }
 export interface StepState {
@@ -512,6 +512,8 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
       if (!hasPlan()) throw new Error("cli.ts plan wrote no plan.json");
     }
     collect();                                               // sessions of a call a killed run never recorded
+    // The planner's guide kind for a new project (plan 2026-12-16-guides-for-all-agents); the project's own file wins.
+    try { if (existsSync(scopeF)) declareKind(dir, readJson(scopeF).scope?.kind, deps.guidesDir ?? GUIDES_DIR); } catch {}
     // A planner reads only, so the project as it is now is the project before the step: code present -> feature plan.
     const doc = readJson(join(pdir, "plan.json"));
     const feature = hasCode(dir);

@@ -843,6 +843,36 @@ describe("build guide", () => {
     expect(b.prompts()[0].text).not.toContain("CHECK GUIDE");
   });
 
+  // plan 2026-12-16-guides-for-all-agents: a Planner step's kind becomes the project's project.json
+  const planWithKind = (kind: string) => (argv: string[]) => {
+    const out = arg(argv, "--out");
+    mkdirSync(out, { recursive: true });
+    writeFileSync(join(out, "plan.json"), JSON.stringify({ summary: "A game.", requirements: [], tasks: [] }));
+    writeFileSync(join(out, "plan.md"), "# Plan\nA game.\n");
+    writeFileSync(join(out, "scope.json"), JSON.stringify({ scope: { goal: "g", domain: "d", domain_slug: "d", kind, features: [], questions: [] } }));
+    return 0;
+  };
+  test("a Planner step's kind becomes project.json, and the Coder after it gets the Build part", async () => {
+    rmSync(join(root, ".harness", "project.json"), { force: true });
+    onSpawn = planWithKind("game");
+    const b = new FakeBackend(root, () => "Done.");
+    const st = await runChain(chainFile([{ agent: "planner", model: "opus" }, coder]), gdeps(b));
+    expect(st.result).toBe("done");
+    expect(JSON.parse(readFileSync(join(root, ".harness", "project.json"), "utf8"))).toEqual({ kind: "game" });
+    expect(b.prompts()[0].text).toContain("BUILD GUIDE (opencode/guides/game.md, Build part; follow it):");
+  });
+
+  test("a Planner step never replaces the project's own project.json, and writes none for a kind with no guide", async () => {
+    put(root, ".harness/project.json", JSON.stringify({ kind: "web" }));
+    onSpawn = planWithKind("game");
+    await runChain(chainFile([{ agent: "planner", model: "opus" }, coder]), gdeps(new FakeBackend(root, () => "Done.")));
+    expect(JSON.parse(readFileSync(join(root, ".harness", "project.json"), "utf8"))).toEqual({ kind: "web" });
+    rmSync(join(root, ".harness"), { recursive: true, force: true });
+    onSpawn = planWithKind("none");
+    await runChain(chainFile([{ agent: "planner", model: "opus" }, coder]), gdeps(new FakeBackend(root, () => "Done.")));
+    expect(existsSync(join(root, ".harness", "project.json"))).toBe(false);
+  });
+
   // plan 2026-12-16-guides-for-all-agents
   test("a local Judge's first message carries the Check part, not the Build part", async () => {
     put(root, ".harness/project.json", JSON.stringify({ kind: "game" }));
