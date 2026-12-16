@@ -1,0 +1,1 @@
+Read in batches: once you know the next files you need, ask for them together in one step (up to 5 read, grep or glob calls at once), not one per step. Every step re-reads the whole conversation, so fewer steps is faster and cheaper.

@@ -103,8 +103,12 @@ try {
         foreach ($id in 'coder-local', 'task-coder-local') { Check "$id has no model key (default model, no effort/thinking)" (-not $agents.$id.PSObject.Properties['model']) }
         Check "judge-local runs on the effort-xhigh variant (got: $($agents.'judge-local'.model))" ([string]$agents.'judge-local'.model -match '-effort-xhigh$')
 
-        # Every system file exists; only the local planner and research prompts carry the web part.
+        # Every system file exists; only the local planner and research prompts carry the web part; every generated
+        # agent, and no hidden one, carries the batch part (plan 2026-12-16-investigate-batch-reads).
         $webLine = (Get-Content (Join-Path $PSScriptRoot 'agents\parts\web.md') -TotalCount 1)
+        $batchPart = Join-Path $PSScriptRoot 'agents\parts\batch.md'
+        $batchLine = if (Test-Path $batchPart) { Get-Content $batchPart -TotalCount 1 } else { '(agents\parts\batch.md is missing)' }
+        $hiddenIds = @((Get-Content (Join-Path $PSScriptRoot 'agents.json') -Raw | ConvertFrom-Json).hidden)
         foreach ($id in $ids) {
             $sys = [string]$agents.$id.system
             $path = if ($sys -match '^\{file:(.+)\}$') { $Matches[1] } else { $null }
@@ -114,6 +118,9 @@ try {
                 $hasWeb = (Get-Content $path -Raw).Contains($webLine)
                 $wantWeb = $id -in 'planner-local', 'research-local'
                 Check "$id web part $(if ($wantWeb) { 'present' } else { 'absent' })" ($hasWeb -eq $wantWeb)
+                $hasBatch = (Get-Content $path -Raw).Contains($batchLine)
+                $wantBatch = $id -notin $hiddenIds
+                Check "$id batch part $(if ($wantBatch) { 'present' } else { 'absent' })" ($hasBatch -eq $wantBatch)
             }
         }
 
