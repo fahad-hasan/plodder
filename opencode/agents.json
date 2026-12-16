@@ -30,7 +30,7 @@
     {
       "key": "judge", "label": "Judge",
       "description": "Reports critical and major bugs against the plan (read-only)",
-      "prompt": "agents/judge-cloud.md", "steps": 20,
+      "prompt": "agents/judge-cloud.md", "steps": 50,
       "tools": ["read", "glob", "grep", "list"],
       "models": {
         "local": { "prompt": "agents/judge-local.md", "steps": null, "tools": ["read", "glob", "grep", "list", "shell"], "extras": ["judge-temp", "guides", "no-vendor"] },
@@ -41,7 +41,7 @@
     {
       "key": "investigate", "label": "Investigate",
       "description": "Investigates the bugs you report: scope, likely causes with file:line, the smallest fix and the fastest way to test it (no edits); a Coder fixes from its report",
-      "prompt": "agents/investigate.md", "steps": 30,
+      "prompt": "agents/investigate.md", "steps": 80,
       "tools": ["read", "glob", "grep", "list"],
       "models": {
         "local": { "prompt": "agents/investigate-local.md", "steps": null, "tools": ["read", "glob", "grep", "list", "shell"], "extras": ["judge-temp", "guides", "no-vendor"] },
