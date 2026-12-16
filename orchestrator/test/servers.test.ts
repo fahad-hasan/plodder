@@ -79,3 +79,193 @@ describe("commandFor", () => {
     expect(commandFor({ name: "j", command: "npm run build {port}", port: null })).toBe("npm run build {port}");
   });
 });
+
+// Task 2: the runner, driven through fake ops (pids, open ports and Serve calls in memory).
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach } from "bun:test";
+import { type Ops, Runner, type ServerDef } from "../../dashboard/servers";
+
+function fakeOps(openAfterPolls = 2) {
+  let nextPid = 100, t = 1_000_000;
+  const alive = new Map<number, boolean>(), portOf = new Map<number, number>();
+  const open = new Set<number>(), pending = new Map<number, number>();
+  const calls = { spawn: [] as { cmd: string; cwd: string; env: Record<string, string>; log: string; pid: number }[],
+    kill: [] as number[], on: [] as number[], off: [] as number[], probes: 0 };
+  const ops: Ops = {
+    spawnDetached(cmd, cwd, env, log) {
+      const pid = nextPid++;
+      alive.set(pid, true);
+      calls.spawn.push({ cmd, cwd, env, log, pid });
+      if (env.PORT) { portOf.set(pid, Number(env.PORT)); pending.set(Number(env.PORT), openAfterPolls); }
+      return pid;
+    },
+    killTree(pid) { calls.kill.push(pid); alive.set(pid, false); const p = portOf.get(pid); if (p) { open.delete(p); pending.delete(p); } },
+    isAlive(pid) { return alive.get(pid) === true; },
+    async portOpen(port) {
+      calls.probes++;
+      const left = pending.get(port);
+      if (left !== undefined) { if (left <= 1) { pending.delete(port); open.add(port); } else pending.set(port, left - 1); }
+      return open.has(port);
+    },
+    async serveOn(port) { calls.on.push(port); return `https://pc.example.ts.net:${port}`; },
+    async serveOff(port) { calls.off.push(port); },
+    now() { return (t += 1000); },
+  };
+  return { ops, calls, alive, open, pending };
+}
+
+describe("Runner", () => {
+  let dir = "";
+  const proj = "/tmp/projects/demo";
+  const web: ServerDef = { name: "web", command: "serve --port {port}", port: 5101 };
+  const job: ServerDef = { name: "job", command: "npm run build", port: null };
+  const fresh = () => (dir = mkdtempSync(join(tmpdir(), "servers-state-")));
+  afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); });
+
+  test("start runs the filled command and turns serve on once the port opens", async () => {
+    const f = fakeOps(2), r = new Runner(fresh(), f.ops, 5000);
+    const s = await r.start(proj, web);
+    expect(f.calls.spawn.length).toBe(1);
+    expect(f.calls.spawn[0].cmd).toBe("serve --port 5101");
+    expect(f.calls.spawn[0].cwd).toBe(proj);
+    expect(f.calls.spawn[0].env.PORT).toBe("5101");
+    expect(s.state).toBe("running");
+    expect(s.url).toBe("https://pc.example.ts.net:5101");
+    expect(s.pid).toBe(f.calls.spawn[0].pid);
+    expect(f.calls.on).toEqual([5101]);
+    expect(existsSync(r.statePath(proj, "web"))).toBe(true);
+  });
+
+  test("start refuses a port that is already open", async () => {
+    const f = fakeOps(), r = new Runner(fresh(), f.ops, 5000);
+    f.open.add(5101);
+    const s = await r.start(proj, web);
+    expect(f.calls.spawn.length).toBe(0);
+    expect(s.error).toBe("port 5101 is already in use");
+    expect(s.state).toBe("stopped");
+  });
+
+  test("start is a no-op while running", async () => {
+    const f = fakeOps(1), r = new Runner(fresh(), f.ops, 5000);
+    const a = await r.start(proj, web), b = await r.start(proj, web);
+    expect(b.pid).toBe(a.pid);
+    expect(b.state).toBe("running");
+    expect(b.error).toBeUndefined();
+    expect(f.calls.spawn.length).toBe(1);
+  });
+
+  test("two starts at the same moment make one process", async () => {
+    const f = fakeOps(1), r = new Runner(fresh(), f.ops, 5000);
+    const [a, b] = await Promise.all([r.start(proj, web), r.start(proj, web)]);
+    expect(f.calls.spawn.length).toBe(1);
+    expect(a.pid).toBe(b.pid);
+  });
+
+  test("a server whose port never opens stays starting", async () => {
+    const f = fakeOps(1000), r = new Runner(fresh(), f.ops, 50);
+    const s = await r.start(proj, web);
+    expect(s.state).toBe("starting");
+    expect(f.calls.on).toEqual([]);
+    f.pending.delete(5101); f.open.add(5101);
+    const [l] = await r.list(proj, [web]);
+    expect(l.state).toBe("running");
+    expect(l.url).toBe("https://pc.example.ts.net:5101");
+    await r.list(proj, [web]);
+    expect(f.calls.on).toEqual([5101]);
+  });
+
+  test("stop kills the tree and turns serve off", async () => {
+    const f = fakeOps(1), r = new Runner(fresh(), f.ops, 5000);
+    const s = await r.start(proj, web);
+    const t = await r.stop(proj, web);
+    expect(f.calls.kill).toEqual([s.pid!]);
+    expect(f.calls.off).toEqual([5101]);
+    expect(t.state).toBe("stopped");
+    expect(existsSync(r.statePath(proj, "web"))).toBe(false);
+    expect((await r.list(proj, [web]))[0].state).toBe("stopped");
+  });
+
+  test("listServers turns serve off for a dead server", async () => {
+    const f = fakeOps(1), r = new Runner(fresh(), f.ops, 5000);
+    const s = await r.start(proj, web);
+    writeFileSync(f.calls.spawn[0].log, "listening\nError: crashed\n[plodder] exit 1\n");
+    f.alive.set(s.pid!, false); f.open.delete(5101);
+    const [l] = await r.list(proj, [web]);
+    expect(l.state).toBe("exited");
+    expect(l.exitCode).toBe(1);
+    expect(f.calls.off).toEqual([5101]);
+    expect(existsSync(r.statePath(proj, "web"))).toBe(false);
+    const [again] = await r.list(proj, [web]);
+    expect(again.state).toBe("exited");
+    expect(again.exitCode).toBe(1);
+    expect(f.calls.off).toEqual([5101]);
+  });
+
+  test("a job has no port and no serve", async () => {
+    const f = fakeOps(), r = new Runner(fresh(), f.ops, 5000);
+    const s = await r.start(proj, job);
+    expect(s.state).toBe("running");
+    expect(f.calls.spawn[0].env.PORT).toBeUndefined();
+    expect(f.calls.probes).toBe(0);
+    writeFileSync(f.calls.spawn[0].log, "built\n[plodder] exit 0\n");
+    f.alive.set(s.pid!, false);
+    const [l] = await r.list(proj, [job]);
+    expect(l.state).toBe("exited");
+    expect(l.exitCode).toBe(0);
+    expect(f.calls.on).toEqual([]);
+    expect(f.calls.off).toEqual([]);
+    expect(f.calls.probes).toBe(0);
+  });
+
+  test("a start after an exit clears the old exit", async () => {
+    const f = fakeOps(), r = new Runner(fresh(), f.ops, 5000);
+    const s = await r.start(proj, job);
+    writeFileSync(f.calls.spawn[0].log, "[plodder] exit 2\n");
+    f.alive.set(s.pid!, false);
+    expect((await r.list(proj, [job]))[0].state).toBe("exited");
+    const t = await r.start(proj, job);
+    expect(t.state).toBe("running");
+    expect(t.exitCode).toBeUndefined();
+  });
+
+  test("state survives a new runner instance", async () => {
+    const f = fakeOps(1), state = fresh();
+    const s = await new Runner(state, f.ops, 5000).start(proj, web);
+    const [l] = await new Runner(state, f.ops, 5000).list(proj, [web]);
+    expect(l.state).toBe("running");
+    expect(l.pid).toBe(s.pid);
+    expect(l.url).toBe(s.url);
+    expect(l.startedAt).toBe(s.startedAt);
+  });
+
+  test("restart stops then starts", async () => {
+    const f = fakeOps(1), r = new Runner(fresh(), f.ops, 5000);
+    const a = await r.start(proj, web);
+    const b = await r.restart(proj, web);
+    expect(f.calls.kill).toEqual([a.pid!]);
+    expect(f.calls.spawn.length).toBe(2);
+    expect(b.pid).not.toBe(a.pid);
+    expect(b.state).toBe("running");
+  });
+
+  test("log returns the last lines", async () => {
+    const f = fakeOps(), r = new Runner(fresh(), f.ops, 5000);
+    await r.start(proj, job);
+    writeFileSync(f.calls.spawn[0].log, Array.from({ length: 500 }, (_, i) => `line ${i + 1}`).join("\n") + "\n");
+    const out = r.log(proj, "job").split("\n");
+    expect(out.length).toBe(200);
+    expect(out[199]).toBe("line 500");
+    expect(r.log(proj, "nothing")).toBe("");
+  });
+
+  test("a log over 1 MB is cut to its tail at start", async () => {
+    const f = fakeOps(), r = new Runner(fresh(), f.ops, 5000);
+    writeFileSync(r.logPath(proj, "job"), "x".repeat(1_100_000) + "\nTAIL\n");
+    await r.start(proj, job);
+    const size = readFileSync(r.logPath(proj, "job")).length;
+    expect(size).toBeLessThanOrEqual(256 * 1024 + 200);
+    expect(readFileSync(r.logPath(proj, "job"), "utf8")).toContain("TAIL");
+  });
+});

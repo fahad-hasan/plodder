@@ -1,8 +1,11 @@
 // Project servers: a project declares its servers and jobs in servers.json at its root, and the owner starts,
 // stops and restarts them from the project page (plan 2026-12-16-plodder-servers).
 // A server has a port and gets a tailnet-only HTTPS link through Tailscale Serve; a job has no port and runs to the end.
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { basename } from "node:path";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
+import { basename, join } from "node:path";
 
 export type ServerDef = { name: string; command: string; port: number | null };
 
@@ -48,4 +51,238 @@ export function projectKey(proj: string): string {
 
 export function commandFor(def: ServerDef): string {
   return def.port === null ? def.command : def.command.replaceAll("{port}", String(def.port));
+}
+
+export type ServerState = {
+  name: string; command: string; port: number | null;
+  state: "running" | "starting" | "stopped" | "exited";
+  pid?: number; startedAt?: number; exitCode?: number | null; url?: string; error?: string;
+};
+
+// Everything that touches the operating system, so the runner can be tested with a fake.
+export interface Ops {
+  spawnDetached(cmd: string, cwd: string, env: Record<string, string>, log: string): number;
+  killTree(pid: number): void;
+  // startedAt guards against a reused pid: a live process that started at another time is not ours.
+  isAlive(pid: number, startedAt: number): boolean;
+  portOpen(port: number): Promise<boolean>;
+  serveOn(port: number): Promise<string | null>;
+  serveOff(port: number): Promise<void>;
+  now(): number;
+}
+
+type Saved = { pid: number; startedAt: number; command: string; port: number | null; url: string | null };
+const LOG_MAX = 1024 * 1024, LOG_KEEP = 256 * 1024, POLL_MS = 250;
+
+export class Runner {
+  private locks = new Map<string, Promise<unknown>>();
+  constructor(private stateDir: string, private ops: Ops, private startWaitMs = 20000) {}
+
+  private base(proj: string, name: string) { return join(this.stateDir, `${projectKey(proj)}__${name}`); }
+  statePath(proj: string, name: string) { return this.base(proj, name) + ".json"; }
+  logPath(proj: string, name: string) { return this.base(proj, name) + ".log"; }
+  private exitPath(proj: string, name: string) { return this.base(proj, name) + ".exit"; }
+
+  private read(proj: string, name: string): Saved | null {
+    try { return JSON.parse(readFileSync(this.statePath(proj, name), "utf8")); } catch { return null; }
+  }
+  private save(proj: string, name: string, s: Saved) {
+    mkdirSync(this.stateDir, { recursive: true });
+    writeFileSync(this.statePath(proj, name), JSON.stringify(s));
+  }
+
+  // One action at a time per entry, so two quick presses never make two processes.
+  private serial<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.locks.get(key) ?? Promise.resolve();
+    const next = prev.catch(() => {}).then(fn);
+    this.locks.set(key, next);
+    next.finally(() => { if (this.locks.get(key) === next) this.locks.delete(key); }).catch(() => {});
+    return next;
+  }
+
+  private shape(def: ServerDef, extra: Partial<ServerState>): ServerState {
+    return { name: def.name, command: def.command, port: def.port, state: "stopped", ...extra };
+  }
+
+  // Reads the state of one entry and settles it: a dead process becomes "exited" and loses its Serve port,
+  // a live one gets its link once its port answers.
+  private async status(proj: string, def: ServerDef): Promise<ServerState> {
+    const saved = this.read(proj, def.name);
+    if (!saved) {
+      try {
+        const code = JSON.parse(readFileSync(this.exitPath(proj, def.name), "utf8")).code;
+        return this.shape(def, { state: "exited", exitCode: code });
+      } catch { return this.shape(def, { state: "stopped" }); }
+    }
+    const base = { pid: saved.pid, startedAt: saved.startedAt };
+    if (!this.ops.isAlive(saved.pid, saved.startedAt)) {
+      const code = lastExit(this.tail(this.logPath(proj, def.name)));
+      if (saved.port !== null) await this.ops.serveOff(saved.port);
+      writeFileSync(this.exitPath(proj, def.name), JSON.stringify({ code }));
+      rmSync(this.statePath(proj, def.name), { force: true });
+      return this.shape(def, { ...base, state: "exited", exitCode: code });
+    }
+    if (saved.port === null) return this.shape(def, { ...base, state: "running" });
+    if (!(await this.ops.portOpen(saved.port))) return this.shape(def, { ...base, state: "starting" });
+    if (!saved.url) {
+      saved.url = await this.ops.serveOn(saved.port);
+      if (saved.url) this.save(proj, def.name, saved);
+    }
+    return this.shape(def, { ...base, state: "running", ...(saved.url ? { url: saved.url } : {}) });
+  }
+
+  list(proj: string, defs: ServerDef[]): Promise<ServerState[]> {
+    return Promise.all(defs.map((d) => this.serial(this.base(proj, d.name), () => this.status(proj, d))));
+  }
+
+  start(proj: string, def: ServerDef): Promise<ServerState> {
+    return this.serial(this.base(proj, def.name), () => this.doStart(proj, def));
+  }
+
+  private async doStart(proj: string, def: ServerDef): Promise<ServerState> {
+    const now = await this.status(proj, def);
+    if (now.state === "running" || now.state === "starting") return now;
+    if (def.port !== null && (await this.ops.portOpen(def.port)))
+      return this.shape(def, { state: "stopped", error: `port ${def.port} is already in use` });
+    mkdirSync(this.stateDir, { recursive: true });
+    const log = this.logPath(proj, def.name);
+    trimLog(log);
+    rmSync(this.exitPath(proj, def.name), { force: true });
+    const command = commandFor(def);
+    const env: Record<string, string> = def.port !== null ? { PORT: String(def.port) } : {};
+    let pid: number;
+    try { pid = this.ops.spawnDetached(command, proj, env, log); } catch (e) {
+      return this.shape(def, { state: "stopped", error: `could not start: ${(e as Error).message}` });
+    }
+    const saved: Saved = { pid, startedAt: this.ops.now(), command, port: def.port, url: null };
+    this.save(proj, def.name, saved);
+    if (def.port !== null) {
+      const until = Date.now() + this.startWaitMs;
+      while (Date.now() < until && this.ops.isAlive(pid, saved.startedAt) && !(await this.ops.portOpen(def.port)))
+        await Bun.sleep(POLL_MS);
+    }
+    return this.status(proj, def);
+  }
+
+  stop(proj: string, def: ServerDef): Promise<ServerState> {
+    return this.serial(this.base(proj, def.name), () => this.doStop(proj, def));
+  }
+
+  private async doStop(proj: string, def: ServerDef): Promise<ServerState> {
+    const saved = this.read(proj, def.name);
+    if (saved) {
+      if (this.ops.isAlive(saved.pid, saved.startedAt)) this.ops.killTree(saved.pid);
+      if (saved.port !== null) await this.ops.serveOff(saved.port);
+      rmSync(this.statePath(proj, def.name), { force: true });
+      // Give the port a moment to close, so a Restart does not see it as taken.
+      if (saved.port !== null) for (let i = 0; i < 20 && (await this.ops.portOpen(saved.port)); i++) await Bun.sleep(POLL_MS);
+    }
+    rmSync(this.exitPath(proj, def.name), { force: true });
+    return this.shape(def, { state: "stopped" });
+  }
+
+  restart(proj: string, def: ServerDef): Promise<ServerState> {
+    return this.serial(this.base(proj, def.name), async () => { await this.doStop(proj, def); return this.doStart(proj, def); });
+  }
+
+  log(proj: string, name: string, lines = 200): string {
+    const all = this.tail(this.logPath(proj, name)).replace(/\r/g, "").replace(/\n$/, "");
+    return all ? all.split("\n").slice(-lines).join("\n") : "";
+  }
+
+  // The end of a log, without reading a large file whole.
+  private tail(file: string, bytes = LOG_KEEP): string {
+    try {
+      const size = statSync(file).size, fd = openSync(file, "r");
+      try {
+        const n = Math.min(size, bytes), buf = Buffer.alloc(n);
+        readSync(fd, buf, 0, n, size - n);
+        return buf.toString("utf8");
+      } finally { closeSync(fd); }
+    } catch { return ""; }
+  }
+}
+
+function lastExit(log: string): number | null {
+  const all = [...log.matchAll(/\[plodder\] exit (-?\d+)/g)];
+  return all.length ? Number(all[all.length - 1][1]) : null;
+}
+
+function trimLog(file: string) {
+  try {
+    if (statSync(file).size <= LOG_MAX) return;
+    const buf = readFileSync(file);
+    writeFileSync(file, buf.subarray(buf.length - LOG_KEEP));
+  } catch {}
+}
+
+// The real operating system. Windows is the PC; the POSIX branch serves the Mac dry run.
+export function realOps(): Ops {
+  const win = process.platform === "win32";
+  const serve = process.env.PLODDER_SERVE !== "off";
+  const tsExe = win && existsSync("C:\\Program Files\\Tailscale\\tailscale.exe") ? "C:\\Program Files\\Tailscale\\tailscale.exe" : "tailscale";
+  let dns: string | null = null;
+  const ps = (cmd: string) => spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", cmd], { encoding: "utf8", windowsHide: true });
+  const q = (s: string) => s.replace(/'/g, "''");
+  return {
+    spawnDetached(cmd, cwd, env, log) {
+      if (win) {
+        // A wrapper batch file: its lines are read one at a time, so %errorlevel% is the command's own exit code.
+        // "call" keeps npm.cmd and the like from ending the wrapper early.
+        const wrapper = log.replace(/\.log$/, ".cmd");
+        const sets = Object.entries(env).map(([k, v]) => `set "${k}=${v}"`);
+        writeFileSync(wrapper, ["@echo off", ...sets, `cd /d "${cwd}"`, `call ${cmd}`, "echo [plodder] exit %errorlevel%", ""].join("\r\n"));
+        const r = ps(`$p = Start-Process -FilePath cmd.exe -ArgumentList '/d /s /c ""${q(wrapper)}" >> "${q(log)}" 2>&1"' ` +
+          `-WorkingDirectory '${q(cwd)}' -WindowStyle Hidden -PassThru; $p.Id`);
+        const pid = Number((r.stdout || "").trim().split(/\s+/).pop());
+        if (!pid) throw new Error((r.stderr || "Start-Process gave no pid").trim().slice(0, 300));
+        return pid;
+      }
+      const fd = openSync(log, "a");
+      try {
+        const child = spawn("sh", ["-c", `${cmd}\necho "[plodder] exit $?"`], { cwd, env: { ...process.env, ...env }, detached: true, stdio: ["ignore", fd, fd] });
+        child.unref();
+        if (!child.pid) throw new Error("spawn gave no pid");
+        return child.pid;
+      } finally { closeSync(fd); }
+    },
+    killTree(pid) {
+      if (win) spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true });
+      else try { process.kill(-pid, "SIGKILL"); } catch {}
+    },
+    isAlive(pid, startedAt) {
+      if (win) {
+        const r = ps(`$p = Get-Process -Id ${Number(pid)} -ErrorAction SilentlyContinue; if ($p) { [DateTimeOffset]::new($p.StartTime).ToUnixTimeMilliseconds() }`);
+        const t = Number((r.stdout || "").trim());
+        return t > 0 && Math.abs(t - startedAt) < 15000;
+      }
+      try { process.kill(pid, 0); return true; } catch { return false; }
+    },
+    portOpen(port) {
+      return new Promise((done) => {
+        const s = connect({ host: "127.0.0.1", port });
+        const end = (v: boolean) => { s.destroy(); done(v); };
+        s.setTimeout(500, () => end(false));
+        s.once("connect", () => end(true));
+        s.once("error", () => end(false));
+      });
+    },
+    async serveOn(port) {
+      if (!serve) return null;
+      const r = spawnSync(tsExe, ["serve", "--bg", `--https=${port}`, `http://127.0.0.1:${port}`], { encoding: "utf8", windowsHide: true, timeout: 30000 });
+      if (r.status !== 0) return null;
+      if (!dns) {
+        try {
+          const st = spawnSync(tsExe, ["status", "--json"], { encoding: "utf8", windowsHide: true, timeout: 15000 });
+          dns = String(JSON.parse(st.stdout).Self.DNSName || "").replace(/\.$/, "") || null;
+        } catch { dns = null; }
+      }
+      return dns ? `https://${dns}:${port}` : null;
+    },
+    async serveOff(port) {
+      if (!serve) return;
+      spawnSync(tsExe, ["serve", `--https=${port}`, "off"], { encoding: "utf8", windowsHide: true, timeout: 30000 });
+    },
+    now: () => Date.now(),
+  };
 }
