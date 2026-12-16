@@ -257,12 +257,15 @@ async function run(cmd: string[], ms: number): Promise<{ code: number | null; ou
   } catch { return { code: null, out: "" }; }
 }
 
-// The Windows wrapper batch file. Its lines are read one at a time, so %errorlevel% is the command's own exit code.
-// The command runs in its own cmd (/s keeps its inner quotes), so "a && npm start" returns to the wrapper: a bare
-// batch file such as npm.cmd after && would otherwise end the wrapper and lose the exit line.
-export function winWrapper(cmd: string, cwd: string, env: Record<string, string>): string {
+// The Windows batch files. The command goes in its own file exactly as typed (its quoting stays as written), and the
+// wrapper calls that file. A bare batch file after && in it (npm start) ends the command file, not the wrapper, so
+// control comes back and %errorlevel% is the command's own exit code.
+export function winWrapper(cmd: string, cwd: string, env: Record<string, string>, runFile: string): { wrapper: string; run: string } {
   const sets = Object.entries(env).map(([k, v]) => `set "${k}=${v}"`);
-  return ["@echo off", ...sets, `cd /d "${cwd}"`, `cmd /d /s /c "${cmd}"`, "echo [plodder] exit %errorlevel%", ""].join("\r\n");
+  return {
+    run: ["@echo off", `cd /d "${cwd}"`, cmd, ""].join("\r\n"),
+    wrapper: ["@echo off", ...sets, `call "${runFile}"`, "echo [plodder] exit %errorlevel%", ""].join("\r\n"),
+  };
 }
 
 function answers(host: string, port: number): Promise<boolean> {
@@ -285,8 +288,10 @@ export function realOps(): Ops {
   return {
     async spawnDetached(cmd, cwd, env, log) {
       if (win) {
-        const wrapper = log.replace(/\.log$/, ".cmd");
-        writeFileSync(wrapper, winWrapper(cmd, cwd, env));
+        const wrapper = log.replace(/\.log$/, ".cmd"), runFile = log.replace(/\.log$/, ".run.cmd");
+        const w = winWrapper(cmd, cwd, env, runFile);
+        writeFileSync(runFile, w.run);
+        writeFileSync(wrapper, w.wrapper);
         const r = await ps(`$p = Start-Process -FilePath cmd.exe -ArgumentList '/d /s /c ""${q(wrapper)}" >> "${q(log)}" 2>&1"' ` +
           `-WorkingDirectory '${q(cwd)}' -WindowStyle Hidden -PassThru; $p.Id`, 30000);
         const pid = Number(r.out.trim().split(/\s+/).pop());

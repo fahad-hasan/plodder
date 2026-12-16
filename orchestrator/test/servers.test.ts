@@ -333,13 +333,15 @@ describe("review minors", () => {
   const job: ServerDef = { name: "job", command: "npm run build && npm start", port: null };
   afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); });
 
-  test("the Windows wrapper runs the whole command in its own cmd", () => {
-    const w = winWrapper("npm run build && npm start", "D:\\Code\\x", { PORT: "5101" });
-    expect(w).toContain('cmd /d /s /c "npm run build && npm start"');
-    expect(w).not.toMatch(/^call /m);
-    expect(w).toContain('set "PORT=5101"');
-    expect(w).toContain('cd /d "D:\\Code\\x"');
-    expect(w).toContain("echo [plodder] exit %errorlevel%");
+  test("the Windows wrapper calls the command from its own file, written as typed", () => {
+    const cmd = `node -e "x=>s.end('v6 ok')" && npm start`;
+    const w = winWrapper(cmd, "D:\\Code\\x", { PORT: "5101" }, "D:\\s\\k__web.run.cmd");
+    expect(w.run.split("\r\n")).toContain(cmd);
+    expect(w.run).toContain('cd /d "D:\\Code\\x"');
+    expect(w.wrapper).toContain('set "PORT=5101"');
+    expect(w.wrapper).toContain('call "D:\\s\\k__web.run.cmd"');
+    expect(w.wrapper).not.toContain(cmd);
+    expect(w.wrapper).toContain("echo [plodder] exit %errorlevel%");
   });
 
   test("an exit line from an earlier run is not shown", async () => {
