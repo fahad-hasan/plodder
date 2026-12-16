@@ -31,9 +31,25 @@ $own = @($all | ? { $f = $_; $dirs = $f.FullName.Substring($root.Length + 1).Spl
 $files = $own | ? { ($textExt -contains $_.Extension.ToLower()) -and
   $_.Name -notmatch '\.min\.|\.map$|^package-lock\.json$|^yarn\.lock$|^pnpm-lock' -and $_.Length -le 150KB } | Sort-Object FullName
 $skipped = $own | ? { $_.Length -gt 150KB -and $textExt -contains $_.Extension.ToLower() }
-Add "===== PROJECT FILES ($($files.Count)) ====="
-foreach ($f in $files) { $rel = $f.FullName.Substring($root.Length + 1).Replace('\', '/'); Add "----- FILE: $rel -----"; Add (Get-Content $f.FullName -Raw -Encoding UTF8) }
+# Left out by content (plan 2026-12-16-judge-pack-size; a 949k-character pack was 97% project files): macOS "._" files
+# and anything with a NUL byte are binary; a file with a line over 1,000 characters is data (model geometry, baked
+# arrays), named so the judge can read it if it matters; an exact copy is named once, pointing at the first.
+$packed = @(); $binary = @(); $data = @(); $seen = @{}
+foreach ($f in $files) {
+  $rel = $f.FullName.Substring($root.Length + 1)
+  $text = Get-Content $f.FullName -Raw -Encoding UTF8
+  if ($null -eq $text) { $text = '' }
+  if ($f.Name.StartsWith('._') -or $text.Contains([char]0)) { $binary += $rel; continue }
+  if (($text -split "`n" | ? { $_.Length -gt 1000 } | Select -First 1)) { $data += $rel; continue }
+  $hash = [BitConverter]::ToString([Security.Cryptography.SHA1]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($text)))
+  $packed += [pscustomobject]@{ Rel = $rel.Replace('\', '/'); Text = $text; SameAs = $seen[$hash] }
+  if (-not $seen.ContainsKey($hash)) { $seen[$hash] = $rel.Replace('\', '/') }
+}
+Add "===== PROJECT FILES ($($packed.Count)) ====="
+foreach ($e in $packed) { if ($e.SameAs) { Add "----- FILE: $($e.Rel) (same as $($e.SameAs)) -----" } else { Add "----- FILE: $($e.Rel) -----"; Add $e.Text } }
+if ($data) { Add "===== NOT INCLUDED (data: a line over 1000 characters; read one if it matters): $($data -join ', ') =====" }
+if ($binary) { Add "===== NOT INCLUDED (binary): $($binary -join ', ') =====" }
 if ($skipped) { Add "===== NOT INCLUDED (over 150 KB, likely vendored): $(($skipped | % { $_.FullName.Substring($root.Length + 1) }) -join ', ') =====" }
 if ($dotDirs.Count) { Add "===== NOT INCLUDED (dot-folders): $(@($dotDirs) -join ', ') =====" }
 [IO.File]::WriteAllText($Out, $sb.ToString(), (New-Object Text.UTF8Encoding $false))
-"packed $($files.Count) files, $([math]::Round((Get-Item $Out).Length / 1KB)) KB -> $Out"
+"packed $($packed.Count) files, $([math]::Round((Get-Item $Out).Length / 1KB)) KB -> $Out"
