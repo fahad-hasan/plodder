@@ -367,6 +367,7 @@
   .srvrow .sbtns { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; }
   .srvrow .btn[disabled] { opacity: .5; cursor: default; }
   .srverr { margin: 4px 0; color: var(--warn); font-size: 13px; overflow-wrap: anywhere; }
+  .srvcmd { width: 100%; margin-top: -2px; overflow-wrap: anywhere; }
   .srvlog { width: 100%; }
   .srvlog summary { cursor: pointer; color: var(--brand-ink); font-size: 13px; }
   .srvlog pre { max-height: 280px; overflow: auto; margin: 6px 0 0; padding: 8px 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
@@ -823,9 +824,9 @@ function serversInner(dir) {
     const open = s.url ? `<a class="btn" href="${esc(s.url)}" target="_blank" rel="noopener">Open \u2197</a><button class="btn" data-srvcopy="${esc(s.url)}">Copy link</button>` : "";
     const key = `${dir}|${s.name}`, isOpen = srvOpen.has(key), log = st.logs[s.name];
     const err = st.err[s.name] ? `<div class="srverr" style="width:100%">${esc(st.err[s.name])}</div>` : "";
-    return `<div class="srvrow" data-name="${esc(s.name)}" title="${esc(s.command)}"><span class="dot ${dot}"></span><span class="sname">${esc(s.name)}</span>
+    return `<div class="srvrow" data-name="${esc(s.name)}"><span class="dot ${dot}"></span><span class="sname">${esc(s.name)}</span>
       <span class="sstate ${cls}">${word}</span>${s.port ? `<span class="small muted">port ${s.port}</span>` : `<span class="small muted">job</span>`}${up}${s.orphan ? `<span class="small" style="color:var(--warn)">no longer in servers.json</span>` : ""}
-      <span class="sbtns">${open}${btns}</span>${err}
+      <span class="sbtns">${open}${btns}</span><div class="srvcmd mono small muted">${esc(s.command)}</div>${err}
       <details class="srvlog" data-srvlog="${esc(s.name)}" data-key="srvlog:${esc(key)}"${isOpen ? " open" : ""}><summary>Log</summary>${isOpen ? `<pre>${log === undefined ? "Loading..." : log ? esc(log) : "(empty)"}</pre>` : ""}</details></div>`;
   }).join("");
   return errs + (rows || `<div class="small muted">servers.json lists no servers.</div>`);

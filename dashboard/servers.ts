@@ -3,7 +3,7 @@
 // A server has a port and gets a tailnet-only HTTPS link through Tailscale Serve; a job has no port and runs to the end.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { basename, join } from "node:path";
 
@@ -68,8 +68,9 @@ export interface Ops {
   // startedAt guards against a reused pid: a live process that started at another time is not ours.
   // null = could not tell (the check failed or timed out): the server is kept, never written off.
   isAlive(pid: number, startedAt: number): Maybe<boolean | null>;
-  portOpen(port: number): Promise<boolean>;
-  serveOn(port: number): Promise<string | null>;
+  // The address that answered (127.0.0.1, else ::1 for a server that bound localhost as IPv6), or null.
+  portOpen(port: number): Promise<string | null>;
+  serveOn(port: number, host: string): Promise<string | null>;
   serveOff(port: number): Promise<void>;
   now(): number;
 }
@@ -129,9 +130,10 @@ export class Runner {
       return this.shape(def, { ...base, state: "exited", exitCode: code });
     }
     if (saved.port === null) return this.shape(def, { ...base, state: "running" });
-    if (!(await this.ops.portOpen(saved.port))) return this.shape(def, { ...base, state: "starting" });
+    const host = await this.ops.portOpen(saved.port);
+    if (!host) return this.shape(def, { ...base, state: "starting" });
     if (!saved.url) {
-      saved.url = await this.ops.serveOn(saved.port);
+      saved.url = await this.ops.serveOn(saved.port, host);
       if (saved.url) this.save(proj, def.name, saved);
     }
     return this.shape(def, { ...base, state: "running", ...(saved.url ? { url: saved.url } : {}) });
@@ -153,6 +155,8 @@ export class Runner {
     mkdirSync(this.stateDir, { recursive: true });
     const log = this.logPath(proj, def.name);
     trimLog(log);
+    // The exit code is read only after the last start line, so an earlier run's exit line is never shown.
+    appendFileSync(log, `${START_LINE} ${new Date(this.ops.now()).toISOString()}\n`);
     rmSync(this.exitPath(proj, def.name), { force: true });
     const command = commandFor(def);
     const env: Record<string, string> = def.port !== null ? { PORT: String(def.port) } : {};
@@ -225,8 +229,11 @@ export class Runner {
   }
 }
 
+const START_LINE = "[plodder] start";
+
 function lastExit(log: string): number | null {
-  const all = [...log.matchAll(/\[plodder\] exit (-?\d+)/g)];
+  const at = log.lastIndexOf(START_LINE);
+  const all = [...(at >= 0 ? log.slice(at) : log).matchAll(/\[plodder\] exit (-?\d+)/g)];
   return all.length ? Number(all[all.length - 1][1]) : null;
 }
 
@@ -250,6 +257,24 @@ async function run(cmd: string[], ms: number): Promise<{ code: number | null; ou
   } catch { return { code: null, out: "" }; }
 }
 
+// The Windows wrapper batch file. Its lines are read one at a time, so %errorlevel% is the command's own exit code.
+// The command runs in its own cmd (/s keeps its inner quotes), so "a && npm start" returns to the wrapper: a bare
+// batch file such as npm.cmd after && would otherwise end the wrapper and lose the exit line.
+export function winWrapper(cmd: string, cwd: string, env: Record<string, string>): string {
+  const sets = Object.entries(env).map(([k, v]) => `set "${k}=${v}"`);
+  return ["@echo off", ...sets, `cd /d "${cwd}"`, `cmd /d /s /c "${cmd}"`, "echo [plodder] exit %errorlevel%", ""].join("\r\n");
+}
+
+function answers(host: string, port: number): Promise<boolean> {
+  return new Promise((done) => {
+    const s = connect({ host, port });
+    const end = (v: boolean) => { s.destroy(); done(v); };
+    s.setTimeout(500, () => end(false));
+    s.once("connect", () => end(true));
+    s.once("error", () => end(false));
+  });
+}
+
 export function realOps(): Ops {
   const win = process.platform === "win32";
   const serve = process.env.PLODDER_SERVE !== "off";
@@ -260,11 +285,8 @@ export function realOps(): Ops {
   return {
     async spawnDetached(cmd, cwd, env, log) {
       if (win) {
-        // A wrapper batch file: its lines are read one at a time, so %errorlevel% is the command's own exit code.
-        // "call" keeps npm.cmd and the like from ending the wrapper early.
         const wrapper = log.replace(/\.log$/, ".cmd");
-        const sets = Object.entries(env).map(([k, v]) => `set "${k}=${v}"`);
-        writeFileSync(wrapper, ["@echo off", ...sets, `cd /d "${cwd}"`, `call ${cmd}`, "echo [plodder] exit %errorlevel%", ""].join("\r\n"));
+        writeFileSync(wrapper, winWrapper(cmd, cwd, env));
         const r = await ps(`$p = Start-Process -FilePath cmd.exe -ArgumentList '/d /s /c ""${q(wrapper)}" >> "${q(log)}" 2>&1"' ` +
           `-WorkingDirectory '${q(cwd)}' -WindowStyle Hidden -PassThru; $p.Id`, 30000);
         const pid = Number(r.out.trim().split(/\s+/).pop());
@@ -294,18 +316,13 @@ export function realOps(): Ops {
       }
       try { process.kill(pid, 0); return true; } catch { return false; }
     },
-    portOpen(port) {
-      return new Promise((done) => {
-        const s = connect({ host: "127.0.0.1", port });
-        const end = (v: boolean) => { s.destroy(); done(v); };
-        s.setTimeout(500, () => end(false));
-        s.once("connect", () => end(true));
-        s.once("error", () => end(false));
-      });
+    async portOpen(port) {
+      for (const host of ["127.0.0.1", "::1"]) if (await answers(host, port)) return host;
+      return null;
     },
-    async serveOn(port) {
+    async serveOn(port, host) {
       if (!serve) return null;
-      const r = await run([tsExe, "serve", "--bg", `--https=${port}`, `http://127.0.0.1:${port}`], 30000);
+      const r = await run([tsExe, "serve", "--bg", `--https=${port}`, `http://${host.includes(":") ? `[${host}]` : host}:${port}`], 30000);
       if (r.code !== 0) return null;
       if (!dns) {
         try { dns = String(JSON.parse((await run([tsExe, "status", "--json"], 15000)).out).Self.DNSName || "").replace(/\.$/, "") || null; }

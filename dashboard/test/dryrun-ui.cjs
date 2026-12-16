@@ -635,6 +635,7 @@ function startEnv() {
     await svp.goto(shash(SD)); await svp.waitForSelector('#servers .srvrow', { timeout: 10000 }).catch(() => {});
     await svp.locator('#servers .srvrow[data-name="web"] [data-srv="start"]').tap().catch(() => {});
     expect('servers card: Start from the phone', await waitRow(svp, 'web', /Running/), true);
+    expect('servers card: the command is readable on the phone', await svp.locator('.srvrow[data-name="job"] .srvcmd').isVisible().catch(() => false) && /console\.log\('built'\)/.test(await svp.locator('.srvrow[data-name="job"] .srvcmd').innerText().catch(() => '')), true);
     expect('servers card: no sideways scroll on a phone', await svp.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true);
     expect('servers card: rows are touch-sized', await svp.locator('#servers .srvrow').first().evaluate((r) => r.getBoundingClientRect().height >= 40, null, { timeout: 3000 }).catch(() => false), true);
     await svp.locator('#servers').scrollIntoViewIfNeeded().catch(() => {});

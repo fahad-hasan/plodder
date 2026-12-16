@@ -85,14 +85,15 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach } from "bun:test";
-import { type Ops, Runner, type ServerDef } from "../../dashboard/servers";
+import { type Ops, Runner, type ServerDef, winWrapper } from "../../dashboard/servers";
 
 function fakeOps(openAfterPolls = 2) {
   let nextPid = 100, t = 1_000_000;
   const alive = new Map<number, boolean>(), portOf = new Map<number, number>();
   const open = new Set<number>(), pending = new Map<number, number>();
   const calls = { spawn: [] as { cmd: string; cwd: string; env: Record<string, string>; log: string; pid: number }[],
-    kill: [] as number[], on: [] as number[], off: [] as number[], probes: 0 };
+    kill: [] as number[], on: [] as number[], off: [] as number[], hosts: [] as string[], probes: 0 };
+  const v6 = new Set<number>();
   const ops: Ops = {
     spawnDetached(cmd, cwd, env, log) {
       const pid = nextPid++;
@@ -107,13 +108,13 @@ function fakeOps(openAfterPolls = 2) {
       calls.probes++;
       const left = pending.get(port);
       if (left !== undefined) { if (left <= 1) { pending.delete(port); open.add(port); } else pending.set(port, left - 1); }
-      return open.has(port);
+      return open.has(port) ? (v6.has(port) ? "::1" : "127.0.0.1") : null;
     },
-    async serveOn(port) { calls.on.push(port); return `https://pc.example.ts.net:${port}`; },
+    async serveOn(port, host) { calls.on.push(port); calls.hosts.push(host); return `https://pc.example.ts.net:${port}`; },
     async serveOff(port) { calls.off.push(port); },
     now() { return (t += 1000); },
   };
-  return { ops, calls, alive, open, pending };
+  return { ops, calls, alive, open, pending, v6 };
 }
 
 describe("Runner", () => {
@@ -322,5 +323,45 @@ describe("Runner after review", () => {
     expect(f.calls.kill).toEqual([s.pid!]);
     expect(f.calls.off).toEqual([5101]);
     expect(r.orphans(proj, [])).toEqual([]);
+  });
+});
+
+describe("review minors", () => {
+  let dir = "";
+  const proj = "/tmp/projects/demo";
+  const web: ServerDef = { name: "web", command: "serve --port {port}", port: 5101 };
+  const job: ServerDef = { name: "job", command: "npm run build && npm start", port: null };
+  afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); });
+
+  test("the Windows wrapper runs the whole command in its own cmd", () => {
+    const w = winWrapper("npm run build && npm start", "D:\\Code\\x", { PORT: "5101" });
+    expect(w).toContain('cmd /d /s /c "npm run build && npm start"');
+    expect(w).not.toMatch(/^call /m);
+    expect(w).toContain('set "PORT=5101"');
+    expect(w).toContain('cd /d "D:\\Code\\x"');
+    expect(w).toContain("echo [plodder] exit %errorlevel%");
+  });
+
+  test("an exit line from an earlier run is not shown", async () => {
+    dir = mkdtempSync(join(tmpdir(), "servers-state-"));
+    const f = fakeOps(), r = new Runner(dir, f.ops, 5000);
+    const a = await r.start(proj, job);
+    writeFileSync(f.calls.spawn[0].log, readFileSync(f.calls.spawn[0].log, "utf8") + "[plodder] exit 0\n");
+    f.alive.set(a.pid!, false);
+    expect((await r.list(proj, [job]))[0].exitCode).toBe(0);
+    const b = await r.start(proj, job);
+    f.alive.set(b.pid!, false);
+    const [l] = await r.list(proj, [job]);
+    expect(l.state).toBe("exited");
+    expect(l.exitCode ?? null).toBeNull();
+  });
+
+  test("a server that answers only on ::1 is running and served there", async () => {
+    dir = mkdtempSync(join(tmpdir(), "servers-state-"));
+    const f = fakeOps(1); f.v6.add(5101);
+    const r = new Runner(dir, f.ops, 5000);
+    const s = await r.start(proj, web);
+    expect(s.state).toBe("running");
+    expect(f.calls.hosts).toEqual(["::1"]);
   });
 });
