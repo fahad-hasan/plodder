@@ -644,6 +644,45 @@ describe("runChain", () => {
     expect(b.prompts("judge-minimax")[0].text).not.toContain("Operator's findings");
   });
 
+  // plan 2026-12-16-step-cap-recovery: OpenCode ends a capped run on an assistant message (anomalyco/opencode#56250)
+  const PREFILL = { type: "provider.invalid-request", message: "This model does not support assistant message prefill. The conversation must end with a user message." };
+  const capped = (b: FakeBackend, failOn: (n: number) => boolean) => {
+    const lt = b.lastTurn.bind(b);
+    b.lastTurn = async (s) => (failOn(b.prompts().length) ? { ...(await lt(s)), text: "", finish: "error", error: PREFILL } : lt(s));
+  };
+  test("a step that errors at its step cap is asked once, in the same session, for its findings", async () => {
+    const b = new FakeBackend(root, () => "NOTES\n- [major] INV-1 the monk is never registered");
+    b.turnSteps = [500];
+    capped(b, (n) => n === 1);
+    const st = await runChain(chainFile([{ agent: "investigate", model: "opus" }]), deps(b));
+    expect(st.steps[0].status).toBe("done");
+    expect(st.steps[0].findings).toBe(1);
+    const ps = b.prompts();
+    expect(ps.length).toBe(2);
+    expect(ps[1].session).toBe(ps[0].session);
+    expect(ps[1].text).toContain("step limit");
+    expect(ps[1].text).toContain("no more tools");
+  });
+
+  test("a second error at the cap fails the step", async () => {
+    const b = new FakeBackend(root, () => "");
+    b.turnSteps = [500, 500];
+    capped(b, () => true);
+    const st = await runChain(chainFile([{ agent: "investigate", model: "opus" }]), deps(b));
+    expect(st.steps[0].status).toBe("failed");
+    expect(st.steps[0].error).toContain("prefill");
+    expect(b.prompts().length).toBe(2);
+  });
+
+  test("the same error below the cap fails at once", async () => {
+    const b = new FakeBackend(root, () => "");
+    b.turnSteps = [3];
+    capped(b, () => true);
+    const st = await runChain(chainFile([{ agent: "investigate", model: "opus" }]), deps(b));
+    expect(st.steps[0].status).toBe("failed");
+    expect(b.prompts().length).toBe(1);
+  });
+
   test("a turn ending in a model error fails the step at once; retry starts a fresh session", async () => {
     const f = chainFile([{ agent: "research", model: "minimax" }]);
     const b = new FakeBackend(root, () => "");

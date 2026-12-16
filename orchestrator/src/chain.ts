@@ -21,6 +21,7 @@ export interface StepState {
   status: "pending" | "running" | "waiting" | "done" | "skipped" | "failed"; sessions: string[]; output?: string; findings?: number;
   error?: string; minutes?: number; wait?: "questions" | "approval"; answers?: Record<string, string>[]; note?: string; sent?: boolean;
   turns?: number; idle?: number;
+  capAsked?: boolean;   // the step hit its step cap and was asked once for its findings (plan 2026-12-16-step-cap-recovery)
   started?: number;     // ms: when this launch started the step, less the minutes earlier launches ran (live minutes = now - started)
   approved?: boolean;   // set by the queue on an Approval step (with an optional `note` for the next step)
   stopped?: boolean;    // set by the queue: ends the chain "stopped" (also accepted on ChainState)
@@ -52,6 +53,10 @@ const CLI = process.env.HARNESS_CHAIN_CLI ?? join(HERE, "cli.ts");
 const MAX_TURNS = 60;
 const TURN_TIMEOUT_MS = 8 * 3600_000;
 const CARRY_ON = "Use your best judgement and carry on.";
+// At an agent's step cap OpenCode ends the request on an assistant message, which Claude models (and others) refuse
+// (anomalyco/opencode#56250, open on 2.5.1). The step's work is in the session: one user message gets its answer.
+const CAP_REFUSED = /prefill|must end with a user message|ending with a model turn/i;
+const AT_CAP = "You have reached your step limit: no more tools. Write your answer now from what you have found so far, in the format your instructions ask for.";
 
 /** The project's files as `path:size:mtimeMs` (direct2.ts). `.harness` is left out: the chain's own state lives there. */
 export function tree(d: string, out: string[] = []): string[] {
@@ -351,6 +356,12 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
       s.idle = d.idle;
       s.sent = false;
       appendFileSync(join(cdir, "turns.jsonl"), JSON.stringify({ at: new Date(deps.now()).toISOString(), step: i + 1, agent: step.agent, session: ses.id, turn: s.turns, steps, input: turn.inputTokens, out: turn.outputTokens, reasoning: turn.reasoningTokens, changed, decision: turn.error && !turn.overflow ? "error" : d.decision, ...(turn.error ? { error: turn.error } : {}), text: turn.text.slice(-400) }) + "\n");
+      if (turn.error && !turn.overflow && cap !== null && steps >= cap && !s.capAsked && CAP_REFUSED.test(turn.error.message ?? "")) {
+        s.capAsked = true;
+        s.next = AT_CAP;
+        save();
+        continue;
+      }
       if (turn.error && !turn.overflow) {
         // A wrong model id, a provider error (credits, 429) or a crashed local server: no amount of "continue" helps.
         save();
