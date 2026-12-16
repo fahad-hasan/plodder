@@ -57,6 +57,8 @@ export type ServerState = {
   name: string; command: string; port: number | null;
   state: "running" | "starting" | "stopped" | "exited";
   pid?: number; startedAt?: number; exitCode?: number | null; url?: string; error?: string;
+  // A public Cloudflare quick tunnel to the server: "starting" until cloudflared prints its link.
+  sharing?: "starting" | "on"; publicUrl?: string;
 };
 
 // Everything that touches the operating system, so the runner can be tested with a fake. The real calls are async:
@@ -73,21 +75,28 @@ export interface Ops {
   serveOn(port: number, host: string): Promise<string | null>;
   serveOff(port: number): Promise<void>;
   now(): number;
+  // The command that opens a public quick tunnel to target (http://host:port), or null when cloudflared is missing.
+  tunnelCommand(target: string): string | null;
 }
 
-type Saved = { pid: number; startedAt: number; command: string; port: number | null; url: string | null };
+type Tunnel = { pid: number; startedAt: number; url: string | null };
+type Saved = { pid: number; startedAt: number; command: string; port: number | null; url: string | null; tunnel?: Tunnel };
 const LOG_MAX = 1024 * 1024, LOG_KEEP = 256 * 1024, POLL_MS = 250;
 // Bun ends a request that is idle for 10 s, so Start waits only a few seconds for the port; the card keeps
 // asking while a server is starting, and the link is added once the port answers.
 const START_WAIT_MS = 3000, STOP_WAIT_POLLS = 8;
+// cloudflared prints its link after a few seconds; Share waits this long, then the card keeps asking.
+const TUNNEL_WAIT_MS = 6000;
+const TUNNEL_URL = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/g;
 
 export class Runner {
   private locks = new Map<string, Promise<unknown>>();
-  constructor(private stateDir: string, private ops: Ops, private startWaitMs = START_WAIT_MS) {}
+  constructor(private stateDir: string, private ops: Ops, private startWaitMs = START_WAIT_MS, private tunnelWaitMs = TUNNEL_WAIT_MS) {}
 
   private base(proj: string, name: string) { return join(this.stateDir, `${projectKey(proj)}__${name}`); }
   statePath(proj: string, name: string) { return this.base(proj, name) + ".json"; }
   logPath(proj: string, name: string) { return this.base(proj, name) + ".log"; }
+  tunnelLogPath(proj: string, name: string) { return this.base(proj, name) + ".tunnel.log"; }
   private exitPath(proj: string, name: string) { return this.base(proj, name) + ".exit"; }
 
   private read(proj: string, name: string): Saved | null {
@@ -123,6 +132,7 @@ export class Runner {
     }
     const base = { pid: saved.pid, startedAt: saved.startedAt };
     if ((await this.ops.isAlive(saved.pid, saved.startedAt)) === false) {
+      await this.endTunnel(saved);
       const code = lastExit(this.tail(this.logPath(proj, def.name)));
       if (saved.port !== null) await this.ops.serveOff(saved.port);
       writeFileSync(this.exitPath(proj, def.name), JSON.stringify({ code }));
@@ -136,7 +146,65 @@ export class Runner {
       saved.url = await this.ops.serveOn(saved.port, host);
       if (saved.url) this.save(proj, def.name, saved);
     }
-    return this.shape(def, { ...base, state: "running", ...(saved.url ? { url: saved.url } : {}) });
+    const share = await this.tunnelState(proj, def.name, saved);
+    return this.shape(def, { ...base, state: "running", ...(saved.url ? { url: saved.url } : {}), ...share });
+  }
+
+  // Settles a share: a dead tunnel is dropped, a live one gets its link from its log once cloudflared prints it.
+  private async tunnelState(proj: string, name: string, saved: Saved): Promise<Partial<ServerState>> {
+    const t = saved.tunnel;
+    if (!t) return {};
+    if ((await this.ops.isAlive(t.pid, t.startedAt)) === false) {
+      delete saved.tunnel;
+      this.save(proj, name, saved);
+      return {};
+    }
+    if (!t.url) {
+      const found = this.tail(this.tunnelLogPath(proj, name), 64 * 1024).match(TUNNEL_URL);
+      if (found) { t.url = found[found.length - 1]; this.save(proj, name, saved); }
+    }
+    return t.url ? { sharing: "on", publicUrl: t.url } : { sharing: "starting" };
+  }
+
+  private async endTunnel(saved: Saved) {
+    const t = saved.tunnel;
+    if (t && (await this.ops.isAlive(t.pid, t.startedAt)) !== false) await this.ops.killTree(t.pid);
+    delete saved.tunnel;
+  }
+
+  share(proj: string, def: ServerDef): Promise<ServerState> {
+    return this.serial(this.base(proj, def.name), () => this.doShare(proj, def));
+  }
+
+  private async doShare(proj: string, def: ServerDef): Promise<ServerState> {
+    const now = await this.status(proj, def);
+    if (def.port === null) return { ...now, error: "only a server with a port can be shared" };
+    if (now.state !== "running") return { ...now, error: "start the server first" };
+    if (now.sharing) return now;
+    const saved = this.read(proj, def.name), host = await this.ops.portOpen(def.port);
+    if (!saved || !host) return { ...now, error: "start the server first" };
+    const cmd = this.ops.tunnelCommand(`http://${host.includes(":") ? `[${host}]` : host}:${def.port}`);
+    if (!cmd) return { ...now, error: "cloudflared is not installed" };
+    const log = this.tunnelLogPath(proj, def.name);
+    writeFileSync(log, ""); // a link from an earlier share must never be read as this one's
+    let pid: number;
+    try { pid = await this.ops.spawnDetached(cmd, this.stateDir, {}, log); } catch (e) {
+      return { ...now, error: `could not share: ${(e as Error).message}` };
+    }
+    saved.tunnel = { pid, startedAt: this.ops.now(), url: null };
+    this.save(proj, def.name, saved);
+    const until = Date.now() + this.tunnelWaitMs;
+    while (Date.now() < until && !this.tail(log, 64 * 1024).match(TUNNEL_URL) && (await this.ops.isAlive(pid, saved.tunnel.startedAt)) !== false)
+      await Bun.sleep(POLL_MS);
+    return this.status(proj, def);
+  }
+
+  unshare(proj: string, def: ServerDef): Promise<ServerState> {
+    return this.serial(this.base(proj, def.name), async () => {
+      const saved = this.read(proj, def.name);
+      if (saved?.tunnel) { await this.endTunnel(saved); this.save(proj, def.name, saved); }
+      return this.status(proj, def);
+    });
   }
 
   list(proj: string, defs: ServerDef[]): Promise<ServerState[]> {
@@ -181,6 +249,7 @@ export class Runner {
   private async doStop(proj: string, def: ServerDef): Promise<ServerState> {
     const saved = this.read(proj, def.name);
     if (saved) {
+      await this.endTunnel(saved);
       if ((await this.ops.isAlive(saved.pid, saved.startedAt)) !== false) await this.ops.killTree(saved.pid);
       if (saved.port !== null) await this.ops.serveOff(saved.port);
       rmSync(this.statePath(proj, def.name), { force: true });
@@ -340,5 +409,13 @@ export function realOps(): Ops {
       await run([tsExe, "serve", `--https=${port}`, "off"], 30000);
     },
     now: () => Date.now(),
+    tunnelCommand(target) {
+      // PLODDER_TUNNEL_CMD ({url} = target) stands in for cloudflared in the dry run, so no test opens a real tunnel.
+      const tpl = process.env.PLODDER_TUNNEL_CMD;
+      if (tpl) return tpl.replaceAll("{url}", target);
+      const exe = win ? "D:\\Code\\_utils\\cloudflared\\cloudflared.exe" : Bun.which("cloudflared");
+      if (!exe || !existsSync(exe)) return null;
+      return `"${exe}" tunnel --no-autoupdate --url ${target}`;
+    },
   };
 }

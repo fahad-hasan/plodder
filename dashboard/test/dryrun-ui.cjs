@@ -619,6 +619,14 @@ function startEnv() {
     await sv.click('#servers .srvrow[data-name="web"] [data-srv="start"]').catch(() => {});
     expect('servers card: Start makes web Running', await waitRow(sv, 'web', /Running/), true);
     expect('servers card: Stop and Restart while running', `${await sv.locator('.srvrow[data-name="web"] [data-srv="stop"]').count()} ${await sv.locator('.srvrow[data-name="web"] [data-srv="restart"]').count()} ${await sv.locator('.srvrow[data-name="web"] [data-srv="start"]').count()}`, '1 1 0');
+    // Share publicly (follow-up): a fake cloudflared prints the link (PLODDER_TUNNEL_CMD in the dry-run env).
+    await sv.click('.srvrow[data-name="web"] [data-srv="share"]').catch(() => {});
+    const pub = await sv.waitForSelector('.srvrow[data-name="web"] .srvpub a', { timeout: 15000 }).then(() => true).catch(() => false);
+    expect('servers card: Share publicly shows the public link', pub ? await sv.locator('.srvrow[data-name="web"] .srvpub a').getAttribute('href') : 'none', 'https://dry-run-demo.trycloudflare.com');
+    expect('servers card: the public link says who can open it', /Anyone with this link can open it/.test(await sv.locator('.srvrow[data-name="web"] .srvpub').innerText().catch(() => '')), true);
+    await sv.screenshot({ path: path.join(OUT, 'servers-share.png') });
+    await sv.click('.srvrow[data-name="web"] [data-srv="unshare"]').catch(() => {});
+    expect('servers card: Stop sharing ends the share', await sv.waitForSelector('.srvrow[data-name="web"] [data-srv="share"]', { timeout: 10000 }).then(async () => (await sv.locator('.srvrow[data-name="web"] .srvpub').count()) === 0).catch(() => false), true);
     await sv.click('#servers [data-srvlog="job"] summary').catch(() => {});
     await sv.waitForSelector('#servers [data-srvlog="job"] pre', { timeout: 5000 }).catch(() => {});
     expect('servers card: the job log opens', /built/.test(await sv.locator('#servers [data-srvlog="job"] pre').innerText().catch(() => '')), true);

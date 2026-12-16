@@ -983,7 +983,7 @@ Bun.serve({
       const route = url.pathname.slice("/api/servers".length).replace(/^\//, "");
       // A Restart can take several seconds on Windows; lift Bun's 10 s idle limit for these requests.
       (server as any)?.timeout?.(req, 60);
-      const action = /^(start|stop|restart)$/.test(route) ? route : null;
+      const action = /^(start|stop|restart|share|unshare)$/.test(route) ? route : null;
       if (action && (req.method !== "POST" || req.headers.get("x-harness") !== "1")) return json({ error: "POST from the dashboard only" }, 403);
       if (!who(req).canEdit) return json({ error: "owner only" }, 403);
       const body: any = action ? await req.json().catch(() => ({})) : null;
@@ -999,10 +999,10 @@ Bun.serve({
         return json({ servers: states.map((x, i) => (i >= servers.length ? { ...x, orphan: true } : x)), errors, hasFile });
       }
       const name = body ? body.name : url.searchParams.get("name");
-      const def = servers.find((d) => d.name === name) ?? (action === "stop" || route === "log" ? lost.find((d) => d.name === name) : undefined);
+      const def = servers.find((d) => d.name === name) ?? (action === "stop" || action === "unshare" || route === "log" ? lost.find((d) => d.name === name) : undefined);
       if (!def) return json({ error: "not found" }, 404);
       if (route === "log") return json({ text: serverRunner.log(proj, def.name) });
-      return json(await serverRunner[action as "start" | "stop" | "restart"](proj, def));
+      return json(await serverRunner[action as "start" | "stop" | "restart" | "share" | "unshare"](proj, def));
     }
     if (url.pathname === "/api/runs") {
       const out = [], label = names(), busy = await busyDirs();

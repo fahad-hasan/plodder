@@ -98,6 +98,9 @@ export async function startDryRun(o: { dashboard?: boolean; failAt?: "queue"; qu
       HARNESS_EFFORT_FILE: join(tmp, "local-effort.json"),
       // Project servers: never touch the Mac's own Tailscale Serve in a dry run (plan 2026-12-16-plodder-servers).
       PLODDER_SERVE: "off",
+      // Share publicly: a stand-in for cloudflared that prints a quick-tunnel link and stays up, so no dry run opens a
+      // real public tunnel.
+      PLODDER_TUNNEL_CMD: `node -e "console.error('INF |  https://dry-run-demo.trycloudflare.com  | to {url}'); setInterval(() => {}, 1e6)"`,
     });
     // apply-config's effort map, for chains whose Coder steps carry an effort (plan 2026-12-15-coder-effort-dropdown).
     writeFileSync(env.HARNESS_EFFORT_FILE, JSON.stringify({ low: "strata/m-effort-low", high: "strata/m-effort-high", xhigh: "strata/m-effort-xhigh" }));

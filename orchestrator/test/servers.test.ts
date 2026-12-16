@@ -93,12 +93,13 @@ function fakeOps(openAfterPolls = 2) {
   const open = new Set<number>(), pending = new Map<number, number>();
   const calls = { spawn: [] as { cmd: string; cwd: string; env: Record<string, string>; log: string; pid: number }[],
     kill: [] as number[], on: [] as number[], off: [] as number[], hosts: [] as string[], probes: 0 };
-  const v6 = new Set<number>();
+  const v6 = new Set<number>(), tunnel = { printUrl: true, missing: false };
   const ops: Ops = {
     spawnDetached(cmd, cwd, env, log) {
       const pid = nextPid++;
       alive.set(pid, true);
       calls.spawn.push({ cmd, cwd, env, log, pid });
+      if (cmd.startsWith("tunnel ") && tunnel.printUrl) writeFileSync(log, `INF |  https://quiet-fox-${pid}.trycloudflare.com  |\n`);
       if (env.PORT) { portOf.set(pid, Number(env.PORT)); pending.set(Number(env.PORT), openAfterPolls); }
       return pid;
     },
@@ -113,8 +114,9 @@ function fakeOps(openAfterPolls = 2) {
     async serveOn(port, host) { calls.on.push(port); calls.hosts.push(host); return `https://pc.example.ts.net:${port}`; },
     async serveOff(port) { calls.off.push(port); },
     now() { return (t += 1000); },
+    tunnelCommand(target) { return tunnel.missing ? null : `tunnel ${target}`; },
   };
-  return { ops, calls, alive, open, pending, v6 };
+  return { ops, calls, alive, open, pending, v6, tunnel };
 }
 
 describe("Runner", () => {
@@ -365,5 +367,109 @@ describe("review minors", () => {
     const s = await r.start(proj, web);
     expect(s.state).toBe("running");
     expect(f.calls.hosts).toEqual(["::1"]);
+  });
+});
+
+describe("share publicly", () => {
+  let dir = "";
+  const proj = "/tmp/projects/demo";
+  const web: ServerDef = { name: "web", command: "serve --port {port}", port: 5101 };
+  const job: ServerDef = { name: "job", command: "npm run build", port: null };
+  const setup = (openAfter = 1) => {
+    dir = mkdtempSync(join(tmpdir(), "servers-state-"));
+    const f = fakeOps(openAfter);
+    return { f, r: new Runner(dir, f.ops, 5000, 1000) };
+  };
+  afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); });
+  const tunnels = (f: ReturnType<typeof fakeOps>) => f.calls.spawn.filter((c) => c.cmd.startsWith("tunnel "));
+
+  test("share starts a tunnel to the server and gives its public link", async () => {
+    const { f, r } = setup();
+    await r.start(proj, web);
+    const s = await r.share(proj, web);
+    expect(tunnels(f).map((c) => c.cmd)).toEqual(["tunnel http://127.0.0.1:5101"]);
+    expect(tunnels(f)[0].log.endsWith(".tunnel.log")).toBe(true);
+    expect(s.sharing).toBe("on");
+    expect(s.publicUrl).toMatch(/^https:\/\/quiet-fox-\d+\.trycloudflare\.com$/);
+    const [l] = await r.list(proj, [web]);
+    expect(l.publicUrl).toBe(s.publicUrl);
+  });
+
+  test("a server on ::1 is tunnelled there", async () => {
+    const { f, r } = setup(); f.v6.add(5101);
+    await r.start(proj, web);
+    await r.share(proj, web);
+    expect(tunnels(f)[0].cmd).toBe("tunnel http://[::1]:5101");
+  });
+
+  test("share twice makes one tunnel", async () => {
+    const { f, r } = setup();
+    await r.start(proj, web);
+    const a = await r.share(proj, web), b = await r.share(proj, web);
+    expect(tunnels(f).length).toBe(1);
+    expect(b.publicUrl).toBe(a.publicUrl);
+  });
+
+  test("a tunnel that has not printed its link yet reads starting", async () => {
+    const { f, r } = setup(); f.tunnel.printUrl = false;
+    await r.start(proj, web);
+    const s = await r.share(proj, web);
+    expect(s.sharing).toBe("starting");
+    expect(s.publicUrl).toBeUndefined();
+    writeFileSync(tunnels(f)[0].log, "INF |  https://late-owl.trycloudflare.com  |\n");
+    const [l] = await r.list(proj, [web]);
+    expect(l.sharing).toBe("on");
+    expect(l.publicUrl).toBe("https://late-owl.trycloudflare.com");
+  });
+
+  test("unshare kills the tunnel and keeps the server", async () => {
+    const { f, r } = setup();
+    const w = await r.start(proj, web);
+    await r.share(proj, web);
+    const s = await r.unshare(proj, web);
+    expect(f.calls.kill).toEqual([tunnels(f)[0].pid]);
+    expect(s.state).toBe("running");
+    expect(s.sharing).toBeUndefined();
+    expect(f.alive.get(w.pid!)).toBe(true);
+  });
+
+  test("stop kills the server and its tunnel", async () => {
+    const { f, r } = setup();
+    const w = await r.start(proj, web);
+    await r.share(proj, web);
+    await r.stop(proj, web);
+    expect(f.calls.kill.sort()).toEqual([w.pid!, tunnels(f)[0].pid].sort());
+  });
+
+  test("a server that died takes its tunnel down", async () => {
+    const { f, r } = setup();
+    const w = await r.start(proj, web);
+    await r.share(proj, web);
+    f.alive.set(w.pid!, false);
+    const [l] = await r.list(proj, [web]);
+    expect(l.state).toBe("exited");
+    expect(l.sharing).toBeUndefined();
+    expect(f.calls.kill).toEqual([tunnels(f)[0].pid]);
+  });
+
+  test("a tunnel that died is dropped", async () => {
+    const { f, r } = setup();
+    await r.start(proj, web);
+    await r.share(proj, web);
+    f.alive.set(tunnels(f)[0].pid, false);
+    const [l] = await r.list(proj, [web]);
+    expect(l.state).toBe("running");
+    expect(l.sharing).toBeUndefined();
+  });
+
+  test("share is refused for a stopped server, a job and a missing cloudflared", async () => {
+    const { f, r } = setup();
+    expect((await r.share(proj, web)).error).toBe("start the server first");
+    await r.start(proj, job);
+    expect((await r.share(proj, job)).error).toBe("only a server with a port can be shared");
+    await r.start(proj, web);
+    f.tunnel.missing = true;
+    expect((await r.share(proj, web)).error).toBe("cloudflared is not installed");
+    expect(tunnels(f).length).toBe(0);
   });
 });
