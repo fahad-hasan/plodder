@@ -505,6 +505,7 @@
   #askform { padding: 24px; }
   .hbell { display: inline-grid; place-items: center; width: 36px; height: 36px; flex: none; padding: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--muted); cursor: pointer; }
   .hbell:hover, .hbell.on { color: var(--brand-ink); border-color: var(--brand); }
+  a.hbell { text-decoration: none; }
   dialog#notif { width: min(440px, calc(100vw - 24px)); border: 1px solid var(--line); border-radius: 16px; background: var(--card); color: var(--ink); padding: 24px; box-shadow: 0 30px 80px rgba(0, 0, 0, .5); }
   dialog#notif::backdrop { background: rgba(5, 6, 15, .72); backdrop-filter: blur(2px); }
   #nt-state { margin: 10px 0 0; font-size: 14px; line-height: 1.5; }
@@ -2133,6 +2134,7 @@ const ICON = {
   chart: '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="m7 16 4-4 4 4 6-6"/>',
   plus: '<path d="M5 12h14M12 5v14"/>',
   bell: '<path d="M10.27 21a2 2 0 0 0 3.46 0"/><path d="M3.26 15.33A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.67C19.41 13.96 18 12.5 18 8A6 6 0 0 0 6 8c0 4.5-1.41 5.96-2.74 7.33"/>',
+  terminal: '<path d="M12 19h8"/><path d="m4 17 6-6-6-6"/>',
   pause: '<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>',
   play: '<path d="M6 3l14 9-14 9z"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
@@ -3058,6 +3060,21 @@ async function notifToggle() {
   finally { $("#nt-toggle").disabled = false; notifPaint(); }
 }
 $("#bell").addEventListener("click", () => { $("#nt-err").textContent = ""; notifPaint(); $("#notif").showModal(); });
+
+// ---- SSH button (plan 2026-12-17-plodder-ssh-button): for the owner on a desktop, an ssh:// link to this PC that the
+// computer's own SSH client opens. The rules live in sshlink.ts (served as /sshlink.js); no button when either fails.
+(async () => {
+  try {
+    const w = await (await fetch("/api/whoami")).json();
+    const { sshHref } = await import("/sshlink.js");
+    const href = sshHref(location.hostname, w.sshUser, matchMedia("(pointer: fine)").matches);
+    if (!href || $("#ssh")) return;
+    const a = document.createElement("a");
+    a.id = "ssh"; a.className = "hbell"; a.href = href; a.innerHTML = ic(ICON.terminal, 18);
+    a.title = "Open an SSH session to this PC"; a.setAttribute("aria-label", a.title);
+    $("#bell").before(a);
+  } catch { /* an older server or offline: no button */ }
+})();
 $("#nt-close").addEventListener("click", () => $("#notif").close());
 $("#nt-toggle").addEventListener("click", notifToggle);
 $("#nt-test").addEventListener("click", async () => {
