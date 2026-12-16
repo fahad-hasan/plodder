@@ -813,3 +813,52 @@ describe("runChain", () => {
     expect(readdirSync(join(root, ".harness")).some((x) => x.endsWith(".tmp"))).toBe(false);
   });
 });
+
+// Coder steps get the project's build guide (plan 2026-12-16-coder-build-guide).
+describe("build guide", () => {
+  let guides: string;
+  beforeEach(() => {
+    guides = mkdtempSync(join(tmpdir(), "guides-"));
+    writeFileSync(join(guides, "game.md"), "# Guide: game\n\n## Build (worker)\n\n- Time: scale by frame time.\n\n## Check (judge)\n\n- Play it.\n");
+  });
+  afterEach(() => rmSync(guides, { recursive: true, force: true }));
+  const gdeps = (b: Backend) => ({ ...deps(b), guidesDir: guides });
+
+  test("a Coder's first message carries the Build part of the project's guide, not the Check part", async () => {
+    put(root, ".harness/project.json", JSON.stringify({ kind: "game" }));
+    const b = new FakeBackend(root, () => "Done.");
+    await runChain(chainFile([coder]), gdeps(b));
+    const first = b.prompts()[0].text!;
+    expect(first).toContain("BUILD GUIDE (opencode/guides/game.md, Build part; follow it):");
+    expect(first).toContain("- Time: scale by frame time.");
+    expect(first).not.toContain("Play it.");
+    expect(first).toContain("Build a counter page.");
+  });
+
+  test("review steps get no guide", async () => {
+    put(root, ".harness/project.json", JSON.stringify({ kind: "game" }));
+    const b = new FakeBackend(root, () => "NOTES\nnone");
+    await runChain(chainFile([{ agent: "quick-review", model: "local" }]), gdeps(b));
+    expect(b.prompts()[0].text).not.toContain("BUILD GUIDE");
+  });
+
+  test("no project.json, an unknown kind or a broken file give no guide", async () => {
+    for (const body of [null, JSON.stringify({ kind: "spaceship" }), "{not json", JSON.stringify({ kind: "../agents" })]) {
+      if (body === null) rmSync(join(root, ".harness", "project.json"), { force: true }); else put(root, ".harness/project.json", body);
+      rmSync(join(root, ".harness", "chains"), { recursive: true, force: true });
+      const b = new FakeBackend(root, () => "Done.");
+      const st = await runChain(chainFile([coder]), gdeps(b));
+      expect(st.result).toBe("done");
+      expect(b.prompts()[0].text).not.toContain("BUILD GUIDE");
+    }
+  });
+
+  test("a Task Coder gets the guide too", async () => {
+    put(root, ".harness/project.json", JSON.stringify({ kind: "game" }));
+    put(root, ".harness/plans/2026-12-12/plan.json", JSON.stringify({ summary: "s", requirements: [], tasks: [{ id: "t1", goal: "Make the page", done_when: "page exists" }] }));
+    put(root, ".harness/plans/2026-12-12/plan.md", "# Plan");
+    const b = new FakeBackend(root, () => "Finished.");
+    await runChain(chainFile([{ agent: "task-coder", model: "local" }]), gdeps(b));
+    expect(b.prompts()[0].text).toContain("- Time: scale by frame time.");
+  });
+});

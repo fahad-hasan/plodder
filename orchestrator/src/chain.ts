@@ -33,10 +33,13 @@ export interface ChainDeps {
   backend: Backend; spawn: (argv: string[], cwd: string) => Promise<number>; now: () => number; sleep?: (ms: number) => Promise<void>;
   /** The local model's effort entries, "provider/model" per level; null when there are none. Default: local-effort.json. */
   effortModels?: () => Partial<Record<Effort, string>> | null;
+  /** The product-type guides (opencode/guides); a test's own folder. */
+  guidesDir?: string;
 }
 
 const HERE = import.meta.dir;
 const AGENTS_FILE = join(HERE, "..", "..", "opencode", "agents.json");
+const GUIDES_DIR = join(HERE, "..", "..", "opencode", "guides");
 // Written by opencode\apply-config.ps1 (keyless): {"low": "<provider>/<model>-effort-low", "high": ..., "xhigh": ...},
 // the live local model with reasoning_effort set (plan 2026-12-15-coder-effort-dropdown).
 // HARNESS_EFFORT_FILE: the dry run's own map.
@@ -270,8 +273,22 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     return `Operator requests newer than the plan of record (oldest first). Where one differs from the plan, the request wins and its changes are intended: do not undo them to match the plan.\n\n${list
       .map((r) => `Chain ${r.task}${r.task === from ? " (the input came from this chain)" : ""}:\n${cut(r.text)}`).join("\n\n")}`;
   };
+  // The Build part of the guide for the kind the project declares in .harness/project.json (plan
+  // 2026-12-16-coder-build-guide), for Coder steps: the prompt's "read the guide" line was mostly skipped. The harness
+  // never guesses a kind: no file, an unknown kind or a missing guide gives nothing.
+  const buildGuide = (): string => {
+    try {
+      const kind = readJson(join(dir, ".harness", "project.json"))?.kind;
+      if (typeof kind !== "string" || !/^[a-z0-9-]+$/.test(kind)) return "";
+      const text = readText(join(deps.guidesDir ?? GUIDES_DIR, `${kind}.md`)).replace(/\r/g, "");
+      const part = text.match(/^## Build[^\n]*\n([\s\S]*?)(?=^## |(?![\s\S]))/m)?.[1].trim();
+      return part ? `BUILD GUIDE (opencode/guides/${kind}.md, Build part; follow it):\n${part}` : "";
+    } catch { return ""; }
+  };
+  const isCoder = (i: number) => chain.steps[i].agent === "coder" || chain.steps[i].agent === "task-coder";
   const stepInput = (i: number) => [
     requestText(), blocksText(inputBlocks(i)), newerText(), st.planOfRecord ? `Plan of record: ${st.planOfRecord}` : "", noteText(i), imagesText(), shotsText(i),
+    isCoder(i) ? buildGuide() : "",
   ].filter(Boolean).join("\n\n");
   const earlierFindings = (i: number) => {
     const b = reviewsBefore(i).flatMap(blockOf);
