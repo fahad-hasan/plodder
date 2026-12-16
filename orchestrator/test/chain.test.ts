@@ -943,13 +943,17 @@ describe("build guide", () => {
     expect(first).not.toContain("scale by frame time");
   });
 
-  test("an Investigate step gets the Check part", async () => {
+  // Operator 2026-12-16: the Check part (a full play-test) widens an investigation of the reported bugs.
+  test("an Investigate step gets no guide, local or cloud", async () => {
     put(root, ".harness/project.json", JSON.stringify({ kind: "game" }));
-    const b = new FakeBackend(root, () => "NOTES\nnone");
-    await runChain(chainFile([{ agent: "investigate", model: "local" }]), gdeps(b));
-    const first = b.prompts()[0].text!;
-    expect(first).toContain("CHECK GUIDE (opencode/guides/game.md, Check part; follow it):\n- Play it.");
-    expect(first).not.toContain("BUILD GUIDE");
+    for (const model of ["local", "opus"] as const) {
+      rmSync(join(root, ".harness", "chains"), { recursive: true, force: true });
+      const b = new FakeBackend(root, () => "NOTES\nnone");
+      await runChain(chainFile([{ agent: "investigate", model }]), gdeps(b));
+      const first = b.prompts()[0].text!;
+      expect(first).not.toContain("CHECK GUIDE");
+      expect(first).not.toContain("BUILD GUIDE");
+    }
   });
 
   test("no project.json, an unknown kind or a broken file give no guide", async () => {

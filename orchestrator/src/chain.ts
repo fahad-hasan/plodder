@@ -287,14 +287,15 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     return `Operator requests newer than the plan of record (oldest first). Where one differs from the plan, the request wins and its changes are intended: do not undo them to match the plan.\n\n${list
       .map((r) => `Chain ${r.task}${r.task === from ? " (the input came from this chain)" : ""}:\n${cut(r.text)}`).join("\n\n")}`;
   };
-  // The project's guide (guides.ts): Coders get the Build part (plan 2026-12-16-coder-build-guide); a local Judge and
-  // Investigate get the Check part (plan 2026-12-16-guides-for-all-agents). The prompts' "read the guide" line was
+  // The project's guide (guides.ts): Coders get the Build part (plan 2026-12-16-coder-build-guide); a local Judge gets
+  // the Check part (plan 2026-12-16-guides-for-all-agents). Investigate gets none: the Check part is a full play-test,
+  // and an investigation stays on the reported bugs (operator 2026-12-16). The prompts' "read the guide" line was
   // mostly skipped.
   const guide = (part: "Build" | "Check") => guidePart(deps.guidesDir ?? GUIDES_DIR, projectKind(dir), part);
   const isCoder = (i: number) => chain.steps[i].agent === "coder" || chain.steps[i].agent === "task-coder";
   const stepInput = (i: number) => [
     requestText(), blocksText(inputBlocks(i)), newerText(), st.planOfRecord ? `Plan of record: ${st.planOfRecord}` : "", noteText(i), imagesText(), shotsText(i),
-    isCoder(i) ? guide("Build") : chain.steps[i].agent === "investigate" ? guide("Check") : "",
+    isCoder(i) ? guide("Build") : "",
   ].filter(Boolean).join("\n\n");
   const earlierFindings = (i: number) => {
     const b = reviewsBefore(i).flatMap(blockOf);
