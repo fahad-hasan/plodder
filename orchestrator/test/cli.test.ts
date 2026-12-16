@@ -63,3 +63,31 @@ describe("plan: meta.json", () => {
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 });
+
+// plan 2026-12-16-shots-runner: the Coder takes screenshots with `cli.ts shots <dir> [--out d] [names...]`.
+describe("cli shots", () => {
+  const cli = (args: string[]) => {
+    const p = Bun.spawnSync([process.execPath, "run", join(import.meta.dir, "..", "src", "cli.ts"), "shots", ...args], { stdout: "pipe", stderr: "pipe" });
+    return { code: p.exitCode, out: p.stdout.toString() + p.stderr.toString() };
+  };
+  test("no views file: exit 1 and the format to write", () => {
+    const dir = mkdtempSync(join(tmpdir(), "cli-shots-"));
+    try {
+      const r = cli([dir]);
+      expect(r.code).toBe(1);
+      expect(r.out).toContain("Cannot take screenshots");
+      expect(r.out).toContain(".harness/shots.json");
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+  test("an unknown view name is refused", () => {
+    const dir = mkdtempSync(join(tmpdir(), "cli-shots-"));
+    try {
+      writeFileSync(join(dir, "index.html"), "<h1>hi</h1>");
+      Bun.spawnSync(["mkdir", "-p", join(dir, ".harness")]);
+      writeFileSync(join(dir, ".harness", "shots.json"), JSON.stringify({ views: [{ name: "top" }] }));
+      const r = cli([dir, "--out", join(dir, "o"), "front"]);
+      expect(r.code).toBe(1);
+      expect(r.out).toContain('no view named "front"');
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});

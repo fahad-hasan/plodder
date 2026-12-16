@@ -252,6 +252,19 @@ export function serveStatic(dir: string): { url: string; stop: () => void } {
   return { url: `http://127.0.0.1:${server.port}/`, stop: () => server.stop(true) };
 }
 
+/** Builds a web project the way it declares (if it does) and names the folder to serve: the project itself, or the
+ *  build's dist/, build/ or out/. `problem` says why there is nothing to serve. */
+export async function buildForServe(root: string, signal?: AbortSignal): Promise<{ dir?: string; problem?: string; build: string | null; output?: string }> {
+  const build = buildCommand(root);
+  if (!build) return { dir: root, build };
+  const b = await runCommand(build, root, 300_000, 3000, signal);
+  const output = b.out.slice(-2000);
+  const out = ["dist", "build", "out"].map((d) => join(root, d)).find((d) => existsSync(join(d, "index.html")));
+  if (b.code !== 0) return { problem: `${build} failed:\n${b.out.slice(-1200)}`, build, output };
+  if (!out) return { problem: "the build finished but no dist/, build/ or out/ folder with an index.html exists", build, output };
+  return { dir: out, build, output };
+}
+
 export type Probe = (url: string, outDir: string, acceptanceFile?: string, signal?: AbortSignal) => Promise<ProbeResult>;
 
 /** Reads acceptance.json, then: a web project is built, served and probed (always-applied checks plus its declared
@@ -265,19 +278,12 @@ export async function runAcceptance(o: { root: string; outDir: string; probe?: P
   const checks: Check[] = [];
   let probe: ProbeResult | undefined, buildOutput: string | undefined;
   if (web) {
-    let serveDir = o.root;
-    const build = buildCommand(o.root);
-    let built = true;
-    if (build) {
-      const b = await runCommand(build, o.root, 300_000, 3000, o.signal);
-      buildOutput = b.out.slice(-2000);
-      const out = ["dist", "build", "out"].map((d) => join(o.root, d)).find((d) => existsSync(join(d, "index.html")));
-      if (b.code !== 0) { checks.push({ name: "builds", ok: false, detail: `${build} failed:\n${b.out.slice(-1200)}` }); built = false; }
-      else if (!out) { checks.push({ name: "builds", ok: false, detail: "the build finished but no dist/, build/ or out/ folder with an index.html exists" }); built = false; }
-      else serveDir = out;
-    }
-    if (built && !o.signal?.aborted) {
-      const srv = serveStatic(serveDir);
+    const b = await buildForServe(o.root, o.signal);
+    const build = b.build;
+    buildOutput = b.output;
+    if (b.problem) checks.push({ name: "builds", ok: false, detail: b.problem });
+    if (b.dir && !o.signal?.aborted) {
+      const srv = serveStatic(b.dir);
       try {
         let file = acc.spec?.web ? join(o.root, "acceptance.json") : undefined;
         if (o.steps !== undefined) { mkdirSync(o.outDir, { recursive: true }); file = join(o.outDir, "try-steps.json"); writeFileSync(file, JSON.stringify(acc.spec)); }

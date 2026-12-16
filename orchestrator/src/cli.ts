@@ -7,6 +7,7 @@
 //   bun run orchestrator/src/cli.ts status <project dir>
 //   bun run orchestrator/src/cli.ts map <project dir>
 
+import { takeShots, shotsReport } from "./shots";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, appendFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { Orchestrator, judgePrompt, type RunState } from "./orchestrator";
@@ -190,6 +191,13 @@ async function main() {
   const root = resolve(dir);
   const opt = (name: string) => { const i = rest.indexOf(name); return i >= 0 ? rest.splice(i, 2)[1] : undefined; };
   const flag = (name: string) => { const i = rest.indexOf(name); if (i >= 0) rest.splice(i, 1); return i >= 0; };
+  // Screenshots from the project's views file (plan 2026-12-16-shots-runner): shots <dir> [--out <dir>] [view names...]
+  if (cmd === "shots") {
+    const out = resolve(opt("--out") ?? join(root, ".harness", "shots"));
+    const r = await takeShots({ root, outDir: out, names: rest });
+    console.log(shotsReport(r));
+    process.exit(r.problems?.length ? 1 : r.ok ? 0 : 2);
+  }
   const slots = Number(opt("--slots") ?? 1);
   // --worker is read ONCE: opt() removes what it reads, and reading it twice left plan-and-run without it, so run 9b
   // (2026-12-07) ran phased with the old planner. plan --worker continuous: the planner as plan-and-run uses it.

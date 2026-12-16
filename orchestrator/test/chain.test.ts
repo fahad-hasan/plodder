@@ -456,6 +456,27 @@ describe("runChain", () => {
     expect(b.prompts("visual-review-opus")[0].text).not.toContain("Operator's findings");
   });
 
+  // plan 2026-12-16-shots-runner
+  test("with a views file, the Coder before a Visual Review is told the shots command and its own out folder", async () => {
+    put(root, ".harness/shots.json", JSON.stringify({ views: [{ name: "top" }] }));
+    const b = new FakeBackend(root, ({ agent }) => agent === "visual-review-opus" ? "NOTES\nnone" : "Done.");
+    await runChain(chainFile([coder, vr]), deps(b));
+    const first = b.prompts("coder-local")[0].text!;
+    expect(first).toContain(`shots "${root}" --out "${join(root, ".harness", "chains", "t1", "1-shots")}"`);
+    expect(first).toContain(".harness/shots.json");
+    expect(first).toContain("sheet.png");
+    expect(first).not.toContain("Write .harness/shots.json");
+  });
+
+  test("without a views file, that Coder is told to write one (with the format) and then run the command", async () => {
+    const b = new FakeBackend(root, ({ agent }) => agent === "visual-review-opus" ? "NOTES\nnone" : "Done.");
+    await runChain(chainFile([coder, vr]), deps(b));
+    const first = b.prompts("coder-local")[0].text!;
+    expect(first).toContain("Write .harness/shots.json");
+    expect(first).toContain('"views"');
+    expect(first).toContain(" shots ");
+  });
+
   test("visual review first: the request is what to match, not the operator's findings", async () => {
     const f = chainFile([vr, coder]);
     const b = new FakeBackend(root, ({ agent }) => agent === "visual-review-opus" ? "NOTES\n- [critical] no screenshot of the main view" : "Done.");

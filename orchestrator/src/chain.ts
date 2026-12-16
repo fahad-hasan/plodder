@@ -14,6 +14,7 @@ import { changedFiles, pendingJobs, countFindings, plannerMode, turnDecision, ty
 import { OpencodeClient, type Backend, type Session } from "./opencode";
 import { judgePrompt } from "./orchestrator";
 import { GUIDES_DIR, declareKind, guidePart, projectKind } from "./guides";
+import { VIEWS_EXAMPLE, VIEWS_FILE } from "./shots";
 
 export interface ChainFile { task: string; dir: string; request: string; images: string[]; input?: string; steps: Step[] }
 export interface StepState {
@@ -219,9 +220,17 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
   /** A Coder whose next step is a Visual Review must leave it fresh screenshots to compare. */
   const shotsText = (i: number) => {
     const next = chain.steps.slice(i + 1).find((x) => x.agent !== "approval");
-    return chain.steps[i].agent === "coder" && next?.agent === "visual-review"
-      ? "A Visual Review follows this step and compares screenshots with the reference images. Before you finish, save fresh screenshots of the product showing the same kind of views as the references, and list their paths in your report."
-      : "";
+    if (chain.steps[i].agent !== "coder" || next?.agent !== "visual-review") return "";
+    // The views live in the project and the harness takes them (plan 2026-12-16-shots-runner): Coders used to write a
+    // new screenshot script every round.
+    const cmd = `bun "${CLI}" shots "${dir}" --out "${join(cdir, `${i + 1}-shots`)}"`;
+    const what = "It serves the project, runs each view on the GPU and saves <view>.png plus sheet.png (every view on one image: read that first). Add view names at the end to take only those.";
+    return [
+      "A Visual Review follows this step and compares screenshots with the reference images. Before you finish, take fresh screenshots of the same kind of views as the references, and list their paths in your report.",
+      existsSync(join(dir, VIEWS_FILE))
+        ? `Take them with: ${cmd}\n${what} When a reference shows a view ${VIEWS_FILE} lacks, or a view no longer frames what it should, change that view in ${VIEWS_FILE} and run it again; keep the views that still work.`
+        : `Write ${VIEWS_FILE} with views like the references, in this format:\n${VIEWS_EXAMPLE}\nThen take them with: ${cmd}\n${what} The file stays in the project, so later rounds and chains reuse it.`,
+    ].join("\n");
   };
   // ---- operator requests newer than the plan of record (plan 2026-12-15-judge-carried-request) ----
   // A plan this chain did not make (borrowed from the project, or carried forward) can be older than later requests:
