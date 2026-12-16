@@ -857,6 +857,25 @@ describe("runChain", () => {
     await runChain(f, deps(b));
     expect(b.prompts("coder-local")[0].text).not.toContain(NEWER);
   });
+  // mxpxvohcduhi: a fresh-start Planner got two earlier bug chains' requests and the last chain's plan, and planned
+  // that bug fix again (operator 2026-12-16: "These chain should not be part of the planner as it was a start new").
+  test("8. a Planner opening a chain with no input gets only the request: no earlier chains, no borrowed plan", async () => {
+    history();
+    onSpawn = fakePlanner;
+    const f = chainFile([{ agent: "planner", model: "opus" }, coder]); at(".harness/chains/t1/chain.json", 20);
+    await runChain(f, deps(new FakeBackend(root, () => "Built.")));
+    const t = readFileSync(join(dirname(f), "1-planner.request.md"), "utf8");
+    expect(t).toBe("Build a counter page.");
+  });
+  test("9. a Planner continuing another chain's output still gets that plan and the newer requests", async () => {
+    const input = history();
+    onSpawn = fakePlanner;
+    const f = chainFile([{ agent: "planner", model: "opus" }, coder], { input }); at(".harness/chains/t1/chain.json", 20);
+    await runChain(f, deps(new FakeBackend(root, () => "Built.")));
+    const t = readFileSync(join(dirname(f), "1-planner.request.md"), "utf8");
+    expect(t).toContain("Plan of record:");
+    expect(t).toContain("Chain t0 (the input came from this chain):");
+  });
   test("7. an input that is not a chain's output adds nothing on its own", async () => {
     put(root, "notes/bugs.md", "The score never resets.");
     const { b } = await run([coder], { input: join(root, "notes/bugs.md") }, () => "Done.");

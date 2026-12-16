@@ -293,8 +293,13 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
   // mostly skipped.
   const guide = (part: "Build" | "Check") => guidePart(deps.guidesDir ?? GUIDES_DIR, projectKind(dir), part);
   const isCoder = (i: number) => chain.steps[i].agent === "coder" || chain.steps[i].agent === "task-coder";
+  // A Planner opening a chain with no input is a fresh start: the project's latest plan and the chains after it are
+  // not its work, and its prompt revises any plan it is given (mxpxvohcduhi re-planned two earlier bug chains;
+  // operator 2026-12-16). A Planner after a Judge, or continuing another chain's output, still gets both.
+  const freshPlanner = (i: number) => chain.steps[i].agent === "planner" && i === firstWork && !chain.input;
   const stepInput = (i: number) => [
-    requestText(), blocksText(inputBlocks(i)), newerText(), st.planOfRecord ? `Plan of record: ${st.planOfRecord}` : "", noteText(i), imagesText(), shotsText(i),
+    requestText(), blocksText(inputBlocks(i)), freshPlanner(i) ? "" : newerText(),
+    st.planOfRecord && !freshPlanner(i) ? `Plan of record: ${st.planOfRecord}` : "", noteText(i), imagesText(), shotsText(i),
     isCoder(i) ? guide("Build") : "",
   ].filter(Boolean).join("\n\n");
   const earlierFindings = (i: number) => {
