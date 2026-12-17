@@ -847,7 +847,7 @@ const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { sta
 Bun.serve({
   hostname: "127.0.0.1",
   port: cfg.port,
-  async fetch(req, server) {
+  async fetch(req, bunServer) {   // not `server`: that name is the model-server resolver, used by /api/stats
     const url = new URL(req.url);
     if (url.pathname === "/" || url.pathname === "/index.html") {
       return new Response(Bun.file(join(here, "index.html")), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
@@ -991,7 +991,7 @@ Bun.serve({
       // on every request, so the project decides what can run.
       const route = url.pathname.slice("/api/servers".length).replace(/^\//, "");
       // A Restart can take several seconds on Windows; lift Bun's 10 s idle limit for these requests.
-      (server as any)?.timeout?.(req, 60);
+      (bunServer as any)?.timeout?.(req, 60);
       const action = /^(start|stop|restart|share|unshare)$/.test(route) ? route : null;
       if (action && (req.method !== "POST" || req.headers.get("x-harness") !== "1")) return json({ error: "POST from the dashboard only" }, 403);
       if (!who(req).canEdit) return json({ error: "owner only" }, 403);
