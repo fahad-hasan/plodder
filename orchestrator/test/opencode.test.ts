@@ -35,7 +35,10 @@ describe("lastTurn", () => {
 describe("createSession", () => {
   test("sends a model ref only when given one", async () => {
     const bodies: any[] = [];
-    const srv = Bun.serve({ port: 0, fetch: async (r) => { bodies.push(await r.json()); return Response.json({ data: { id: `s${bodies.length}` } }); } });
+    const srv = Bun.serve({ port: 0, fetch: async (r) => {
+      if (r.method === "GET") return Response.json({ data: [{ name: "harness", status: { status: "connected" } }] });
+      bodies.push(await r.json()); return Response.json({ data: { id: `s${bodies.length}` } });
+    } });
     try {
       const c = new OpencodeClient(`http://127.0.0.1:${srv.port}`);
       expect((await c.createSession("D:\\p", "coder-local", "t", "strata/qwen4-35b-a3b-ud-q5_k_xl-effort-low")).id).toBe("s1");
@@ -43,6 +46,47 @@ describe("createSession", () => {
       expect(bodies[0]).toEqual({ title: "t", agent: "coder-local", location: { directory: "D:\\p" }, model: { providerID: "strata", id: "qwen4-35b-a3b-ud-q5_k_xl-effort-low" } });
       expect("model" in bodies[1]).toBe(false);
     } finally { srv.stop(true); }
+  });
+});
+
+// Plan 2026-12-17-review-report-tool: after an OpenCode restart the first session in a folder was prompted 51 ms
+// before that folder's harness tool server connected, so it had no harness tools (chain mxqt5vkl8h04, 11:53:49).
+describe("createSession waits for the folder's MCP servers", () => {
+  test("polls /api/mcp for the folder until every server has settled, then creates the session", async () => {
+    const log: string[] = [];
+    let gets = 0;
+    const srv = Bun.serve({ port: 0, fetch: async (r) => {
+      const u = new URL(r.url);
+      if (r.method === "GET" && u.pathname === "/api/mcp") {
+        log.push(`GET ${u.searchParams.get("location[directory]")}`);
+        gets++;
+        // As seen live on a fresh folder: no servers yet, then pending, then connected.
+        return Response.json({ data: gets === 1 ? [] : [{ name: "harness", status: { status: gets < 3 ? "pending" : "connected" } }, { name: "other", status: { status: "failed" } }] });
+      }
+      log.push(`${r.method} ${u.pathname}`);
+      return Response.json({ data: { id: "s1" } });
+    } });
+    try {
+      const c = new OpencodeClient(`http://127.0.0.1:${srv.port}`);
+      expect((await c.createSession("D:\\Code\\isle", "judge-opus", "t")).id).toBe("s1");
+      expect(log).toEqual(["GET D:\\Code\\isle", "GET D:\\Code\\isle", "GET D:\\Code\\isle", "POST /api/session"]);
+    } finally { srv.stop(true); }
+  });
+  test("a list that stays empty (no MCP servers) lets the session go ahead after the grace time", async () => {
+    let gets = 0;
+    const srv = Bun.serve({ port: 0, fetch: async (r) => r.method === "GET" ? (gets++, Response.json({ data: [] })) : Response.json({ data: { id: "s2" } }) });
+    try {
+      const c = new OpencodeClient(`http://127.0.0.1:${srv.port}`);
+      const t0 = Date.now();
+      await c.mcpReady("D:\\p", 10_000, 50, 300);
+      expect(Date.now() - t0).toBeLessThan(2_000);
+      expect(gets).toBeGreaterThan(2);
+    } finally { srv.stop(true); }
+  });
+  test("an MCP list it cannot read does not stop the session", async () => {
+    const srv = Bun.serve({ port: 0, fetch: async (r) => r.method === "GET" ? new Response("no", { status: 404 }) : Response.json({ data: { id: "s9" } }) });
+    try { expect((await new OpencodeClient(`http://127.0.0.1:${srv.port}`).createSession("D:\\p", "judge-opus", "t")).id).toBe("s9"); }
+    finally { srv.stop(true); }
   });
 });
 

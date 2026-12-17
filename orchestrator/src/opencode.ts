@@ -97,7 +97,26 @@ export class OpencodeClient implements Backend {
     return text ? JSON.parse(text) : null;
   }
 
+  /** Waits (up to timeoutMs) until every MCP server OpenCode runs for this folder has settled: after a restart the first
+   *  session in a folder was prompted before the folder's harness tool server connected, so it had no harness tools
+   *  (plan 2026-12-17-review-report-tool). A folder OpenCode has not opened yet lists no servers for ~0.2 s, then
+   *  "pending", then "connected" (seen live), so an empty list counts as not ready until it has stayed empty for
+   *  emptyMs (then there are none). An unreadable list or the deadline just lets the session go ahead. */
+  async mcpReady(directory: string, timeoutMs = 10_000, stepMs = 100, emptyMs = 2_000): Promise<void> {
+    const settled = new Set(["connected", "failed", "disabled", "needs_auth", "needs_client_registration"]);
+    const t0 = Date.now(), deadline = t0 + timeoutMs;
+    while (true) {
+      let list: any[];
+      try { list = (await this.call("GET", `/api/mcp?${encodeURIComponent("location[directory]")}=${encodeURIComponent(directory)}`, undefined, 5_000))?.data ?? []; }
+      catch { return; }
+      if (list.length ? list.every((m) => settled.has(String(m?.status?.status ?? m?.status ?? ""))) : Date.now() - t0 >= emptyMs) return;
+      if (Date.now() + stepMs > deadline) return;
+      await new Promise((r) => setTimeout(r, stepMs));
+    }
+  }
+
   async createSession(directory: string, agent: string, title: string, model?: string): Promise<Session> {
+    await this.mcpReady(directory);
     const ref = model ? { providerID: model.slice(0, model.indexOf("/")), id: model.slice(model.indexOf("/") + 1) } : undefined;
     const r = await this.call("POST", "/api/session", { title, agent, location: { directory }, ...(ref ? { model: ref } : {}) });
     return { id: r.data.id };
