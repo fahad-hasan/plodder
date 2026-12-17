@@ -545,6 +545,9 @@
   .amenu button { text-align: left; border: 0; border-radius: 8px; background: none; color: var(--ink); padding: 6px 10px; cursor: pointer; font: 13px/1.4 var(--f-ui); }
   .amenu button:hover, .amenu button:focus-visible { background: var(--raised); outline: none; }
   .amenu button span { display: block; color: var(--muted); font-size: 12px; }
+  /* The Projects + menu (plan 2026-12-17-add-task-project-picker): placed under the + when opened. */
+  .pmenu { position: fixed; z-index: 60; margin: 0; min-width: 240px; max-width: calc(100vw - 16px); box-shadow: 0 10px 28px rgba(0, 0, 0, .4); }
+  .pmenu[hidden] { display: none; }
   .cloudline { font-size: 12px; color: var(--warn); margin-top: 8px; }
   .warns { margin: 8px 0 0; padding: 0; list-style: none; font-size: 12px; color: var(--warn); }
   .warns li::before { content: "! "; font-weight: 700; }
@@ -626,11 +629,14 @@
   <div id="conn" role="status" hidden></div>
 </header>
 <nav class="bottom" id="bottom" aria-label="Pages"></nav>
+<div class="amenu pmenu" id="pmenu" role="menu" aria-label="New project or task" hidden>
+  <button type="button" role="menuitem" data-pmenu="project"><b>New project</b><span>An empty folder for a new project</span></button>
+  <button type="button" role="menuitem" data-pmenu="task"><b>New task</b><span>A task for any project, new or empty ones included</span></button>
+</div>
 <dialog id="addtask" aria-labelledby="at-title"><form id="atform" method="dialog">
   <h2 class="dtitle" id="at-title">Add a task</h2>
   <p class="muted small" style="margin:6px 0 0">It starts when the stack has been idle for 1 minute and nothing else is running.</p>
-  <label class="flabel" for="at-dir">Project</label>
-  <div class="fromrow"><select id="at-dir" name="dir"></select><button type="button" class="btn2" id="at-newp">New project</button></div>
+  <div id="at-dirrow"><label class="flabel" for="at-dir">Project</label><select id="at-dir" name="dir"></select></div>
   <label class="flabel" for="at-text" id="at-textlabel">What should happen?</label>
   <textarea id="at-text" name="text" rows="5" placeholder="Describe the bug as you see it, or the change you want."></textarea>
   <label class="flabel" for="at-tpl">Steps</label>
@@ -1136,7 +1142,7 @@ function projectsHtml() {
   const quiet = repos.filter((r) => !active.includes(r));
   if (!localStorage.getItem("openRepos")) for (const r of active) if (r.working || r.live) openRepos.add(r.key);
   const hl = HOURS.find(([v]) => v === sessHours)?.[1] ?? `${sessHours} h`;
-  let h = `<div class="phead"><h3>Projects</h3><div class="pacts"><div class="seg" title="Sessions from this period">${HOURS.map(([v, l]) => `<button class="${v === sessHours ? "on" : ""}" data-hours="${v}">${l}</button>`).join("")}</div>${edit ? `<button class="iconbtn" data-newproject title="New project" aria-label="New project">${ic(ICON.plus, 18)}</button>` : ""}</div></div>`;
+  let h = `<div class="phead"><h3>Projects</h3><div class="pacts"><div class="seg" title="Sessions from this period">${HOURS.map(([v, l]) => `<button class="${v === sessHours ? "on" : ""}" data-hours="${v}">${l}</button>`).join("")}</div>${edit ? `<button class="iconbtn" data-newproject title="New project or task" aria-label="New project or task" aria-haspopup="menu" aria-expanded="${!$("#pmenu").hidden}">${ic(ICON.plus, 18)}</button>` : ""}</div></div>`;
   if (!repos.length) h += '<p class="empty">No harness runs or OpenCode sessions yet.</p>';
   for (const r of active) {
     const open = openRepos.has(r.key), qt = tasksFor(r);
@@ -2443,7 +2449,9 @@ async function loadFolders(force) {
   if (force || !pnames) { try { pnames = await (await api("/api/names")).json(); } catch { pnames = {}; } }
 }
 function fillDirs(pre) {
-  const list = [...new Set([...(folders ?? []), ...repoTree().map((r) => r.path)])].sort((a, b) => a.localeCompare(b));
+  const list = [...new Set([...(folders ?? []), ...repoTree().map((r) => r.path)])];
+  if (pre && !list.some((p) => normDir(p) === normDir(pre))) list.push(pre);   // with the picker hidden, never another project
+  list.sort((a, b) => a.localeCompare(b));
   $("#at-dir").innerHTML = (pre ? "" : `<option value="">Choose a project</option>`) + list.map((p) => `<option value="${esc(p)}" ${normDir(p) === normDir(pre) ? "selected" : ""}>${esc(pnames?.[dirName(p)] || dirName(p))}  (${esc(p)})</option>`).join("");
 }
 
@@ -2451,12 +2459,10 @@ function fillDirs(pre) {
 // The server checks the folder; this only suggests one (the same rule as dashboard/newproject.ts slugify).
 const npSlug = (s) => String(s ?? "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60).replace(/-+$/, "");
 let npFollow = true;
-// Where a created project goes: "addtask" selects it in the open Add task form; "open" opens Add task on it (Projects +).
-let npAfter = "addtask";
-/** Opens the New project popup (plan 2026-12-14-new-project-popup). */
-async function npOpen(after) {
+/** Opens the New project popup (plan 2026-12-14-new-project-popup), from the Projects + menu. Create opens Add task
+ *  on the new project (plan 2026-12-17-add-task-project-picker: the Add task form has no New project button). */
+async function npOpen() {
   if (!nowd?.queue?.canEdit) return;
-  npAfter = after;
   await loadFolders(false);
   $("#np-name").value = ""; $("#np-folder").value = ""; $("#np-err").textContent = ""; $("#np-git").checked = true; npFollow = true; npPath();
   $("#newproj").showModal();
@@ -2476,26 +2482,27 @@ async function npCreate() {
     if (!r.ok) { $("#np-err").textContent = j.error ?? `could not create it (${r.status})`; return; }
     await loadFolders(true);
     $("#newproj").close();
-    if (npAfter === "open") await openAddTask(j.path);
-    else { fillDirs(j.path); $("#atform").dispatchEvent(new Event("change")); $("#at-text").focus(); }
+    await openAddTask(j.path, "fixed");
     // The folder exists either way; git not starting is said, not a failure (plan 2026-12-14-new-project-git).
     if (j.gitError) { $("#at-err").textContent = `Created ${j.path}, but Git did not start: ${j.gitError}`; $("#at-err").hidden = false; }
   } catch { $("#np-err").textContent = "the PC did not answer"; }
   finally { btn.disabled = false; }
 }
-$("#at-newp").addEventListener("click", () => npOpen("addtask"));
 $("#np-cancel").addEventListener("click", () => $("#newproj").close());
 $("#npform").addEventListener("submit", (e) => { e.preventDefault(); npCreate(); });
 $("#np-name").addEventListener("input", () => { if (npFollow) { $("#np-folder").value = npSlug($("#np-name").value); npPath(); } });
 $("#np-folder").addEventListener("input", () => { npFollow = $("#np-folder").value === ""; npPath(); });
 
-/** Opens the add form for `dir` (or the selected project). */
-async function openAddTask(dir) {
+/** Opens the add form. mode "fixed": on `dir` with no project picker (a project's page, a new project, an edit; plan
+ *  2026-12-17-add-task-project-picker); "pick": the picker at "Choose a project"; none: the picker on `dir` or the
+ *  selected project. */
+async function openAddTask(dir, mode) {
   if (!nowd?.queue?.canEdit) return;
   await loadFolders(false);
   await loadChainBits();
-  const pre = dir || (selected?.startsWith("dir:") ? repoOf(selected.slice(4)).path : selected?.includes("|") ? repoOf(runs.find((r) => key(r) === selected)?.dir ?? "").path : "");
+  const pre = mode === "pick" ? "" : dir || (selected?.startsWith("dir:") ? repoOf(selected.slice(4)).path : selected?.includes("|") ? repoOf(runs.find((r) => key(r) === selected)?.dir ?? "").path : "");
   fillDirs(pre);
+  $("#at-dirrow").hidden = mode === "fixed";
   $("#at-tpl").innerHTML = TEMPLATES.map(([k, name]) => `<option value="${k}" ${k === "change" ? "selected" : ""}>${esc(name)}</option>`).join("");
   const ms = nowd?.queue?.models ?? [];
   $("#at-model").innerHTML = ms.map((m) => `<option value="${esc(m.id)}">${esc(m.label)}</option>`).join("");
@@ -2503,7 +2510,7 @@ async function openAddTask(dir) {
     .map(([k, l, d]) => `<button type="button" role="menuitem" data-sadd="${esc(k)}"><b>${esc(l)}</b><span>${esc(d ?? "")}</span></button>`).join("");
   $("#at-menu").hidden = true;
   atOutputs = { dir: null, list: [] }; atFromPicked = null;
-  atEditId = null; $("#at-dir").disabled = false; $("#at-newp").hidden = false; $("#at-submit").textContent = "Add to queue";
+  atEditId = null; $("#at-dir").disabled = false; $("#at-submit").textContent = "Add to queue";
   $("#at-text").value = "";
   atImages = []; atNames = []; atThumbs();
   const missing = !agentsReg ? "the list of agents" : !chainRules ? "the step rules" : "";
@@ -2519,9 +2526,9 @@ async function openEditTask(id) {
   let j = null;
   try { const r = await api(`/api/queue/job?id=${encodeURIComponent(id)}`); j = r.ok ? await r.json() : null; } catch { /* below */ }
   if (!j) { alert("That job has started or is gone, so it can no longer be edited."); refresh(); return; }
-  await openAddTask(j.dir);
+  await openAddTask(j.dir, "fixed");
   atEditId = id;
-  $("#at-dir").disabled = true; $("#at-newp").hidden = true; $("#at-submit").textContent = "Save changes";
+  $("#at-dir").disabled = true; $("#at-submit").textContent = "Save changes";
   const f = $("#atform");
   $("#at-text").value = j.text ?? "";
   const pr = f.querySelector(`input[name="priority"][value="${j.priority}"]`); if (pr) pr.checked = true;
@@ -2603,7 +2610,7 @@ function addTaskInfo() {
   const warns = atSteps.length ? rules().chainWarnings(atSteps, { hasInput: !!f.from.value, hasText: f.text.value.trim().length > 0 }) : [];
   if (!atSteps.length) warns.push("No steps yet: add at least one.");
   $("#at-warn").innerHTML = warns.map((w) => `<li>${esc(WARN_TEXT[w] ?? w)}</li>`).join("");
-  $("#at-title").textContent = atEditId ? `Edit queued job in ${dirName(dir)}` : dir ? `Add a task to ${dirName(dir)}` : "Add a task";
+  $("#at-title").textContent = atEditId ? `Edit queued job in ${pnames?.[dirName(dir)] || dirName(dir)}` : dir ? `Add a task to ${pnames?.[dirName(dir)] || dirName(dir)}` : "Add a task";
   const rank = { high: 0, normal: 1, low: 2 };
   const ahead = (q?.tasks ?? []).filter((t) => t.state === "queued" && rank[t.priority] <= rank[prio]).length;
   const running = (q?.tasks ?? []).find((t) => t.state === "running");
@@ -2847,11 +2854,32 @@ const onNav = () => { readHash(); window.scrollTo(0, 0); refresh(); };
 window.addEventListener("hashchange", onNav);
 window.addEventListener("popstate", onNav);
 $("#main").addEventListener("change", (e) => { if (e.target.id === "runs") { selected = e.target.value; refresh(); } });
+/** The Projects + menu, placed under its button (plan 2026-12-17-add-task-project-picker). */
+function pmenuToggle(btn) {
+  const m = $("#pmenu");
+  if (!m.hidden) { pmenuClose(); return; }
+  const r = btn.getBoundingClientRect();
+  m.style.top = `${Math.round(r.bottom + 6)}px`;
+  m.style.right = `${Math.max(8, Math.round(innerWidth - r.right))}px`;
+  m.hidden = false; btn.setAttribute("aria-expanded", "true");
+  m.querySelector("button")?.focus();
+}
+function pmenuClose() {
+  $("#pmenu").hidden = true;
+  document.querySelectorAll("[data-newproject]").forEach((b) => b.setAttribute("aria-expanded", "false"));
+}
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#pmenu").hidden) { e.preventDefault(); pmenuClose(); } });
+addEventListener("scroll", () => { if (!$("#pmenu").hidden) pmenuClose(); }, { passive: true });
 document.addEventListener("click", (e) => {
+  if (!$("#pmenu").hidden && !e.target.closest("#pmenu, [data-newproject]")) pmenuClose();
   const at = e.target.closest("[data-addtask]");
-  if (at) { e.preventDefault(); openAddTask(at.dataset.addtask); return; }
-  // The + by the Projects heading: the add form with the New project panel open (plan 2026-12-12-new-project-button).
-  if (e.target.closest("[data-newproject]")) { e.preventDefault(); npOpen("open"); return; }
+  // A button that names its project (a project page's header) opens the form on it with no project picker.
+  if (at) { e.preventDefault(); openAddTask(at.dataset.addtask, at.dataset.addtask ? "fixed" : undefined); return; }
+  // The + by the Projects heading: a menu, New project or New task (plan 2026-12-17-add-task-project-picker).
+  const npb = e.target.closest("[data-newproject]");
+  if (npb) { e.preventDefault(); pmenuToggle(npb); return; }
+  const pm = e.target.closest("[data-pmenu]");
+  if (pm) { e.preventDefault(); pmenuClose(); if (pm.dataset.pmenu === "project") npOpen(); else openAddTask("", "pick"); return; }
   const pz = e.target.closest("[data-pause]");
   if (pz) { queueAction("pause", { paused: pz.dataset.pause === "1" }); return; }
   const nb = e.target.closest("#nowbar");

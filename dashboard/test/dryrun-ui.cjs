@@ -334,6 +334,9 @@ function startEnv() {
     if (await p.locator('#main .dhead [data-addtask]').count()) {
       await p.locator('#main .dhead [data-addtask]').click(); await p.waitForTimeout(800);
       expect('project page Add task: form open on ui2', `${await p.locator('#atform').isVisible()} ${(await p.locator('#at-dir').inputValue()).replace(/\\/g, '/').endsWith('/ui2')}`, 'true true');
+      // Inside a project: no project picker and no New project button (plan 2026-12-17-add-task-project-picker).
+      expect('project page Add task: no Project row, no New project button', `${await p.locator('#at-dir').isVisible()} ${await p.locator('#at-newp').count()}`, 'false 0');
+      expect('project page Add task: title names the project', await p.locator('#at-title').textContent(), 'Add a task to ui2');
     }
 
     // A tab switch during an in-flight refresh paints right after it, not at the next 5 s tick (plan 2026-12-14-dash-click-lag).
@@ -366,6 +369,7 @@ function startEnv() {
     expect('edit: form title', /^Edit queued job in /.test(await p.locator('#at-title').textContent()), true);
     expect('edit: text, steps and image filled in', `${await p.inputValue('#at-text')} | ${await chips()} | ${await p.locator('#at-thumbs img').count()}`,
       'Tint the sky. | Coder (Local) > Visual Review (2 rounds) | 1');
+    expect('edit: no Project row (the job has its project)', String(await p.locator('#at-dir').isVisible()), 'false');
     expect('edit: folder fixed, priority kept', `${await p.locator('#at-dir').isDisabled()} ${await p.locator('#atform input[name="priority"]:checked').inputValue()}`, 'true low');
     await p.fill('#at-text', 'Tint the sky orange.');
     await p.selectOption('#at-chain [data-srounds="1"]', '1'); await p.waitForTimeout(300);
@@ -377,13 +381,26 @@ function startEnv() {
       'Tint the sky orange. | coder,visual-review,coder | sky-ref.png');
     await post('cancel', { id: r10.task.id }); await post('pause', { paused: false });
 
-    // New project (plan 2026-12-12-new-project-button; its own popup since plan 2026-12-14-new-project-popup):
-    // name, a folder that follows it until edited, Create.
+    // The + by the Projects heading (plan 2026-12-17-add-task-project-picker): a menu, New project or New task. New
+    // project is its own popup (plans 2026-12-12-new-project-button, 2026-12-14-new-project-popup): name, a folder that
+    // follows it until edited, Create; Create opens Add task on the new project with no project picker. New task opens
+    // Add task with the picker. The Add task form itself has no New project button.
     await p.keyboard.press('Escape'); await p.waitForTimeout(300);
-    await p.locator('[data-addtask]').first().click(); await p.waitForTimeout(800);
-    expect('new project: popup closed at first', String(await p.locator('#newproj').isVisible()), 'false');
-    await p.click('#at-newp'); await p.waitForTimeout(300);
-    expect('new project: own popup open over Add task', await p.locator('#newproj').isVisible() && await p.locator('#addtask').isVisible(), true);
+    const plusNew = async (item) => { await p.click('.phead [data-newproject]'); await p.waitForTimeout(400); if (item) { await p.click(`#pmenu [data-pmenu="${item}"]`); await p.waitForTimeout(800); } };
+    const popups = async () => `${await p.locator('#newproj').isVisible()} ${await p.locator('#addtask').isVisible()}`;
+    await p.goto(`${DASH}/#projects`); await p.waitForTimeout(2500);
+    await shot('projects-plus', p.locator('.phead'));
+    await plusNew();
+    expect('projects +: a menu of New project and New task, nothing else open', `${await p.locator('#pmenu').isVisible()} ${(await p.locator('#pmenu [data-pmenu] b').allTextContents()).join(',')} ${await popups()}`,
+      'true New project,New task false false');
+    await shot('projects-plus-menu', p.locator('#pmenu'));
+    await p.keyboard.press('Escape'); await p.waitForTimeout(300);
+    expect('projects +: Escape closes the menu, nothing opens', `${await p.locator('#pmenu').isVisible()} ${await popups()}`, 'false false false');
+    await plusNew(); await p.click('.phead h3'); await p.waitForTimeout(300);
+    expect('projects +: a click elsewhere closes the menu', String(await p.locator('#pmenu').isVisible()), 'false');
+    await plusNew('project');
+    expect('new project: only its popup open', await popups(), 'true false');
+    expect('new project: name box focused', await p.evaluate(() => document.activeElement && document.activeElement.id), 'np-name');
     await p.fill('#np-name', 'Café Racer 2!');
     expect('new project: folder follows the name', await p.locator('#np-folder').inputValue(), 'cafe-racer-2');
     await shot('new-project', p.locator('#newproj'));
@@ -392,38 +409,35 @@ function startEnv() {
     await p.fill('#np-folder', 'my-racer');
     await p.fill('#np-name', 'Café Racer Two');
     expect('new project: an edited folder stops following', await p.locator('#np-folder').inputValue(), 'my-racer');
-    await p.click('#np-create'); await p.waitForTimeout(1000);
-    expect('new project: selected in the form', (await p.locator('#at-dir').inputValue()).replace(/\\/g, '/').endsWith('/my-racer'), true);
-    expect('new project: listed by its name', (await p.locator('#at-dir option:checked').textContent()).startsWith('Café Racer Two'), true);
+    await p.click('#np-create'); await p.waitForTimeout(1200);
+    expect('new project: Create opens Add task on it', `${await popups()} ${(await p.locator('#at-dir').inputValue()).replace(/\\/g, '/').endsWith('/my-racer')}`, 'false true true');
+    expect('new project: no Project row, no New project button', `${await p.locator('#at-dir').isVisible()} ${await p.locator('#at-newp').count()}`, 'false 0');
+    expect('new project: title by its name', await p.locator('#at-title').textContent(), 'Add a task to Café Racer Two');
     expect('new project: folder made', fs.existsSync(path.join(env.code, 'my-racer')), true);
     expect('new project: git repository made', fs.existsSync(path.join(env.code, 'my-racer', '.git')), true);
-    expect('new project: popup closed after Create', String(await p.locator('#newproj').isVisible()), 'false');
-    await p.click('#at-newp'); await p.fill('#np-name', 'Again'); await p.fill('#np-folder', 'my-racer');
+    await p.keyboard.press('Escape'); await p.waitForTimeout(300);
+    await plusNew('project'); await p.fill('#np-name', 'Again'); await p.fill('#np-folder', 'my-racer');
     await p.click('#np-create'); await p.waitForTimeout(800);
     expect('new project: an existing folder is refused', await p.locator('#np-err').textContent(), 'a folder named my-racer already exists');
     await p.fill('#np-folder', 'con'); await p.click('#np-create'); await p.waitForTimeout(800);
     expect('new project: a reserved name is refused', await p.locator('#np-err').textContent(), 'con is a name Windows reserves');
     await p.uncheck('#np-git');
-    await p.fill('#np-folder', ''); await p.fill('#np-name', 'Enter Test'); await p.press('#np-name', 'Enter'); await p.waitForTimeout(1000);
+    await p.fill('#np-folder', ''); await p.fill('#np-name', 'Enter Test'); await p.press('#np-name', 'Enter'); await p.waitForTimeout(1200);
     expect('new project: git off makes no repository', fs.existsSync(path.join(env.code, 'enter-test', '.git')), false);
-    expect('new project: Enter creates, Add task stays open', fs.existsSync(path.join(env.code, 'enter-test')) && await p.locator('#addtask').isVisible(), true);
-    await p.click('#at-newp');
+    expect('new project: Enter creates and opens Add task on it', fs.existsSync(path.join(env.code, 'enter-test')) && (await p.locator('#at-dir').inputValue()).replace(/\\/g, '/').endsWith('/enter-test') && await p.locator('#addtask').isVisible(), true);
+    await p.keyboard.press('Escape'); await p.waitForTimeout(300);
+    await plusNew('project');
     expect('new project: git toggle checked again when reopened', await p.locator('#np-git').isChecked(), true);
     await p.click('#np-cancel');
-    expect('new project: cancel closes only the popup', String(await p.locator('#newproj').isVisible()) + ' ' + String(await p.locator('#addtask').isVisible()), 'false true');
+    expect('new project: cancel closes the popup, nothing else opens', await popups(), 'false false');
+    // New task: Add task with the project picker (empty and new projects listed), still no New project button.
+    await plusNew('task');
+    const opts = (await p.locator('#at-dir option').evaluateAll((os) => os.map((o) => o.value))).map((v) => v.replace(/\\/g, '/'));
+    expect('new task: Add task with the Project row, starting at Choose a project', `${await popups()} ${await p.locator('#at-dir').isVisible()} "${await p.locator('#at-dir').inputValue()}"`, 'false true true ""');
+    expect('new task: empty new projects listed', ['/my-racer', '/enter-test'].every((s) => opts.some((v) => v.endsWith(s))), true);
+    expect('new task: no New project button', String(await p.locator('#at-newp').count()), '0');
+    expect('new task: title', await p.locator('#at-title').textContent(), 'Add a task');
     await p.keyboard.press('Escape'); await p.waitForTimeout(300);
-    // The + by the Projects heading opens only the New project popup; Create then opens Add task on the new project.
-    await p.goto(`${DASH}/#projects`); await p.waitForTimeout(2500);
-    await shot('projects-plus', p.locator('.phead'));
-    await p.click('.phead [data-newproject]'); await p.waitForTimeout(800);
-    expect('projects +: only the new project popup', String(await p.locator('#newproj').isVisible()) + ' ' + String(await p.locator('#addtask').isVisible()), 'true false');
-    expect('projects +: name box focused', await p.evaluate(() => document.activeElement && document.activeElement.id), 'np-name');
-    await p.fill('#np-name', 'Plus Made'); await p.click('#np-create'); await p.waitForTimeout(1200);
-    expect('projects +: Create opens Add task on the new project', await p.locator('#addtask').isVisible() && (await p.locator('#at-dir').inputValue()).replace(/\\/g, '/').endsWith('/plus-made'), true);
-    await p.keyboard.press('Escape'); await p.waitForTimeout(300);
-    await p.click('.phead [data-newproject]'); await p.waitForTimeout(800);
-    await p.keyboard.press('Escape'); await p.waitForTimeout(300);
-    expect('projects +: Escape closes it, nothing else opens', String(await p.locator('#newproj').isVisible()) + ' ' + String(await p.locator('#addtask').isVisible()), 'false false');
 
     // Stats prompt chart (plan 2026-12-14-prompt-chart-honest): the header is the mean of the points shown, a lone point
     // is drawn, and the note says what the numbers are.
