@@ -1034,7 +1034,7 @@ function projectHtml(dir) {
   const tab = tabs.some(([k]) => k === dtab) ? dtab : "overview";
   const body = tab === "files" ? filesPane(repo.path) : { overview: ov, sessions: ss, tasks: tk, runs: rn }[tab];
   return `<div class="crumb">Project</div>
-    <div class="dhead"><h1 class="title">${esc(r?.label ?? repo.name)}</h1>${working ? pill("s-active", `${working} working`) : ""}<span class="grow"></span></div>
+    <div class="dhead"><h1 class="title">${esc(r?.label ?? repo.name)}</h1>${working ? pill("s-active", `${working} working`) : ""}<span class="grow"></span>${nowd?.queue?.canEdit ? `<button class="btnp" data-addtask="${esc(repo.path)}">${ic(ICON.plus)} Add task</button>` : ""}</div>
     <div class="small muted" style="margin:4px 0 10px">${esc(repo.path)}</div>
     <nav class="dtabs" role="tablist">${tabs.map(([k, l, n]) => `<button role="tab" data-dtab="${k}" class="${tab === k ? "on" : ""}" aria-selected="${tab === k}">${esc(l)}${n ? `<i>${esc(n)}</i>` : ""}</button>`).join("")}</nav>
     ${body}`;

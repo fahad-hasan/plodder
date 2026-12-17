@@ -321,6 +321,17 @@ function startEnv() {
     expect('stopped chain rows', await rows(r9.task.id), 'Planner:done Approval:stopped');
     expect('stopped chain: no current step mark', String(await p.locator(`${c9} .cstep.now`).count()), '0');
 
+    // The project details page has its own Add task button, which opens the form on that project
+    // (plan 2026-12-17-project-add-task; on the phone the details page is the only view of a project).
+    await p.keyboard.press('Escape'); await p.waitForTimeout(300);
+    await p.goto(`${DASH}/#projects`); await p.waitForTimeout(2500);
+    await p.locator('.rhead[data-proj$="ui2"] .rname').first().click(); await p.waitForTimeout(1500);
+    expect('project page: Add task in its header', String(await p.locator('#main .dhead [data-addtask]').count()), '1');
+    if (await p.locator('#main .dhead [data-addtask]').count()) {
+      await p.locator('#main .dhead [data-addtask]').click(); await p.waitForTimeout(800);
+      expect('project page Add task: form open on ui2', `${await p.locator('#atform').isVisible()} ${(await p.locator('#at-dir').inputValue()).replace(/\\/g, '/').endsWith('/ui2')}`, 'true true');
+    }
+
     // A tab switch during an in-flight refresh paints right after it, not at the next 5 s tick (plan 2026-12-14-dash-click-lag).
     await p.keyboard.press('Escape'); await p.waitForTimeout(300);
     await p.goto(`${DASH}/#projects`); await p.waitForTimeout(2500);
