@@ -327,6 +327,10 @@ function startEnv() {
     await p.goto(`${DASH}/#projects`); await p.waitForTimeout(2500);
     await p.locator('.rhead[data-proj$="ui2"] .rname').first().click(); await p.waitForTimeout(1500);
     expect('project page: Add task in its header', String(await p.locator('#main .dhead [data-addtask]').count()), '1');
+    // ...and only there: the Projects list card keeps no Add task of its own, unfolded or not (operator 2026-12-17).
+    const card2 = p.locator('.card.repo', { has: p.locator('.rhead[data-proj$="ui2"]') }).first();
+    if (!(await card2.evaluate((el) => el.classList.contains('open')))) { await card2.locator('[data-caret]').click(); await p.waitForTimeout(1500); }
+    expect('projects list: ui2 card unfolded, no Add task in it', `${await card2.evaluate((el) => el.classList.contains('open'))} ${await card2.locator('[data-addtask]').count()}`, 'true 0');
     if (await p.locator('#main .dhead [data-addtask]').count()) {
       await p.locator('#main .dhead [data-addtask]').click(); await p.waitForTimeout(800);
       expect('project page Add task: form open on ui2', `${await p.locator('#atform').isVisible()} ${(await p.locator('#at-dir').inputValue()).replace(/\\/g, '/').endsWith('/ui2')}`, 'true true');

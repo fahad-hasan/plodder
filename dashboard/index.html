@@ -1146,7 +1146,6 @@ function projectsHtml() {
     h += `<div class="card repo ${open ? "open" : ""}">
       <div class="rhead ${selected === "dir:" + r.path ? "sel" : ""}" data-repo="${esc(r.key)}" data-proj="${esc(r.path)}" role="button" tabindex="0" aria-expanded="${open}"><span class="caret" data-caret title="${open ? "Fold" : "Unfold"}">${open ? "&#9662;" : "&#9656;"}</span>${totCell(r.key)}<div class="grow" style="min-width:0"><div class="rname clamp1" title="Open the project page">${esc(r.label ?? r.name)}</div><div class="rpath clamp1">${esc(r.path)}${r.label ? ` · ${esc(r.name)}` : ""}</div></div>${status}${proj && open ? `<button class="btn ghost" data-rename="${esc(proj)}" data-label="${esc(r.label ?? r.name)}" title="Rename" aria-label="Rename ${esc(r.label ?? r.name)}">&#9998;</button>` : ""}</div>`;
     if (open) {
-      if (edit) h += `<button class="btnp wide" data-addtask="${esc(r.path)}">${ic(ICON.plus)} Add task</button>`;
       if (qt.length) h += `<div class="isec">Queue · ${qt.length}</div>${qt.map(qItem).join("")}`;
       const byRun = new Map(), loose = new Set();
       for (const g of r.folders) for (const x of g.sessions) if (x.harness) { const run = runOfSession(x, r.runs); if (run) { const k = key(run); if (!byRun.has(k)) byRun.set(k, []); byRun.get(k).push(x); } else loose.add(x.id); }
