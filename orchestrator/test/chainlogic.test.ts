@@ -114,6 +114,14 @@ describe("countFindings", () => {
   test("no block is null", () => {
     expect(countFindings("I looked around")).toBeNull();
   });
+  // Chain mxqt5vkl8h04 (2026-12-17): the cloud Judge wrote its none as a list item under a bold heading.
+  test("none as a list item is 0", () => {
+    expect(countFindings("**Judge notes**\n\n- none\n\nEvery path matches the plan.\n- **Typo.** minor")).toBe(0);
+    expect(countFindings("NOTES\n* none\n")).toBe(0);
+    expect(countFindings("NOTES\n1. `none`")).toBe(0);
+  });
+  test("a word starting with none in a list is not a none", () =>
+    expect(countFindings("- nonetheless it works")).toBeNull());
   test("case-insensitive", () => {
     expect(countFindings("NOTES:\n- [Critical] a\n- [MAJOR] b")).toBe(2);
   });

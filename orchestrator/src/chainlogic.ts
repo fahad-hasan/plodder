@@ -99,7 +99,8 @@ export function turnDecision(o: {
 }
 
 const FINDING = /^(?:[-*]|\d+[.)])\s*[*_`]*\[(\w+)\]/;
-const NONE = /^(?:#*\s*[*_]*NOTES[*_]*:?\s*)?[`*_"]*none[`*_".]*$/i;
+// `none` may be a list item ("- none", "1. none"): chain mxqt5vkl8h04, 2026-12-17.
+const NONE = /^(?:#*\s*[*_]*NOTES[*_]*:?\s*)?(?:(?:[-*]|\d+[.)])\s+)?[`*_"]*none[`*_".]*$/i;
 
 /** Counts critical and major findings in a judge's reply: finding lines (`- [severity] ...`) wherever they are, since
  *  the count only decides whether the next Coder has anything to fix. 0 for a reply with no finding but a `none`;
