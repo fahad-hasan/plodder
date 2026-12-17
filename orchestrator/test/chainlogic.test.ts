@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { changedFiles, chainWarnings, pendingJobs, collapseRounds, countFindings, expandRounds, plannerMode, takesEffort, turnDecision, withAutoCoders, type Step } from "../src/chainlogic";
+import { changedFiles, chainWarnings, pendingJobs, collapseRounds, countFindings, checkReport, reportLines, expandRounds, plannerMode, takesEffort, turnDecision, withAutoCoders, type Step } from "../src/chainlogic";
 
 const judge = (model: any = "minimax"): Step => ({ agent: "judge", model });
 const coder = (model: any = "local"): Step => ({ agent: "coder", model });
@@ -261,5 +261,30 @@ describe("effort", () => {
   test("rounds with different Coder efforts do not merge", () => {
     const steps: Step[] = [{ agent: "visual-review", model: "opus" }, { agent: "coder", model: "local", effort: "low" }, { agent: "visual-review", model: "opus" }, { agent: "coder", model: "local", effort: "xhigh" }];
     expect(collapseRounds(steps)).toEqual([{ agent: "visual-review", model: "opus", rounds: 1, effort: "low" }, { agent: "visual-review", model: "opus", rounds: 1, effort: "xhigh" }]);
+  });
+});
+
+// Plan 2026-12-17-review-report-tool: the findings a review sends through harness_report.
+describe("checkReport", () => {
+  test("an empty list is none", () => expect(checkReport({ findings: [] })).toEqual({ findings: [] }));
+  test("keeps the fields and lower-cases the severity", () =>
+    expect(checkReport({ findings: [{ severity: "Major", title: " The jump does nothing ", where: "src/input.js:12", detail: "Space is not bound." }] }))
+      .toEqual({ findings: [{ severity: "major", title: "The jump does nothing", where: "src/input.js:12", detail: "Space is not bound." }] }));
+  test("findings sent as JSON text are read", () =>
+    expect(checkReport({ findings: '[{"severity":"minor","title":"A typo"}]' })).toEqual({ findings: [{ severity: "minor", title: "A typo" }] }));
+  test("no findings list is a problem", () => expect("problems" in checkReport({})).toBe(true));
+  test("a bad severity and an empty title are named", () => {
+    const r = checkReport({ findings: [{ severity: "high", title: "x" }, { severity: "major", title: "" }] });
+    expect("problems" in r && r.problems.join(" ")).toMatch(/finding 1.*severity/);
+    expect("problems" in r && r.problems.join(" ")).toMatch(/finding 2.*title/);
+  });
+});
+
+describe("reportLines", () => {
+  test("none for no findings", () => expect(reportLines([])).toBe("none"));
+  test("one finding line each, read back by countFindings", () => {
+    const s = reportLines([{ severity: "critical", title: "Crash on load", where: "src/main.js:4", detail: "x is undefined" }, { severity: "minor", title: "Typo" }]);
+    expect(s).toBe("- [critical] Crash on load (src/main.js:4): x is undefined\n- [minor] Typo");
+    expect(countFindings(s)).toBe(1);
   });
 });

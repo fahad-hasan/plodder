@@ -109,6 +109,11 @@ try {
         $batchPart = Join-Path $PSScriptRoot 'agents\parts\batch.md'
         $batchLine = if (Test-Path $batchPart) { Get-Content $batchPart -TotalCount 1 } else { '(agents\parts\batch.md is missing)' }
         $hiddenIds = @((Get-Content (Join-Path $PSScriptRoot 'agents.json') -Raw | ConvertFrom-Json).hidden)
+        # The review agents report through harness_report and carry the report part; no other agent does
+        # (plan 2026-12-17-review-report-tool).
+        $reportPart = Join-Path $PSScriptRoot 'agents\parts\report.md'
+        $reportLine = if (Test-Path $reportPart) { Get-Content $reportPart -TotalCount 1 } else { '(agents\parts\report.md is missing)' }
+        $reviewIds = 'judge-local', 'judge-opus', 'judge-minimax', 'investigate-local', 'investigate-opus', 'investigate-minimax', 'quick-review-local', 'visual-review-opus'
         foreach ($id in $ids) {
             $sys = [string]$agents.$id.system
             $path = if ($sys -match '^\{file:(.+)\}$') { $Matches[1] } else { $null }
@@ -121,6 +126,9 @@ try {
                 $hasBatch = (Get-Content $path -Raw).Contains($batchLine)
                 $wantBatch = $id -notin $hiddenIds
                 Check "$id batch part $(if ($wantBatch) { 'present' } else { 'absent' })" ($hasBatch -eq $wantBatch)
+                $wantReport = $id -in $reviewIds
+                Check "$id report part $(if ($wantReport) { 'present' } else { 'absent' })" ((Get-Content $path -Raw).Contains($reportLine) -eq $wantReport)
+                Check "$id harness_report $(if ($wantReport) { 'allowed' } else { 'not allowed' })" ((Allowed $id 'harness_report') -eq $wantReport)
             }
         }
 

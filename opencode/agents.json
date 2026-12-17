@@ -31,9 +31,9 @@
       "key": "judge", "label": "Judge",
       "description": "Reports critical and major bugs against the plan (read-only)",
       "prompt": "agents/judge-cloud.md", "steps": 50,
-      "tools": ["read", "glob", "grep", "list"],
+      "tools": ["read", "glob", "grep", "list", "harness_report"],
       "models": {
-        "local": { "prompt": "agents/judge-local.md", "steps": null, "tools": ["read", "glob", "grep", "list", "shell"], "extras": ["judge-temp", "guides", "no-vendor"] },
+        "local": { "prompt": "agents/judge-local.md", "steps": null, "tools": ["read", "glob", "grep", "list", "shell", "harness_report"], "extras": ["judge-temp", "guides", "no-vendor"] },
         "opus": {},
         "minimax": { "id": "openrouter/minimax-m4-medium" }
       }
@@ -42,9 +42,9 @@
       "key": "investigate", "label": "Investigate",
       "description": "Investigates the bugs you report: scope, likely causes with file:line, the smallest fix and the fastest way to test it (no edits); a Coder fixes from its report",
       "prompt": "agents/investigate.md", "steps": 80,
-      "tools": ["read", "glob", "grep", "list"],
+      "tools": ["read", "glob", "grep", "list", "harness_report"],
       "models": {
-        "local": { "prompt": "agents/investigate-local.md", "steps": null, "tools": ["read", "glob", "grep", "list", "shell"], "extras": ["judge-temp", "guides", "no-vendor"] },
+        "local": { "prompt": "agents/investigate-local.md", "steps": null, "tools": ["read", "glob", "grep", "list", "shell", "harness_report"], "extras": ["judge-temp", "guides", "no-vendor"] },
         "opus": {},
         "minimax": { "id": "openrouter/minimax-m4-medium" }
       }
@@ -53,14 +53,14 @@
       "key": "quick-review", "label": "Quick Review",
       "description": "Plan requirements not met, plus critical and major bugs; runs the tests and the build (no edits)",
       "prompt": "agents/quick-review.md", "steps": 40,
-      "tools": ["read", "glob", "grep", "list", "shell"],
+      "tools": ["read", "glob", "grep", "list", "shell", "harness_report"],
       "models": { "local": {} }
     },
     {
       "key": "visual-review", "label": "Visual Review",
       "description": "Compares screenshots of the product with the reference images and reports the biggest visible differences (read-only); a Coder fixes them each round",
       "prompt": "agents/visual-review.md", "steps": 20,
-      "tools": ["read", "glob", "grep", "list"],
+      "tools": ["read", "glob", "grep", "list", "harness_report"],
       "models": { "opus": {} }
     },
     {

@@ -133,6 +133,9 @@ $webPart = Join-Path $PSScriptRoot 'agents\parts\web.md'
 # Every generated agent, local and cloud, also gets the batch part: ask for the next files together, since each step
 # re-reads the conversation (time locally, money in the cloud; plan 2026-12-16-investigate-batch-reads).
 $batchPart = Join-Path $PSScriptRoot 'agents\parts\batch.md'
+# An agent that may call harness_report (the reviews) gets the report part: how to send its findings as data
+# (plan 2026-12-17-review-report-tool).
+$reportPart = Join-Path $PSScriptRoot 'agents\parts\report.md'
 $agents = [ordered]@{}
 $prompts = [ordered]@{}   # generated prompt file name -> text
 foreach ($a in $reg.agents) {
@@ -154,7 +157,7 @@ foreach ($a in $reg.agents) {
         }
         $promptPath = Join-Path $PSScriptRoot $prompt
         if (-not (Test-Path $promptPath)) { throw "agents.json: $id`: prompt file $prompt not found" }
-        $parts = @(if ($web.Count) { $webPart }) + @($batchPart)
+        $parts = @(if ($web.Count) { $webPart }) + @(if ($tools -contains 'harness_report') { $reportPart }) + @($batchPart)
         if ($parts.Count) {
             $text = (Read-Text $promptPath).TrimEnd()
             foreach ($part in $parts) { $text += "`n`n" + (Read-Text $part) }

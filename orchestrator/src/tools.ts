@@ -8,6 +8,7 @@
 import { join, resolve } from "node:path";
 import { readdirSync, existsSync } from "node:fs";
 import { extractJson } from "./graph";
+import { checkReport } from "./chainlogic";
 import { planCheck } from "./planner";
 import type { Probe } from "./acceptance";
 import {
@@ -54,6 +55,10 @@ export const TOOLS: ToolDef[] = [
     inputSchema: { type: "object", properties: { milestone: { type: "string" }, tasks: { type: "array", items: { type: "object", properties: { id: { type: "string" }, goal: { type: "string" }, depends_on: { type: "array", items: { type: "string" } } }, required: ["id", "goal"] } } }, required: ["tasks"] } },
   { name: "task_done", description: "Mark one of your tasks done: runs the checks; if they pass it saves a checkpoint and marks the task done, else it says what broke and the task stays open.",
     inputSchema: { type: "object", properties: { id: { type: "string" }, note: { type: "string", description: "What now works" } }, required: ["id"] } },
+  { name: "report", description: "Report your review's findings to the harness, worst first: an empty list when there are none. Call it once, before your reply.",
+    inputSchema: { type: "object", properties: { findings: { type: "array", items: { type: "object", properties: {
+      severity: { type: "string", enum: ["critical", "major", "minor"] }, title: { type: "string", description: "What the user hits" },
+      where: { type: "string", description: "file:line" }, detail: { type: "string", description: "Why, and what to change" } }, required: ["severity", "title"] } } }, required: ["findings"] } },
 ];
 
 export interface ToolContext { pointerFile: string; session?: string; probe?: Probe; now?: number; signal?: AbortSignal; checksCapMs?: number }
@@ -87,6 +92,16 @@ function nextDir(base: string): string {
 }
 
 async function dispatch(name: string, args: any, ctx: ToolContext): Promise<ToolResult> {
+  // A review's findings (plan 2026-12-17-review-report-tool): checked, not stored, no run needed; the chain reads the call from the session.
+  if (name === "report") {
+    const r = checkReport(args);
+    if ("problems" in r) return { text: `Not recorded; fix these and call report again:\n- ${r.problems.join("\n- ")}`, ok: false, note: r.problems[0].slice(0, 120) };
+    const n = (s: string) => r.findings.filter((f) => f.severity === s).length;
+    return r.findings.length
+      ? { text: `Recorded ${r.findings.length} finding(s): ${n("critical")} critical, ${n("major")} major, ${n("minor")} minor. Now give your reply as the prompt asks.`, ok: true, note: `${r.findings.length} finding(s)` }
+      : { text: "Recorded: no findings. Now give your reply as the prompt asks.", ok: true, note: "none" };
+  }
+
   if (name === "verify_plan") {
     let plan = args?.plan;
     try { if (typeof plan === "string") plan = extractJson(plan); } catch (e: any) { return { text: `Could not read the plan as JSON: ${e.message}`, ok: false, note: "unreadable JSON" }; }

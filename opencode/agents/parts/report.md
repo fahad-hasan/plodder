@@ -1,0 +1,1 @@
+Report your findings with the harness_report tool before your reply: one entry per finding, worst first, with its severity (critical, major or minor), a title, where (file:line) and detail; an empty list when there are none. The harness counts the findings from that call. Then reply in the format above.

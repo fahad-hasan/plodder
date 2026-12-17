@@ -10,7 +10,7 @@
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { projectPlans, renameRetry } from "./chainfs";
-import { changedFiles, pendingJobs, countFindings, plannerMode, turnDecision, type Effort, type ModelKey, type Step } from "./chainlogic";
+import { changedFiles, pendingJobs, countFindings, plannerMode, reportLines, turnDecision, type Effort, type Finding, type ModelKey, type Step } from "./chainlogic";
 import { OpencodeClient, type Backend, type Session } from "./opencode";
 import { judgePrompt } from "./orchestrator";
 import { GUIDES_DIR, declareKind, guidePart, projectKind } from "./guides";
@@ -21,6 +21,7 @@ export interface StepState {
   status: "pending" | "running" | "waiting" | "done" | "skipped" | "failed"; sessions: string[]; output?: string; findings?: number;
   error?: string; minutes?: number; wait?: "questions" | "approval"; answers?: Record<string, string>[]; note?: string; sent?: boolean;
   turns?: number; idle?: number;
+  reportAsked?: boolean;   // a review gave neither harness_report nor NOTES and was asked once (plan 2026-12-17-review-report-tool)
   capAsked?: boolean;   // the step hit its step cap and was asked once for its findings (plan 2026-12-16-step-cap-recovery)
   started?: number;     // ms: when this launch started the step, less the minutes earlier launches ran (live minutes = now - started)
   approved?: boolean;   // set by the queue on an Approval step (with an optional `note` for the next step)
@@ -56,6 +57,7 @@ const CARRY_ON = "Use your best judgement and carry on.";
 // At an agent's step cap OpenCode ends the request on an assistant message, which Claude models (and others) refuse
 // (anomalyco/opencode#56250, open on 2.5.1). The step's work is in the session: one user message gets its answer.
 const CAP_REFUSED = /prefill|must end with a user message|ending with a model turn/i;
+const ASK_REPORT = "Call harness_report now with your findings, worst first (an empty list if there are none), then reply in the format your instructions ask for.";
 const AT_CAP = "You have reached your step limit: no more tools. Write your answer now from what you have found so far, in the format your instructions ask for.";
 
 /** The project's files as `path:size:mtimeMs` (direct2.ts). `.harness` is left out: the chain's own state lives there. */
@@ -325,11 +327,11 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
   };
 
   /** One session's turns with direct2.ts's rules. A fresh session when nothing is in flight and no message is queued. */
-  async function converse(i: number, first: () => Promise<string>, cap: number | null): Promise<{ text: string } | { fail: string }> {
+  async function converse(i: number, first: () => Promise<string>, cap: number | null): Promise<{ text: string; report?: Finding[] } | { fail: string }> {
     const step = chain.steps[i] as Exclude<Step, { agent: "approval" }>;
     const s = st.steps[i];
     const b = deps.backend;
-    if (s.ended) return { text: (await b.lastTurn({ id: s.sessions.at(-1)! })).text };
+    if (s.ended) { const t = await b.lastTurn({ id: s.sessions.at(-1)! }); return { text: t.text, ...(t.report ? { report: t.report } : {}) }; }
     if (!s.sent && s.next === undefined) {
       // A local Coder step's effort (plan 2026-12-15-coder-effort-dropdown): the session runs on that effort's entry of
       // the live model; without its entry the step fails rather than run at another level.
@@ -344,6 +346,7 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     }
     const ses: Session = { id: s.sessions.at(-1)! };
     const turnF = join(cdir, `${i + 1}-${step.agent}.turn.json`);
+    let report: Finding[] | undefined;   // a harness_report call stays valid through the step's later "continue" turns
     while (true) {
       if (!s.sent) {
         writeFileSync(turnF, JSON.stringify(tree(dir)));
@@ -354,6 +357,7 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
       await b.wait(ses, TURN_TIMEOUT_MS);
       await settle(b, ses, deps.now() + TURN_TIMEOUT_MS, deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))), deps.now);
       const turn = await b.lastTurn(ses);
+      if (turn.report) report = turn.report;
       const steps = await stepCount(b, ses, cap);
       const before: string[] = existsSync(turnF) ? readJson(turnF) : tree(dir);
       const changed = changedFiles(before, tree(dir)).length > 0;
@@ -373,7 +377,7 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
         save();
         return { fail: `model error: ${turn.error.message || turn.error.type || "unknown"}` };
       }
-      if (d.decision === "done") { s.ended = true; save(); return { text: turn.text }; }
+      if (d.decision === "done") { s.ended = true; save(); return { text: turn.text, ...(report ? { report } : {}) }; }
       if (d.decision === "stuck") { save(); return { fail: "stuck: 3 continue turns in a row changed no file" }; }
       if (s.turns >= MAX_TURNS) { save(); return { fail: `stopped at the ${MAX_TURNS}-turn cap` }; }
       s.next = d.decision === "continue" ? "continue" : CARRY_ON;
@@ -405,14 +409,22 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     const cap = capOf(step.agent, step.model);
     const changes = startTree(i);
     const first = step.agent === "judge" ? (step.model === "local" ? () => localJudge(i) : () => cloudJudge(i)) : async () => stepInput(i);
-    const r = await converse(i, first, cap);
+    let r = await converse(i, first, cap);
     if ("fail" in r) return r;
     const label = labelOf(step.agent);
     if (isReview(step)) {
-      const n = countFindings(r.text);
+      // harness_report decides the count; the NOTES lines in the text are the fallback (plan 2026-12-17-review-report-tool).
+      const count = (x: { text: string; report?: Finding[] }) => x.report ? x.report.filter((f) => f.severity !== "minor").length : countFindings(x.text);
+      if (count(r) === null && !s.reportAsked) {
+        Object.assign(s, { reportAsked: true, ended: false, next: ASK_REPORT });
+        save();
+        r = await converse(i, first, cap);
+        if ("fail" in r) return r;
+      }
+      const n = count(r);
       if (n === null) return { fail: "the reply has no findings and no `none`" };
       s.findings = n;
-      finish(i, r.text, "findings", `${label} findings`);
+      finish(i, r.report ? `${r.text}\n\nNOTES (harness_report)\n${reportLines(r.report)}` : r.text, "findings", `${label} findings`);
     } else if (step.agent === "coder") {
       finish(i, `${r.text}\n\nChanged files:\n${changes().map((p) => `- ${p}`).join("\n") || "(none)"}\n`, "changes", "Coder changes");
     } else {

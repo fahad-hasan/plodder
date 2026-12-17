@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync
 import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { runChain, type ChainFile, type ChainState } from "../src/chain";
-import type { Step } from "../src/chainlogic";
+import type { Finding, Step } from "../src/chainlogic";
 import type { Backend, Session, Turn } from "../src/opencode";
 
 type Behaviour = (ctx: { agent: string; text: string; root: string; session: string }) => string;
@@ -14,6 +14,7 @@ class FakeBackend implements Backend {
   calls: { op: "create" | "prompt" | "wait"; session: string; agent?: string; text?: string }[] = [];
   turnSteps: number[] = [];         // assistant messages per turn, by prompt number (default 1), through messages()
   bareTurns = new Set<number>();    // prompt numbers (1-based) whose turn ends in reasoning only (Turn.endedBare)
+  reports = new Map<number, Finding[]>();   // prompt numbers (1-based) whose turn called harness_report (Turn.report)
   constructor(private root: string, private behave: Behaviour) {}
   models: (string | undefined)[] = [];   // the model each createSession asked for (plan 2026-12-15-coder-effort-dropdown)
   async createSession(_dir: string, agent: string, title: string, model?: string): Promise<Session> {
@@ -31,7 +32,8 @@ class FakeBackend implements Backend {
   async wait(s: Session) { this.calls.push({ op: "wait", session: s.id }); }
   async lastTurn(s: Session): Promise<Turn> {
     const text = this.sessions.get(s.id)?.replies.at(-1) ?? "";
-    return { text, inputTokens: 100, outputTokens: 10, reasoningTokens: 0, toolCalls: 1, ...(this.bareTurns.has(this.prompts().length) ? { endedBare: true } : {}) };
+    return { text, inputTokens: 100, outputTokens: 10, reasoningTokens: 0, toolCalls: 1, ...(this.bareTurns.has(this.prompts().length) ? { endedBare: true } : {}),
+      ...(this.reports.has(this.prompts().length) ? { report: this.reports.get(this.prompts().length) } : {}) };
   }
   async messages(_s: Session, _limit: number): Promise<any[]> {
     const n = this.turnSteps[this.prompts().length - 1] ?? 1;
@@ -529,9 +531,43 @@ describe("runChain", () => {
     expect(b.prompts().length).toBe(1);
   });
 
+  // Plan 2026-12-17-review-report-tool: harness_report decides the count; the text parser is the fallback.
+  test("a review's harness_report decides the count and its lines reach the coder", async () => {
+    const f = chainFile([{ agent: "judge", model: "local" }, coder]);
+    const b = new FakeBackend(root, ({ agent }) => agent.startsWith("judge") ? "**Judge notes**\n\nOne thing, in the report.\n- **Small.** not tagged" : "Fixed.");
+    b.reports.set(1, [{ severity: "major", title: "The jump does nothing", where: "src/input.js:12", detail: "Space is not bound." }, { severity: "minor", title: "Typo" }]);
+    const st = await runChain(f, deps(b));
+    expect(st.steps[0].findings).toBe(1);
+    expect(b.prompts("judge-local").length).toBe(1);
+    expect(b.prompts("coder-local")[0].text).toContain("- [major] The jump does nothing (src/input.js:12): Space is not bound.");
+    expect(b.prompts("coder-local")[0].text).toContain("NOTES (harness_report)");
+  });
+
+  test("an empty harness_report is none, whatever the prose says", async () => {
+    const f = chainFile([{ agent: "judge", model: "local" }, coder]);
+    const b = new FakeBackend(root, ({ agent }) => agent.startsWith("judge") ? "**Judge notes**\n\n- none at all, really\n- **Typo.** minor" : "Fixed.");
+    b.reports.set(1, []);
+    const st = await runChain(f, deps(b));
+    expect(st.steps[0].status).toBe("done");
+    expect(st.steps[0].findings).toBe(0);
+  });
+
+  test("no report and no NOTES: asked once to call harness_report, then counted", async () => {
+    const f = chainFile([{ agent: "judge", model: "local" }, coder]);
+    const b = new FakeBackend(root, ({ agent }) => agent.startsWith("judge") ? "Looked through everything." : "Fixed.");
+    b.reports.set(2, [{ severity: "critical", title: "Crash on load" }]);
+    const st = await runChain(f, deps(b));
+    expect(b.prompts("judge-local").length).toBe(2);
+    expect(b.prompts("judge-local")[1].text).toContain("harness_report");
+    expect(st.steps[0].findings).toBe(1);
+    expect(b.prompts("coder-local")[0].text).toContain("- [critical] Crash on load");
+  });
+
   test("quick review without NOTES fails", async () => {
     const f = chainFile([{ agent: "quick-review", model: "local" }, coder]);
-    const st = await runChain(f, deps(new FakeBackend(root, () => "Tests pass, looks good.")));
+    const qb = new FakeBackend(root, () => "Tests pass, looks good.");
+    const st = await runChain(f, deps(qb));
+    expect(qb.prompts("quick-review-local").length).toBe(2);   // asked once for harness_report
     expect(st.steps[0].status).toBe("failed");
     expect(st.steps[0].error).toMatch(/no findings and no `none`/);
     expect(st.steps[1].status).toBe("pending");

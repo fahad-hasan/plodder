@@ -112,6 +112,34 @@ export function countFindings(reply: string): number | null {
   return lines.some((l) => NONE.test(l)) ? 0 : null;
 }
 
+// ---- harness_report (plan 2026-12-17-review-report-tool): a review's findings as data, not parsed from prose ----
+export type Severity = "critical" | "major" | "minor";
+export interface Finding { severity: Severity; title: string; where?: string; detail?: string }
+
+/** Checks harness_report's input: the findings (an empty list is none), or what to fix. Severity is lower-cased. */
+export function checkReport(input: any): { findings: Finding[] } | { problems: string[] } {
+  let list = input?.findings;
+  if (typeof list === "string") { try { list = JSON.parse(list); } catch { return { problems: ["findings is text that is not a JSON list"] }; } }
+  if (!Array.isArray(list)) return { problems: ["findings must be a list (an empty list when there are none)"] };
+  const problems: string[] = [], findings: Finding[] = [];
+  list.forEach((f: any, k: number) => {
+    const sev = String(f?.severity ?? "").trim().toLowerCase();
+    const title = typeof f?.title === "string" ? f.title.trim() : "";
+    if (!/^(critical|major|minor)$/.test(sev)) problems.push(`finding ${k + 1}: severity must be critical, major or minor (got ${JSON.stringify(f?.severity ?? null)})`);
+    if (!title) problems.push(`finding ${k + 1}: title is empty`);
+    const out: Finding = { severity: sev as Severity, title };
+    for (const key of ["where", "detail"] as const) if (typeof f?.[key] === "string" && f[key].trim()) out[key] = f[key].trim();
+    findings.push(out);
+  });
+  return problems.length ? { problems } : { findings };
+}
+
+/** The findings as NOTES lines countFindings reads back (`- [major] title (where): detail`), or `none`. */
+export function reportLines(findings: Finding[]): string {
+  if (!findings.length) return "none";
+  return findings.map((f) => `- [${f.severity}] ${f.title}${f.where ? ` (${f.where})` : ""}${f.detail ? `: ${f.detail}` : ""}`).join("\n");
+}
+
 /** The planner asks questions when nothing automatic follows it (next is an Approval, or it is last). */
 export function plannerMode(steps: Step[], i: number): "ask" | "auto" {
   const next = steps[i + 1];

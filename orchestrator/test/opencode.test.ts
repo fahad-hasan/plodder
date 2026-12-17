@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { OpencodeClient } from "../src/opencode";
+import { OpencodeClient, reportOf } from "../src/opencode";
 
 // The real lastTurn over a fixture copied from chain mxliwki0opx5 step 2 (plan 2026-12-14-reasoning-only-ending):
 // the newest message is reasoning only, with the model's tool call written inside it, finish "stop".
@@ -43,5 +43,19 @@ describe("createSession", () => {
       expect(bodies[0]).toEqual({ title: "t", agent: "coder-local", location: { directory: "D:\\p" }, model: { providerID: "strata", id: "qwen4-35b-a3b-ud-q5_k_xl-effort-low" } });
       expect("model" in bodies[1]).toBe(false);
     } finally { srv.stop(true); }
+  });
+});
+
+// Plan 2026-12-17-review-report-tool: OpenCode's tool part shape (2.5.1): { type, name, state: { status, input } }.
+describe("reportOf", () => {
+  const part = (name: string, input: unknown, status = "completed") => ({ type: "tool", name, state: { status, input } });
+  test("the last completed valid harness_report call", () => {
+    expect(reportOf([part("read", { path: "a" }), part("harness_report", { findings: [{ severity: "major", title: "A" }] }), part("harness_report", { findings: [] })])).toEqual([]);
+    expect(reportOf([part("harness_report", { findings: [{ severity: "Critical", title: "B" }] })])).toEqual([{ severity: "critical", title: "B" }]);
+  });
+  test("ignores other tools, failed calls and invalid input", () => {
+    expect(reportOf([part("read", { path: "a" })])).toBeUndefined();
+    expect(reportOf([part("harness_report", { findings: [] }, "error")])).toBeUndefined();
+    expect(reportOf([part("harness_report", { findings: [{ severity: "high", title: "x" }] })])).toBeUndefined();
   });
 });

@@ -48,10 +48,27 @@ const goodProbe = (frames = 2) => async (_url: string, outDir: string): Promise<
   ({ ok: true, errors: [], renderer: "ANGLE (AMD Radeon)", frames: Array.from({ length: frames }, (_, i) => ({ name: `step${i}`, file: `step${i}.png`, mean: 90, spread: 6, change: null })) });
 
 describe("the tool list", () => {
-  test("eight tools with short schemas (prompt cost on every turn: under 1.7k tokens for all)", () => {
-    expect(TOOLS.map((t) => t.name)).toEqual(["verify_plan", "run_checks", "playtest", "try", "checkpoint", "status", "set_tasks", "task_done"]);
-    expect(JSON.stringify(TOOLS).length / 4).toBeLessThan(1700);
+  test("nine tools with short schemas (prompt cost on every turn: under 1.9k tokens for all)", () => {
+    expect(TOOLS.map((t) => t.name)).toEqual(["verify_plan", "run_checks", "playtest", "try", "checkpoint", "status", "set_tasks", "task_done", "report"]);
+    expect(JSON.stringify(TOOLS).length / 4).toBeLessThan(1900);
     for (const t of TOOLS) expect(t.description.length).toBeLessThan(t.name === "playtest" ? 1200 : t.name === "try" ? 420 : 220);   // playtest carries the acceptance.json example (C1); try the step format
+  });
+});
+
+// Plan 2026-12-17-review-report-tool: a review's findings, checked against the schema; nothing is stored.
+describe("report: a review's findings", () => {
+  test("records good findings and an empty list", async () => {
+    let r = await callTool("report", { findings: [{ severity: "major", title: "The jump does nothing", where: "src/input.js:12" }, { severity: "minor", title: "Typo" }] }, ctx());
+    expect(r.ok).toBe(true);
+    expect(r.text).toMatch(/Recorded 2 finding\(s\): 0 critical, 1 major, 1 minor/);
+    r = await callTool("report", { findings: [] }, ctx());
+    expect(r.ok).toBe(true);
+    expect(r.text).toMatch(/Recorded: no findings/);
+  });
+  test("names what to fix", async () => {
+    const r = await callTool("report", { findings: [{ severity: "high", title: "x" }] }, ctx());
+    expect(r.ok).toBe(false);
+    expect(r.text).toMatch(/Not recorded.*severity/s);
   });
 });
 
@@ -256,7 +273,7 @@ describe("the MCP protocol (hand-written stdio JSON-RPC)", () => {
     expect(await handle({ jsonrpc: "2.0", id: 2, method: "initialize", params: { protocolVersion: "2025-11-25" } }, c)).toMatchObject({ result: { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "harness" } } });
     expect(await handle({ jsonrpc: "2.0", method: "notifications/initialized" }, c)).toBeNull();
     const list: any = await handle({ jsonrpc: "2.0", id: 3, method: "tools/list" }, c);
-    expect(list.result.tools.length).toBe(8);
+    expect(list.result.tools.length).toBe(9);
     expect(await handle({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "nope", arguments: {} } }, c)).toMatchObject({ error: { code: -32602 } });
     expect(await handle({ jsonrpc: "2.0", id: 5, method: "ping" }, c)).toEqual({ jsonrpc: "2.0", id: 5, result: {} });
   });
@@ -268,7 +285,7 @@ describe("the MCP protocol (hand-written stdio JSON-RPC)", () => {
     const proc = Bun.spawn([process.execPath, join(import.meta.dir, "..", "src", "toolserver.ts")], { stdin: "pipe", stdout: "pipe", stderr: "pipe", env: { ...process.env, HARNESS_POINTER: pointerFile, BUN_BE_BUN: "1" } });
     const calls: [string, any][] = [
       ["verify_plan", { plan: { tasks: [{ id: "t1", goal: "greet" }] } }], ["run_checks", {}], ["playtest", {}], ["checkpoint", { note: "greets" }],
-      ["status", {}], ["set_tasks", { tasks: [{ id: "a", goal: "greet" }] }], ["task_done", { id: "a", note: "greets" }],
+      ["status", {}], ["set_tasks", { tasks: [{ id: "a", goal: "greet" }] }], ["task_done", { id: "a", note: "greets" }], ["report", { findings: [] }],
     ];
     const msgs = [
       { jsonrpc: "2.0", id: 1, method: "server/discover", params: {} },
@@ -285,7 +302,7 @@ describe("the MCP protocol (hand-written stdio JSON-RPC)", () => {
     const by = new Map(replies.map((r) => [r.id, r]));
     expect(by.get(1).error.code).toBe(-32601);
     expect(by.get(2).result.serverInfo.name).toBe("harness");
-    expect(by.get(3).result.tools.length).toBe(8);
+    expect(by.get(3).result.tools.length).toBe(9);
     calls.forEach(([name], i) => {
       const r = by.get(10 + i);
       expect(r.result.isError).toBe(false);
