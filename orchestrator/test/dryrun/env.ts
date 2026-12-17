@@ -52,7 +52,7 @@ async function until<T>(what: string, f: () => T | undefined | Promise<T | undef
 
 /** The dashboard's price file in the dry run (its `opencodeJson`; the real opencode.json is never used): USD per
  *  million tokens, for messages that arrive with cost 0 (server.ts parseSteps prices them from tokens). */
-export const PRICES = { provider: { openrouter: { models: { "minimax-m4-low": { name: "MiniMax M4 (low)", cost: { input: 0.5, output: 2, cache_read: 0.125 } } } } } };
+export const PRICES = { provider: { openrouter: { models: { "deepseek-flash-low": { name: "DeepSeek V4.1 Flash (low)", cost: { input: 0.5, output: 2, cache_read: 0.125 } } } } } };
 
 export async function startDryRun(o: { dashboard?: boolean; failAt?: "queue"; queueTasks?: unknown[] } = {}): Promise<DryRun> {
   const tmp = realpathSync(mkdtempSync(join(tmpdir(), "plodder-dryrun-")));

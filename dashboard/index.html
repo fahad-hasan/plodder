@@ -2402,12 +2402,12 @@ function nowHtml() {
 // Quick Review, the warnings, when the Planner asks) are the orchestrator's own chainlogic.ts, served as /chainlogic.js.
 const stp = (agent, model = "local") => agent === "approval" ? { agent } : { agent, model };
 const TEMPLATES = [
-  ["feature", "Feature", [stp("planner", "minimax"), stp("approval"), stp("coder"), stp("judge", "opus")], "The Planner asks its questions and writes a plan, you approve it, the Coder builds it, then a Judge checks the work and the Coder fixes what it finds."],
-  ["feature-auto", "Feature (auto)", [stp("planner", "minimax"), stp("coder"), stp("judge", "opus")], "Feature with no stops: the Planner takes its own recommended answers and every step runs straight through."],
+  ["feature", "Feature", [stp("planner", "deepseek"), stp("approval"), stp("coder"), stp("judge", "opus")], "The Planner asks its questions and writes a plan, you approve it, the Coder builds it, then a Judge checks the work and the Coder fixes what it finds."],
+  ["feature-auto", "Feature (auto)", [stp("planner", "deepseek"), stp("coder"), stp("judge", "opus")], "Feature with no stops: the Planner takes its own recommended answers and every step runs straight through."],
   ["change", "Small change", [stp("coder")], "The Coder makes the change directly."],
   ["bugfix", "Bug fix", [stp("coder")], "The Coder finds the cause and makes the smallest fix, with a failing test first."],
   ["judge", "Judge", [stp("judge", "opus")], "Opus reads the code for critical and major bugs (cloud, paid), then the Coder fixes what it finds and your findings. Pick the local model on the chip for a free, slower Judge that can play the product in a browser."],
-  ["judge-fix", "Judge & Fix", [stp("judge", "minimax")], "MiniMax reads the code for critical and major bugs (a few cents), then the Coder fixes them and your findings."],
+  ["judge-fix", "Judge & Fix", [stp("judge", "deepseek")], "DeepSeek reads the code for critical and major bugs (a few cents), then the Coder fixes them and your findings."],
   ["investigate", "Investigate & Fix", [stp("investigate")], "Investigate reads the code for the bugs you report (on the PC's own model: free, and it can reproduce them and run tests): scope, likely causes, the smallest fix and how to test it. Then the Coder fixes them from its report."],
   ["quick", "Quick review", [stp("quick-review")], "Quick Review checks the plan was met and runs the tests and the build, then the Coder fixes what it finds."],
 ];
@@ -2427,7 +2427,7 @@ const rules = () => chainRules ?? { withAutoCoders: (x) => x, chainWarnings: () 
 const regAgent = (k) => agentsReg?.agents?.find((a) => a.key === k);
 const stepName = (s) => s.agent === "approval" ? "Approval" : regAgent(s.agent)?.label ?? s.agent;
 const modelName = (m) => m === "local" ? "Local" : agentsReg?.models?.[m]?.label ?? m;
-/** "Planner (MiniMax)" for a generated agent id like planner-minimax; other ids (the run's own agents) as they are. */
+/** "Planner (DeepSeek)" for a generated agent id like planner-deepseek; other ids (the run's own agents) as they are. */
 function agentLabel(id) {
   for (const a of agentsReg?.agents ?? []) for (const m of Object.keys(a.models ?? {})) if (id === `${a.key}-${m}`) return `${a.label} (${modelName(m)})`;
   return id;

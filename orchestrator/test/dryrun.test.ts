@@ -98,10 +98,10 @@ test("1. Small change: Coder [done, 1 step]", async () => {
   expectClean();
 }, T);
 
-test("2. Feature: Planner(minimax) > Approval > Coder > Judge(minimax) > Coder, 2 question rounds, approve with a note", async () => {
+test("2. Feature: Planner(deepseek) > Approval > Coder > Judge(deepseek) > Coder, 2 question rounds, approve with a note", async () => {
   d.project("c02");
   d.fixture("c02", { rounds: [[Q("q1", "Show a reset button?"), Q("q2", "Confirm before reset?")], [Q("q3", "Where does it go?")]] });
-  const t = await add("c02", [S("planner", "minimax"), APPROVAL, S("coder"), S("judge", "minimax"), S("coder")], "Add a reset button. dry:judge-minimax=2");
+  const t = await add("c02", [S("planner", "deepseek"), APPROVAL, S("coder"), S("judge", "deepseek"), S("coder")], "Add a reset button. dry:judge-deepseek=2");
   let w = await waitTask(t.id, isState("questions", "failed", "done"), "round 1 questions");
   expect(w.state).toBe("questions");
   expect(w.questions.map((q: any) => q.id)).toEqual(["q1", "q2"]);
@@ -113,7 +113,7 @@ test("2. Feature: Planner(minimax) > Approval > Coder > Judge(minimax) > Coder, 
   expect(w.state).toBe("plan_ready");
   expect(w.step).toBe(2);
   const plan = await d.q(`/plan?id=${t.id}`);
-  expect(plan.markdown).toContain("Written by planner-minimax");
+  expect(plan.markdown).toContain("Written by planner-deepseek");
   await act("/approve", { id: t.id, note: "Keep the reset button small." });
   const end = await waitTask(t.id, isState("done", "failed"), "done");
   expect(end.state).toBe("done");
@@ -122,10 +122,10 @@ test("2. Feature: Planner(minimax) > Approval > Coder > Judge(minimax) > Coder, 
   expect(state.steps.map((s: any) => s.status)).toEqual(["done", "done", "done", "done", "done"]);
   expect(state.steps[0].answers).toEqual([{ q1: "b", q2: "Yes" }, { q3: "Only on the main screen" }]);
   expect(state.steps[1]).toMatchObject({ approved: true, note: "Keep the reset button small." });
-  // the planner: --ask, then --continue per answered round, always as planner-minimax
+  // the planner: --ask, then --continue per answered round, always as planner-deepseek
   const calls = cliCalls("c02");
   expect(calls.map((c) => (c.argv.includes("--ask") ? "ask" : c.argv.includes("--continue") ? "continue" : "other"))).toEqual(["ask", "continue", "continue"]);
-  for (const c of calls) expect(c.argv.slice(-2)).toEqual(["--agent", "planner-minimax"]);
+  for (const c of calls) expect(c.argv.slice(-2)).toEqual(["--agent", "planner-deepseek"]);
   expect(calls.map((c) => c.answers ?? null)).toEqual([null, { q1: "b", q2: "Yes" }, { q3: "Only on the main screen" }]);
   // the note reaches step 3 only
   const coder3 = ses(state.steps[2].sessions[0]), coder5 = ses(state.steps[4].sessions[0]);
@@ -134,11 +134,11 @@ test("2. Feature: Planner(minimax) > Approval > Coder > Judge(minimax) > Coder, 
   expect(coder5.prompts[0]).not.toContain("Note from the operator");
   // the judge's 2 findings: step 5 runs with both
   expect(state.steps[3].findings).toBe(2);
-  expect(coder5.prompts[0]).toContain("judge-minimax finding 1");
-  expect(coder5.prompts[0]).toContain("judge-minimax finding 2");
+  expect(coder5.prompts[0]).toContain("judge-deepseek finding 1");
+  expect(coder5.prompts[0]).toContain("judge-deepseek finding 2");
   expect(ses(state.steps[3].sessions[0]).prompts[0]).toContain("PACK:\nFAKE PACK of");
   expect(psCalls("c02").length).toBe(1);
-  await expectAgents(t.id, "c02", ["planner-minimax", null, "coder-local", "judge-minimax", "coder-local"]);
+  await expectAgents(t.id, "c02", ["planner-deepseek", null, "coder-local", "judge-deepseek", "coder-local"]);
   expect(state.steps[0].sessions.length).toBe(3);   // one per cli.ts call
   await expectOwnSessions([t.id], "c02");
   expect(outputs("c02").map((o) => o.label).sort()).toEqual(["Coder changes", "Coder changes", "Feature plan: Plan for c02", "Judge findings"]);
@@ -148,7 +148,7 @@ test("2. Feature: Planner(minimax) > Approval > Coder > Judge(minimax) > Coder, 
 test("3. Feature (auto): no Approval, judge none [done; step 5 skipped; planner ran --accept-recommendations]", async () => {
   d.project("c03");
   d.fixture("c03", { rounds: [[Q("q1", "Show a reset button?")]] });
-  const t = await add("c03", [S("planner", "minimax"), S("coder"), S("judge", "minimax"), S("coder")], "Add a reset button. dry:judge-minimax=0");
+  const t = await add("c03", [S("planner", "deepseek"), S("coder"), S("judge", "deepseek"), S("coder")], "Add a reset button. dry:judge-deepseek=0");
   const end = await waitTask(t.id, isState("done", "failed", "questions", "plan_ready"), "done");
   expect(end.state).toBe("done");
   const { state } = await chain(t.id);
@@ -159,12 +159,12 @@ test("3. Feature (auto): no Approval, judge none [done; step 5 skipped; planner 
   expect(calls.length).toBe(1);
   expect(calls[0].argv).toContain("--accept-recommendations");
   expect(calls[0].argv).not.toContain("--ask");
-  expect(calls[0].argv.slice(-2)).toEqual(["--agent", "planner-minimax"]);
+  expect(calls[0].argv.slice(-2)).toEqual(["--agent", "planner-deepseek"]);
   // the cloud judge got the coder's notes in its pack
   const ps = psCalls("c03");
   expect(ps.length).toBe(1);
   expect(ps[0].argv.at(-1)).toContain("-Notes '");
-  await expectAgents(t.id, "c03", ["planner-minimax", "coder-local", "judge-minimax", null]);
+  await expectAgents(t.id, "c03", ["planner-deepseek", "coder-local", "judge-deepseek", null]);
   await expectOwnSessions([t.id], "c03");
   expectClean();
 }, T);
@@ -204,24 +204,24 @@ test("4. Planner(local) alone [questions > answered > done, Plan v1]; then Plann
 
 test("5. Operator's example: Planner > Coder > Quick Review(none) > Coder > Judge(1) > Coder [step 4 skipped, 6 ran]", async () => {
   d.project("c05");
-  const t = await add("c05", [S("planner"), S("coder"), S("quick-review"), S("coder"), S("judge", "minimax"), S("coder")], "Add dark mode. dry:quick-review-local=0 dry:judge-minimax=1");
+  const t = await add("c05", [S("planner"), S("coder"), S("quick-review"), S("coder"), S("judge", "deepseek"), S("coder")], "Add dark mode. dry:quick-review-local=0 dry:judge-deepseek=1");
   const end = await waitTask(t.id, isState("done", "failed", "questions", "plan_ready"), "done");
   expect(end.state).toBe("done");
   const { state } = await chain(t.id);
   expect(state.steps.map((s: any) => s.status)).toEqual(["done", "done", "done", "skipped", "done", "done"]);
   expect(state.steps[2].findings).toBe(0);
   expect(state.steps[4].findings).toBe(1);
-  expect(ses(state.steps[5].sessions[0]).prompts[0]).toContain("judge-minimax finding 1");
+  expect(ses(state.steps[5].sessions[0]).prompts[0]).toContain("judge-deepseek finding 1");
   expect(cliCalls("c05")[0].argv).toContain("--accept-recommendations");
   expect(cliCalls("c05")[0].argv.slice(-2)).toEqual(["--agent", "planner-local"]);
-  await expectAgents(t.id, "c05", ["planner-local", "coder-local", "quick-review-local", null, "judge-minimax", "coder-local"]);
+  await expectAgents(t.id, "c05", ["planner-local", "coder-local", "quick-review-local", null, "judge-deepseek", "coder-local"]);
   await expectOwnSessions([t.id], "c05");
   expectClean();
 }, T);
 
-test("6. Judge(local) > Judge(minimax) > Coder [one Coder; the second judge sees the first's findings; the coder gets both]", async () => {
+test("6. Judge(local) > Judge(deepseek) > Coder [one Coder; the second judge sees the first's findings; the coder gets both]", async () => {
   d.project("c06");
-  const t = await add("c06", [S("judge"), S("judge", "minimax"), S("coder")], "Check the scoring. dry:judge-local=1 dry:judge-minimax=1");
+  const t = await add("c06", [S("judge"), S("judge", "deepseek"), S("coder")], "Check the scoring. dry:judge-local=1 dry:judge-deepseek=1");
   const end = await waitTask(t.id, isState("done", "failed"), "done");
   expect(end.state).toBe("done");
   const { state } = await chain(t.id);
@@ -230,10 +230,10 @@ test("6. Judge(local) > Judge(minimax) > Coder [one Coder; the second judge sees
   expect(j2).toContain("EARLIER FINDINGS");
   expect(j2).toContain("judge-local finding 1");
   expect(coder).toContain("judge-local finding 1");
-  expect(coder).toContain("judge-minimax finding 1");
+  expect(coder).toContain("judge-deepseek finding 1");
   expect(psCalls("c06")[0].argv.at(-1)).not.toContain("-Notes");
   expect(d.fake.inDir(join(d.code, "c06")).filter((s) => s.key === "coder").length).toBe(1);
-  await expectAgents(t.id, "c06", ["judge-local", "judge-minimax", "coder-local"]);
+  await expectAgents(t.id, "c06", ["judge-local", "judge-deepseek", "coder-local"]);
   await expectOwnSessions([t.id], "c06");
   expectClean();
 }, T);
@@ -422,7 +422,7 @@ test("13. The carried-forward input file is deleted before the run [step 1 faile
 
 test("14. Images on the task [every step's prompt lists the image paths]", async () => {
   d.project("c14");
-  const t = await add("c14", [S("planner", "minimax"), S("coder"), S("judge", "minimax"), S("coder")], "Match the screenshots. dry:judge-minimax=1", { images: [PNG, PNG] });
+  const t = await add("c14", [S("planner", "deepseek"), S("coder"), S("judge", "deepseek"), S("coder")], "Match the screenshots. dry:judge-deepseek=1", { images: [PNG, PNG] });
   expect(t.images.length).toBe(2);
   const end = await waitTask(t.id, isState("done", "failed", "questions"), "done");
   expect(end.state).toBe("done");
@@ -435,23 +435,23 @@ test("14. Images on the task [every step's prompt lists the image paths]", async
   expect(cliCalls("c14")[0].request).toContain(block);
   for (const i of [1, 2, 3]) expect({ step: i + 1, has: ses(state.steps[i].sessions[0]).prompts[0].includes(block) }).toEqual({ step: i + 1, has: true });
   for (const p of t.images) expect(existsSync(p)).toBe(true);
-  await expectAgents(t.id, "c14", ["planner-minimax", "coder-local", "judge-minimax", "coder-local"]);
+  await expectAgents(t.id, "c14", ["planner-deepseek", "coder-local", "judge-deepseek", "coder-local"]);
   await expectOwnSessions([t.id], "c14");
   expectClean();
 }, T);
 
 test("15. Cloud steps [model per session from the agent id; /api/chain-cost sums the fake costs and matches each session]", async () => {
   d.project("c15");
-  const t = await add("c15", [S("planner", "opus"), S("coder"), S("judge", "minimax"), S("coder"), S("research", "minimax")], "Add sound. dry:judge-minimax=1");
+  const t = await add("c15", [S("planner", "opus"), S("coder"), S("judge", "deepseek"), S("coder"), S("research", "deepseek")], "Add sound. dry:judge-deepseek=1");
   const end = await waitTask(t.id, isState("done", "failed", "questions"), "done");
   expect(end.state).toBe("done");
   const { state } = await chain(t.id);
-  await expectAgents(t.id, "c15", ["planner-opus", "coder-local", "judge-minimax", "coder-local", "research-minimax"]);
+  await expectAgents(t.id, "c15", ["planner-opus", "coder-local", "judge-deepseek", "coder-local", "research-deepseek"]);
   // the model each session ran on, from its agent id (opencode/agents.json)
   const models = state.steps.map((s: any) => s.sessions.map((id: string) => `${ses(id).providerID}/${ses(id).modelID}`));
-  expect(models).toEqual([["anthropic/claude-opus-5-5"], ["llama/local-coder"], ["openrouter/minimax-m4-medium"], ["llama/local-coder"], ["openrouter/minimax-m4-low"]]);
+  expect(models).toEqual([["anthropic/claude-opus-5-5"], ["llama/local-coder"], ["openrouter/deepseek-flash-medium"], ["llama/local-coder"], ["openrouter/deepseek-flash-low"]]);
   const perStep = state.steps.map((s: any) => s.sessions.reduce((a: number, id: string) => a + d.fake.costOf(id), 0));
-  expect(perStep).toEqual([0.5, 0, 0.125, 0, 0.125]);   // 2 assistant messages a turn: Opus 0.25, MiniMax 0.0625 each
+  expect(perStep).toEqual([0.5, 0, 0.125, 0, 0.125]);   // 2 assistant messages a turn: Opus 0.25, DeepSeek 0.0625 each
   const total = perStep.reduce((a: number, b: number) => a + b, 0);
   expect(end.sessions).toEqual(state.steps.flatMap((s: any) => s.sessions));
   // the dashboard: /api/chain-cost (counted in the background, so asked until it lands) and the session page's API
@@ -476,17 +476,17 @@ test("16. A cloud session whose messages cost 0 [/api/chain-cost prices its toke
   // OpenRouter messages can arrive with cost 0; server.ts parseSteps then prices tokens x the model's cost from its
   // configured opencode.json. Here that is the dry run's prices-oc.json (PRICES), never the real file.
   const dir = d.project("c16");
-  d.fake.script = (c, f) => (c.dir === dir && c.agent === "research-minimax" ? { ...defaultReply(c, f), cost: 0 } : undefined);
+  d.fake.script = (c, f) => (c.dir === dir && c.agent === "research-deepseek" ? { ...defaultReply(c, f), cost: 0 } : undefined);
   try {
-    const t = await add("c16", [S("research", "minimax")], "What does the scoring do?");
+    const t = await add("c16", [S("research", "deepseek")], "What does the scoring do?");
     const end = await waitTask(t.id, isState("done", "failed"), "done");
     expect(end.state).toBe("done");
-    await expectAgents(t.id, "c16", ["research-minimax"]);
+    await expectAgents(t.id, "c16", ["research-deepseek"]);
     const id = end.sessions[0], s = ses(id);
-    expect(`${s.providerID}/${s.modelID}`).toBe("openrouter/minimax-m4-low");
+    expect(`${s.providerID}/${s.modelID}`).toBe("openrouter/deepseek-flash-low");
     expect(d.fake.costOf(id)).toBe(0);
     // tokens x price per message (USD per million), as parseSteps: input, cache read, cache write, output + reasoning
-    const p = PRICES.provider.openrouter.models["minimax-m4-low"].cost;
+    const p = PRICES.provider.openrouter.models["deepseek-flash-low"].cost;
     const msgs = s.messages.filter((m: any) => m.type === "assistant") as any[];
     const want = msgs.reduce((a, m) => a + (m.tokens.input * p.input + m.tokens.cache.read * p.cache_read + m.tokens.cache.write * p.input + (m.tokens.output + m.tokens.reasoning) * p.output) / 1e6, 0);
     expect(msgs.length).toBe(2);
@@ -533,16 +533,16 @@ test("17. Judge(local) finds nothing [the Coder still fixes the operator's findi
 
 test("18. A cloud step whose model errors [failed at step 1 with the model's message after one prompt, not stuck]", async () => {
   const dir = d.project("c18");
-  d.fake.script = (c) => (c.dir === dir && c.agent === "research-minimax" ? { error: { type: "APIError", message: "No endpoints found for minimax/m4-bogus" } } : undefined);
+  d.fake.script = (c) => (c.dir === dir && c.agent === "research-deepseek" ? { error: { type: "APIError", message: "No endpoints found for deepseek/m4-bogus" } } : undefined);
   try {
-    const t = await add("c18", [S("research", "minimax"), S("coder")], "What does the scoring do?");
+    const t = await add("c18", [S("research", "deepseek"), S("coder")], "What does the scoring do?");
     const f = await waitTask(t.id, isState("failed", "done"), "the failure");
     expect(f.state).toBe("failed");
-    expect(f.error).toContain("failed at step 1: model error: No endpoints found for minimax/m4-bogus");
+    expect(f.error).toContain("failed at step 1: model error: No endpoints found for deepseek/m4-bogus");
     const { state } = await chain(t.id);
     expect(state.steps.map((s: any) => s.status)).toEqual(["failed", "pending"]);
     expect(ses(state.steps[0].sessions[0]).prompts.length).toBe(1);
-    await expectAgents(t.id, "c18", ["research-minimax", null]);
+    await expectAgents(t.id, "c18", ["research-deepseek", null]);
     await expectOwnSessions([t.id], "c18");
   } finally { d.fake.script = undefined; }
   expectClean();
@@ -551,10 +551,10 @@ test("18. A cloud step whose model errors [failed at step 1 with the model's mes
 test("19. /api/chain-cost while a cloud step runs [its session and its first turn's cost show before the step ends]", async () => {
   const dir = d.project("c19");
   // Turn 1 ends in a question (so the runner sends a second turn); turn 2 takes 15 s.
-  d.fake.script = (c, f) => (c.dir === dir && c.agent === "research-minimax"
+  d.fake.script = (c, f) => (c.dir === dir && c.agent === "research-deepseek"
     ? (c.turn === 1 ? { text: "Shall I read the tests as well?" } : { ...defaultReply(c, f), delayMs: 15_000 }) : undefined);
   try {
-    const t = await add("c19", [S("research", "minimax")], "What does the scoring do?");
+    const t = await add("c19", [S("research", "deepseek")], "What does the scoring do?");
     const base = `http://127.0.0.1:${d.dashPort}`;
     let cost: any, running: any;
     const until = Date.now() + 14_000;

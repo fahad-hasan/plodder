@@ -170,13 +170,13 @@ describe("runChain", () => {
 
   test("judge none skips the coder", async () => {
     // No operator findings in the request (with some, the Coder runs on them: final fix wave item 1).
-    const f = chainFile([{ agent: "judge", model: "minimax" }, coder], { request: "" });
+    const f = chainFile([{ agent: "judge", model: "deepseek" }, coder], { request: "" });
     // The fake judge_pack.ps1 writes its pack where -Out says.
     onSpawn = (argv) => { const m = argv.join(" ").match(/-Out '([^']+)'/); if (m) writeFileSync(m[1], "===== PROJECT FILES (1) =====\nPACKED-SOURCE"); return 0; };
     const b = new FakeBackend(root, () => "NOTES\nnone");
     const st = await runChain(f, deps(b));
     expect(spawns.some((a) => a.join(" ").includes("judge_pack.ps1"))).toBe(true);
-    expect(b.calls.find((c) => c.op === "create")!.agent).toBe("judge-minimax");
+    expect(b.calls.find((c) => c.op === "create")!.agent).toBe("judge-deepseek");
     expect(b.prompts()[0].text).toContain("PACKED-SOURCE");
     expect(st.steps[0].findings).toBe(0);
     expect(st.steps[1].status).toBe("skipped");
@@ -207,12 +207,12 @@ describe("runChain", () => {
   });
 
   test("planner asks when last", async () => {
-    const f = chainFile([{ agent: "planner", model: "minimax" }]);
+    const f = chainFile([{ agent: "planner", model: "deepseek" }]);
     onSpawn = fakePlanner;
     const b = new FakeBackend(root, () => "unused");
     let st = await runChain(f, deps(b));
     expect(spawns[0]).toContain("--ask");
-    expect(arg(spawns[0], "--agent")).toBe("planner-minimax");
+    expect(arg(spawns[0], "--agent")).toBe("planner-deepseek");
     expect(st.steps[0].status).toBe("waiting");
     expect(st.steps[0].wait).toBe("questions");
     expect(st.result).toBe("waiting");
@@ -220,7 +220,7 @@ describe("runChain", () => {
     setState(f, (s) => { s.steps[0].answers = [{ q1: "b" }]; });
     st = await runChain(f, deps(b));
     expect(spawns[1]).toContain("--continue");
-    expect(arg(spawns[1], "--agent")).toBe("planner-minimax");
+    expect(arg(spawns[1], "--agent")).toBe("planner-deepseek");
     expect(JSON.parse(readFileSync(arg(spawns[1], "--answers"), "utf8"))).toEqual({ q1: "b" });
     expect(st.steps[0].status).toBe("waiting");
     expect(st.step).toBe(1);
@@ -234,7 +234,7 @@ describe("runChain", () => {
     expect(st.steps[0].sessions).toEqual(["p1", "p2", "p3"]);
     expect(st.result).toBe("done");
     expect(st.planOfRecord).toContain("1-planner");
-    expect(outputs()[0]).toMatchObject({ label: "Plan v1", kind: "plan", task: "t1", step: 1, agent: "planner", model: "minimax" });
+    expect(outputs()[0]).toMatchObject({ label: "Plan v1", kind: "plan", task: "t1", step: 1, agent: "planner", model: "deepseek" });
     expect(b.calls.length).toBe(0);
   });
 
@@ -305,7 +305,7 @@ describe("runChain", () => {
 
   test("carried input reaches step 1 with its label", async () => {
     put(root, ".harness/chains/old/1-judge.md", "NOTES\n- [major] the counter skips 7");
-    writeFileSync(join(root, ".harness", "outputs.json"), JSON.stringify([{ id: "old-1", label: "Judge findings", kind: "findings", task: "old", step: 1, agent: "judge", model: "minimax", at: "x", path: join(root, ".harness/chains/old/1-judge.md") }]));
+    writeFileSync(join(root, ".harness", "outputs.json"), JSON.stringify([{ id: "old-1", label: "Judge findings", kind: "findings", task: "old", step: 1, agent: "judge", model: "deepseek", at: "x", path: join(root, ".harness/chains/old/1-judge.md") }]));
     const f = chainFile([coder], { input: join(root, ".harness/chains/old/1-judge.md"), images: ["/tmp/shot1.png"] });
     const b = new FakeBackend(root, () => "Fixed.");
     await runChain(f, deps(b));
@@ -356,12 +356,12 @@ describe("runChain", () => {
   });
 
   test("session title and agent id", async () => {
-    const f = chainFile([{ agent: "research", model: "minimax" }]);
+    const f = chainFile([{ agent: "research", model: "deepseek" }]);
     const b = new FakeBackend(root, () => "The answer, with sources.");
     await runChain(f, deps(b));
     const c = b.calls.find((x) => x.op === "create")!;
-    expect(c.agent).toBe("research-minimax");
-    expect(c.text).toBe("harness: chain t1 step 1 Research (MiniMax)");
+    expect(c.agent).toBe("research-deepseek");
+    expect(c.text).toBe("harness: chain t1 step 1 Research (DeepSeek)");
     expect(outputs()[0].label).toBe("Answer");
   });
 
@@ -430,7 +430,7 @@ describe("runChain", () => {
   });
 
   test("a planner killed after cli.ts finished still records its sessions", async () => {
-    const f = chainFile([{ agent: "planner", model: "minimax" }]);
+    const f = chainFile([{ agent: "planner", model: "deepseek" }]);
     const pdir = join(dirname(f), "1-planner");
     put(pdir, "plan.json", JSON.stringify({ summary: "s", requirements: [], tasks: [] }));
     put(pdir, "plan.md", "# Plan");
@@ -505,16 +505,16 @@ describe("runChain", () => {
   });
 
   test("two judges in a row feed one coder with both findings", async () => {
-    const f = chainFile([{ agent: "judge", model: "local" }, { agent: "judge", model: "minimax" }, coder]);
+    const f = chainFile([{ agent: "judge", model: "local" }, { agent: "judge", model: "deepseek" }, coder]);
     onSpawn = (argv) => { const m = argv.join(" ").match(/-Out '([^']+)'/); if (m) writeFileSync(m[1], "PACK"); return 0; };
     const b = new FakeBackend(root, ({ agent }) =>
       agent === "judge-local" ? "NOTES\n- [major] BUG-A the button does nothing"
-      : agent === "judge-minimax" ? "NOTES\n- [critical] BUG-B it crashes\n- [major] BUG-C the total is wrong"
+      : agent === "judge-deepseek" ? "NOTES\n- [critical] BUG-B it crashes\n- [major] BUG-C the total is wrong"
       : "Fixed all three.");
     const st = await runChain(f, deps(b));
     expect(st.result).toBe("done");
     expect([st.steps[0].findings, st.steps[1].findings]).toEqual([1, 2]);
-    expect(b.prompts("judge-minimax")[0].text).toContain("BUG-A");
+    expect(b.prompts("judge-deepseek")[0].text).toContain("BUG-A");
     const msg = b.prompts("coder-local")[0].text!;
     expect(msg).toContain("BUG-A");
     expect(msg).toContain("BUG-C");
@@ -660,24 +660,24 @@ describe("runChain", () => {
   });
 
   test("a cloud judge first gets the operator's findings in its message, not packed as the spec", async () => {
-    const f = chainFile([{ agent: "judge", model: "minimax" }, coder], { request: "The pause menu overlaps the score." });
+    const f = chainFile([{ agent: "judge", model: "deepseek" }, coder], { request: "The pause menu overlaps the score." });
     onSpawn = (argv) => { const m = argv.join(" ").match(/-Out '([^']+)'/); if (m) writeFileSync(m[1], "PACK"); return 0; };
     const b = new FakeBackend(root, () => "NOTES\nnone");
     await runChain(f, deps(b));
     const cmd = spawns.find((a) => a.join(" ").includes("judge_pack.ps1"))!.join(" ");
     expect(cmd).not.toContain("request.md");
-    const j = b.prompts("judge-minimax")[0].text!;
+    const j = b.prompts("judge-deepseek")[0].text!;
     expect(j).toContain("Operator's findings");
     expect(j).toContain("The pause menu overlaps the score.");
   });
 
   test("a cloud judge after a coder still packs the request as the spec", async () => {
-    const f = chainFile([coder, { agent: "judge", model: "minimax" }, coder]);
+    const f = chainFile([coder, { agent: "judge", model: "deepseek" }, coder]);
     onSpawn = (argv) => { const m = argv.join(" ").match(/-Out '([^']+)'/); if (m) writeFileSync(m[1], "PACK"); return 0; };
     const b = new FakeBackend(root, ({ agent }) => (agent.startsWith("judge") ? "NOTES\nnone" : "Built."));
     await runChain(f, deps(b));
     expect(spawns.find((a) => a.join(" ").includes("judge_pack.ps1"))!.join(" ")).toContain("request.md");
-    expect(b.prompts("judge-minimax")[0].text).not.toContain("Operator's findings");
+    expect(b.prompts("judge-deepseek")[0].text).not.toContain("Operator's findings");
   });
 
   // plan 2026-12-16-step-cap-recovery: OpenCode ends a capped run on an assistant message (anomalyco/opencode#56250)
@@ -720,7 +720,7 @@ describe("runChain", () => {
   });
 
   test("a turn ending in a model error fails the step at once; retry starts a fresh session", async () => {
-    const f = chainFile([{ agent: "research", model: "minimax" }]);
+    const f = chainFile([{ agent: "research", model: "deepseek" }]);
     const b = new FakeBackend(root, () => "");
     const lt = b.lastTurn.bind(b);
     b.lastTurn = async (s) => ({ ...(await lt(s)), finish: "error", error: { type: "APIError", message: "Insufficient credits (402)" } });
@@ -793,7 +793,7 @@ describe("runChain", () => {
   });
   test("a cloud judge in a chain with no planner packs only the request as the spec", async () => {
     projectPlan();
-    const f = chainFile([coder, { agent: "judge", model: "minimax" }, coder], { request: "Make the tests runnable by stage." });
+    const f = chainFile([coder, { agent: "judge", model: "deepseek" }, coder], { request: "Make the tests runnable by stage." });
     onSpawn = (argv) => { const m = argv.join(" ").match(/-Out '([^']+)'/); if (m) writeFileSync(m[1], "PACK"); return 0; };
     const b = new FakeBackend(root, ({ agent }) => (agent.startsWith("judge") ? "NOTES\nnone" : "Built."));
     await runChain(f, deps(b));
@@ -847,10 +847,10 @@ describe("runChain", () => {
   test("1b. a cloud judge packs the newer requests first in the spec", async () => {
     const input = history();
     onSpawn = (argv) => { const m = argv.join(" ").match(/-Out '([^']+)'/); if (m) writeFileSync(m[1], "PACK"); return 0; };
-    const { f, b } = await run([{ agent: "judge", model: "minimax" }, coder], { request: "Check the last round's config changes.", input }, (a) => (a.startsWith("judge") ? "NOTES\nnone" : "Fixed."));
+    const { f, b } = await run([{ agent: "judge", model: "deepseek" }, coder], { request: "Check the last round's config changes.", input }, (a) => (a.startsWith("judge") ? "NOTES\nnone" : "Fixed."));
     expect(spawns.find((a) => a.join(" ").includes("judge_pack.ps1"))!.join(" ")).toMatch(/-Spec @\('[^']*newer-requests\.md'/);
     expect(readFileSync(join(dirname(f), "newer-requests.md"), "utf8")).toContain("Retune the raids: waveSizes [4, 6, 8].");
-    expect(b.prompts("judge-minimax")[0].text).toContain(NEWER);
+    expect(b.prompts("judge-deepseek")[0].text).toContain(NEWER);
   });
   test("2. a judge opening a chain with no input still sees requests made after the borrowed plan", async () => {
     history();

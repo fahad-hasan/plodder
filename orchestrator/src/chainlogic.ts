@@ -1,6 +1,6 @@
 // Pure chain rules. No Node/Bun imports and no side effects: the dashboard imports this file too.
 
-export type ModelKey = "local" | "opus" | "minimax";
+export type ModelKey = "local" | "opus" | "deepseek";
 /** Strata's thinking levels a local Coder step may ask for (plan 2026-12-15-coder-effort-dropdown). */
 export type Effort = "low" | "high" | "xhigh";
 export const EFFORTS: Effort[] = ["low", "high", "xhigh"];

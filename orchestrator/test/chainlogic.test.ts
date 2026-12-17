@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { changedFiles, chainWarnings, pendingJobs, collapseRounds, countFindings, checkReport, reportLines, expandRounds, plannerMode, takesEffort, turnDecision, withAutoCoders, type Step } from "../src/chainlogic";
 
-const judge = (model: any = "minimax"): Step => ({ agent: "judge", model });
+const judge = (model: any = "deepseek"): Step => ({ agent: "judge", model });
 const coder = (model: any = "local"): Step => ({ agent: "coder", model });
 const planner: Step = { agent: "planner", model: "opus" };
 const approval: Step = { agent: "approval" };
@@ -16,7 +16,7 @@ describe("withAutoCoders", () => {
     expect(withAutoCoders([judge()])).toEqual([judge(), coder()]);
   });
   test("a run of judges gets one coder at the end", () => {
-    expect(withAutoCoders([judge("local"), judge("minimax")])).toEqual([judge("local"), judge("minimax"), coder()]);
+    expect(withAutoCoders([judge("local"), judge("deepseek")])).toEqual([judge("local"), judge("deepseek"), coder()]);
   });
   test("quick-review then coder is unchanged", () => {
     const s: Step[] = [{ agent: "quick-review", model: "local" }, coder()];

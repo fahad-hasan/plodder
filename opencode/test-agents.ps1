@@ -69,9 +69,9 @@ try {
         $ids = @($agents.PSObject.Properties.Name)
 
         # investigate-* (plan 2026-12-15-investigate-agent) and visual-review-opus (plan 2026-12-14-art-review-agent) joined later.
-        $generated = 'planner-local', 'planner-opus', 'planner-minimax', 'coder-local', 'task-coder-local', 'judge-local',
-                     'judge-opus', 'judge-minimax', 'investigate-local', 'investigate-opus', 'investigate-minimax',
-                     'quick-review-local', 'visual-review-opus', 'research-local', 'research-minimax', 'general-local'
+        $generated = 'planner-local', 'planner-opus', 'planner-deepseek', 'coder-local', 'task-coder-local', 'judge-local',
+                     'judge-opus', 'judge-deepseek', 'investigate-local', 'investigate-opus', 'investigate-deepseek',
+                     'quick-review-local', 'visual-review-opus', 'research-local', 'research-deepseek', 'general-local'
         $hidden = 'harness-worker', 'harness-reviewer', 'harness-reviewer-quick', 'harness-judge'
         $expected = @($generated + $hidden)
         Check "20 agent ids exactly (got: $($ids -join ', '))" (($ids.Count -eq 20) -and -not (Compare-Object ($ids | Sort-Object) ($expected | Sort-Object)))
@@ -84,17 +84,17 @@ try {
             return ($last -eq 'allow')
         }
 
-        Check "planner-minimax.model is not minimax-m4-medium (got: $($agents.'planner-minimax'.model))" ($agents.'planner-minimax'.model -ne 'openrouter/minimax-m4-medium')
-        Check 'planner-minimax.model -eq openrouter/minimax-m4-low' ($agents.'planner-minimax'.model -eq 'openrouter/minimax-m4-low')
-        Check "judge-minimax.model -eq openrouter/minimax-m4-medium (got: $($agents.'judge-minimax'.model))" ($agents.'judge-minimax'.model -eq 'openrouter/minimax-m4-medium')
+        Check "planner-deepseek.model is not deepseek-flash-medium (got: $($agents.'planner-deepseek'.model))" ($agents.'planner-deepseek'.model -ne 'openrouter/deepseek-flash-medium')
+        Check 'planner-deepseek.model -eq openrouter/deepseek-flash-low' ($agents.'planner-deepseek'.model -eq 'openrouter/deepseek-flash-low')
+        Check "judge-deepseek.model -eq openrouter/deepseek-flash-medium (got: $($agents.'judge-deepseek'.model))" ($agents.'judge-deepseek'.model -eq 'openrouter/deepseek-flash-medium')
         Check 'planner-opus.model -eq anthropic/claude-opus-5-5' ($agents.'planner-opus'.model -eq 'anthropic/claude-opus-5-5')
-        foreach ($id in $ids | Where-Object { $_ -like '*-opus' -or $_ -like '*-minimax' }) {
+        foreach ($id in $ids | Where-Object { $_ -like '*-opus' -or $_ -like '*-deepseek' }) {
             foreach ($t in 'webfetch', 'websearch', 'shell') { Check "$id does not allow $t" (-not (Allowed $id $t)) }
         }
         Check 'planner-local allows webfetch' (Allowed 'planner-local' 'webfetch')
         Check 'planner-local allows websearch' (Allowed 'planner-local' 'websearch')
         Check 'planner-local allows harness_verify_plan' (Allowed 'planner-local' 'harness_verify_plan')
-        Check 'planner-minimax allows harness_verify_plan' (Allowed 'planner-minimax' 'harness_verify_plan')
+        Check 'planner-deepseek allows harness_verify_plan' (Allowed 'planner-deepseek' 'harness_verify_plan')
         Check 'research-local allows webfetch' (Allowed 'research-local' 'webfetch')
         Check 'judge-local allows shell' (Allowed 'judge-local' 'shell')
         Check 'coder-local allows edit and shell' ((Allowed 'coder-local' 'edit') -and (Allowed 'coder-local' 'shell'))
@@ -113,7 +113,7 @@ try {
         # (plan 2026-12-17-review-report-tool).
         $reportPart = Join-Path $PSScriptRoot 'agents\parts\report.md'
         $reportLine = if (Test-Path $reportPart) { Get-Content $reportPart -TotalCount 1 } else { '(agents\parts\report.md is missing)' }
-        $reviewIds = 'judge-local', 'judge-opus', 'judge-minimax', 'investigate-local', 'investigate-opus', 'investigate-minimax', 'quick-review-local', 'visual-review-opus'
+        $reviewIds = 'judge-local', 'judge-opus', 'judge-deepseek', 'investigate-local', 'investigate-opus', 'investigate-deepseek', 'quick-review-local', 'visual-review-opus'
         foreach ($id in $ids) {
             $sys = [string]$agents.$id.system
             $path = if ($sys -match '^\{file:(.+)\}$') { $Matches[1] } else { $null }

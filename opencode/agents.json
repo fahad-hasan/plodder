@@ -3,7 +3,7 @@
   "models": {
     "local": { "label": "local", "cloud": false },
     "opus": { "label": "Opus", "cloud": true, "id": "anthropic/claude-opus-5-5" },
-    "minimax": { "label": "MiniMax", "cloud": true }
+    "deepseek": { "label": "DeepSeek", "cloud": true }
   },
   "agents": [
     {
@@ -11,7 +11,7 @@
       "description": "Writes a project plan, a feature plan or a revision; asks its questions when the chain pauses after it (read-only)",
       "prompt": "agents/planner.md", "web": true, "steps": 25,
       "tools": ["read", "glob", "grep", "list", "harness_verify_plan"],
-      "models": { "local": {}, "opus": {}, "minimax": { "id": "openrouter/minimax-m4-low" } }
+      "models": { "local": {}, "opus": {}, "deepseek": { "id": "openrouter/deepseek-flash-low" } }
     },
     {
       "key": "coder", "label": "Coder",
@@ -35,7 +35,7 @@
       "models": {
         "local": { "prompt": "agents/judge-local.md", "steps": null, "tools": ["read", "glob", "grep", "list", "shell", "harness_report"], "extras": ["judge-temp", "guides", "no-vendor"] },
         "opus": {},
-        "minimax": { "id": "openrouter/minimax-m4-medium" }
+        "deepseek": { "id": "openrouter/deepseek-flash-medium" }
       }
     },
     {
@@ -46,7 +46,7 @@
       "models": {
         "local": { "prompt": "agents/investigate-local.md", "steps": null, "tools": ["read", "glob", "grep", "list", "shell", "harness_report"], "extras": ["judge-temp", "guides", "no-vendor"] },
         "opus": {},
-        "minimax": { "id": "openrouter/minimax-m4-medium" }
+        "deepseek": { "id": "openrouter/deepseek-flash-medium" }
       }
     },
     {
@@ -68,7 +68,7 @@
       "description": "Answers questions from code and the web, with sources (no edits)",
       "prompt": "modes/research.md", "web": ["webfetch"], "steps": 30,
       "tools": ["read", "glob", "grep", "list"],
-      "models": { "local": {}, "minimax": { "id": "openrouter/minimax-m4-low" } }
+      "models": { "local": {}, "deepseek": { "id": "openrouter/deepseek-flash-low" } }
     },
     {
       "key": "general", "label": "General",

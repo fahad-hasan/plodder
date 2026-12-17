@@ -114,26 +114,26 @@ describe("queue: chain tasks", () => {
   test("add rejects an unknown agent and a model the agent lacks", () => {
     const q = queue();
     expect(q.add({ dir: proj, text: "Build it.", kind: "chain", steps: [{ agent: "wizard", model: "local" }] }, "me")).toBe("step 1: unknown agent wizard");
-    expect(q.add({ dir: proj, text: "Build it.", kind: "chain", steps: [{ agent: "coder", model: "minimax" }] }, "me")).toBe("step 1: Coder has no minimax model");
+    expect(q.add({ dir: proj, text: "Build it.", kind: "chain", steps: [{ agent: "coder", model: "deepseek" }] }, "me")).toBe("step 1: Coder has no deepseek model");
     expect(q.add({ dir: proj, text: "Build it.", kind: "chain", steps: [] }, "me")).toBe("a chain needs at least one step");
   });
 
   test("add snapshots exactly the steps submitted; auto Coders only when asked", () => {
     const q = queue();
-    const steps: Step[] = [{ agent: "planner", model: "minimax" }, { agent: "approval" }, { agent: "judge", model: "minimax" }];
+    const steps: Step[] = [{ agent: "planner", model: "deepseek" }, { agent: "approval" }, { agent: "judge", model: "deepseek" }];
     const t = q.add({ dir: proj, text: "Build a counter.", kind: "chain", steps }, "me") as Task;
     expect(typeof t).toBe("object");
     expect(t.chain).toEqual(steps);
     const cf = readJ(join(proj, ".harness", "chains", t.id, "chain.json"));
     expect(cf).toMatchObject({ task: t.id, dir: proj, request: "Build a counter.", images: [], steps });
-    const t2 = q.add({ dir: proj, text: "Judge it.", kind: "chain", steps: [{ agent: "judge", model: "minimax" }], autoCoders: true }, "me") as Task;
-    expect(t2.chain).toEqual([{ agent: "judge", model: "minimax" }, { agent: "coder", model: "local" }]);
+    const t2 = q.add({ dir: proj, text: "Judge it.", kind: "chain", steps: [{ agent: "judge", model: "deepseek" }], autoCoders: true }, "me") as Task;
+    expect(t2.chain).toEqual([{ agent: "judge", model: "deepseek" }, { agent: "coder", model: "local" }]);
   });
 
   test("add takes continuesFrom from the project's outputs only", () => {
     put("code/proj/.harness/chains/old/1-judge.md", "NOTES\n- [major] x");
     const path = join(proj, ".harness/chains/old/1-judge.md");
-    put("code/proj/.harness/outputs.json", JSON.stringify([{ id: "old-1", label: "Judge findings", kind: "findings", task: "old", step: 1, agent: "judge", model: "minimax", at: "x", path }]));
+    put("code/proj/.harness/outputs.json", JSON.stringify([{ id: "old-1", label: "Judge findings", kind: "findings", task: "old", step: 1, agent: "judge", model: "deepseek", at: "x", path }]));
     const q = queue();
     const t = q.add({ dir: proj, text: "", kind: "chain", steps: [{ agent: "coder", model: "local" }], continuesFrom: "old-1" }, "me") as Task;
     expect(t.continuesFrom).toBe(path);
@@ -145,7 +145,7 @@ describe("queue: chain tasks", () => {
     put("code/proj/.harness/chains/old/1-judge.md", "NOTES\n- [major] x");
     const here = join(proj, ".harness/chains/old/1-judge.md"), gone = join(proj, ".harness/chains/old/2-coder.md");
     put("code/proj/.harness/outputs.json", JSON.stringify([
-      { id: "old-1", label: "Judge findings", kind: "findings", task: "old", step: 1, agent: "judge", model: "minimax", at: "2026-12-12T10:00:00Z", path: here },
+      { id: "old-1", label: "Judge findings", kind: "findings", task: "old", step: 1, agent: "judge", model: "deepseek", at: "2026-12-12T10:00:00Z", path: here },
       { id: "old-2", label: "Coder changes", kind: "changes", task: "old", step: 2, agent: "coder", model: "local", at: "2026-12-12T11:00:00Z", path: gone }]));
     expect(queue().outputs(proj).map((o) => o.id)).toEqual(["old-1"]);
   });

@@ -1,7 +1,7 @@
 # apply-config.ps1
 # Writes the harness's opencode settings into the global opencode.json, in opencode 2.x form:
 #   - agents, generated from agents.json (plan 2026-12-12-agent-chains): one OpenCode agent per (agent, model) pair, id
-#     <key>-<model> (planner-local, planner-opus, judge-minimax, ...), from one prompt file per agent; tools differ by
+#     <key>-<model> (planner-local, planner-opus, judge-deepseek, ...), from one prompt file per agent; tools differ by
 #     model (no cloud model gets web or shell). Plus the harness's own hidden agents (harness-worker, harness-reviewer,
 #     harness-reviewer-quick, harness-judge), today's worker, reviewer, reviewer-quick and judge under new ids, until the
 #     orchestrator moves to the chain agents. The default agent is coder-local.

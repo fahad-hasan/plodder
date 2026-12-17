@@ -4,7 +4,7 @@
     "Never run apply-cloud.ps1 while a build is running: OpenCode applies opencode.json changes live.",
     "providers: one entry per cloud account. keyFile holds the API key on its own (one line). A provider whose key file is",
     "  empty or missing is left out of OpenCode, so a placeholder does nothing until you paste the key in.",
-    "models: key = the name OpenCode and roles.json use (as <provider>/<key>, e.g. openrouter/minimax-m4-low);",
+    "models: key = the name OpenCode and roles.json use (as <provider>/<key>, e.g. openrouter/deepseek-flash-low);",
     "  id = the provider's own model id; reasoning = low | medium | high (OpenRouter: reasoning tokens are billed as output,",
     "  images = true when the model reads pictures (OpenRouter models: read from OpenRouter's list when not set);",
     "  low roughly halves them); verbosity = low | medium | high (OpenRouter, Claude models: shorter answers);",
@@ -12,7 +12,7 @@
     "  cost, context and limits are read from OpenRouter's public model list when you run the script; for other",
     "  providers set cost yourself (the dashboard's per-session spend uses it).",
     "Use a model for an agent in D:\\Code\\_harness\\opencode\\agents.json: add it to the agent's models, e.g. for the Planner",
-    "  \"minimax\": { \"id\": \"openrouter/minimax-m4-low\" }, or change models.<key>.id for every agent on that model; then run",
+    "  \"deepseek\": { \"id\": \"openrouter/deepseek-flash-low\" }, or change models.<key>.id for every agent on that model; then run",
     "  apply-config.ps1. roles.json sets thinking for local agents only and refuses models. Pick one by hand in OpenCode's model list.",
     "Claude models go through the Anthropic API only (operator 2026-12-11), not OpenRouter."
   ],
@@ -30,6 +30,21 @@
   },
   "models": [
     {
+      "provider": "openrouter",
+      "key": "deepseek-flash-low",
+      "id": "deepseek/deepseek-v4.1-flash-1214",
+      "name": "DeepSeek V4.1 Flash 1214 (OpenRouter, low reasoning)",
+      "reasoning": "low"
+    },
+    {
+      "provider": "openrouter",
+      "key": "deepseek-flash-medium",
+      "id": "deepseek/deepseek-v4.1-flash-1214",
+      "name": "DeepSeek V4.1 Flash 1214 (OpenRouter, medium reasoning)",
+      "reasoning": "medium"
+    },
+    {
+      "_note": "MiniMax M4: no agent uses it since 2026-12-17 (switched to DeepSeek); kept so OpenCode keeps its prices for old sessions.",
       "provider": "openrouter",
       "key": "minimax-m4-low",
       "id": "minimax/minimax-m4",

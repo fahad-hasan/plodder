@@ -36,11 +36,11 @@ robocopy $Dir $snap /E /XD node_modules .git /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { Say "snapshot failed (robocopy $LASTEXITCODE)"; exit 1 }
 Say "snapshot: $snap"
 
-# 2. Judge (Cloud = judge-minimax on MiniMax M4, Local = judge-local on the live coder).
+# 2. Judge (Cloud = judge-deepseek on DeepSeek V4.1 Flash 1214, Local = judge-local on the live coder).
 $judgeText = ''; $judgeLabel = ''
 if ($judge -ne 'none') {
-    $agent = if ($judge -eq 'cloud') { 'judge-minimax' } else { 'judge-local' }
-    $judgeLabel = if ($judge -eq 'cloud') { 'Cloud judge (MiniMax M4)' } else { 'Local judge (live coder)' }
+    $agent = if ($judge -eq 'cloud') { 'judge-deepseek' } else { 'judge-local' }
+    $judgeLabel = if ($judge -eq 'cloud') { 'Cloud judge (DeepSeek V4.1 Flash)' } else { 'Local judge (live coder)' }
     $spec = @($a.specs | Where-Object { $_ -and (Test-Path $_) })
     if (-not $spec.Count) {
         # A harness build keeps its request in its newest run; otherwise the project's own design or README.

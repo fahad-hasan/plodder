@@ -9,7 +9,7 @@
 //   GET  /api/agent                             {data: []}
 // plus /_fake/behave (POST: a stalling Coder now works) and /_fake/state (GET: sessions, prompts, calls) for the UI run.
 // Every call is recorded. Replies come from `script` (tests) or the default script, which reads directives in the
-// session's first prompt: `dry:<agent id>=<value>`, e.g. `dry:judge-minimax=2` (two findings), `dry:judge-local=nonotes`
+// session's first prompt: `dry:<agent id>=<value>`, e.g. `dry:judge-deepseek=2` (two findings), `dry:judge-local=nonotes`
 // (a reply with no findings and no `none`), `dry:coder-local=stall` (empty turns that change nothing until /_fake/behave).
 // Models come from the agent id through opencode/agents.json, so each session records the model its agent runs on;
 // cloud models cost a fixed amount per assistant message (binary fractions, so sums are exact).
@@ -40,11 +40,11 @@ export interface FakeCall { at: number; method: string; path: string; body?: any
 
 const REGISTRY = JSON.parse(readFileSync(join(import.meta.dir, "..", "..", "opencode", "agents.json"), "utf8"));
 /** USD per assistant message, by model key. */
-export const COST: Record<string, number> = { local: 0, opus: 0.25, minimax: 0.0625 };
+export const COST: Record<string, number> = { local: 0, opus: 0.25, deepseek: 0.0625 };
 
 /** `<key>-<model>` -> the agent's key, model key, and the provider/model id OpenCode would use for it. */
 export function resolveAgent(id: string): { key: string; model: string; providerID: string; modelID: string; known: boolean } {
-  const m = /^(.*)-(local|opus|minimax)$/.exec(id);
+  const m = /^(.*)-(local|opus|deepseek)$/.exec(id);
   const a = m && REGISTRY.agents.find((x: any) => x.key === m[1]);
   if (!m || !a || !a.models?.[m[2]]) return { key: id, model: "", providerID: "", modelID: "", known: false };
   const over = a.models[m[2]].id ?? REGISTRY.models[m[2]]?.id;
