@@ -360,6 +360,13 @@ function startEnv() {
       await p.locator('#ask-field').fill('Reset Demo'); await p.locator('#ask-yes').click();
       await waitUntil('project page title renamed', async () => (await p.locator('#main .dhead .title').textContent()).trim() === 'Reset Demo');
       expect('projects list: row shows the new name', (await card2.locator('.rname').textContent()).trim(), 'Reset Demo');
+      // The Now page's project list and the queue cards use the saved name too (operator 2026-12-19: "Doesnt show updated names").
+      const projUrl = p.url();
+      await p.goto(projUrl.split('#')[0] + '#now'); await p.waitForTimeout(2500);
+      expect('now page: project row shows the new name', (await p.locator('.nowpage .prow[data-goto-repo$="ui2"] b').first().textContent()).trim(), 'Reset Demo');
+      await p.goto(projUrl.split('#')[0] + '#queue'); await p.waitForTimeout(2500);
+      expect('queue card: names the project by its new name', String((await p.locator(`#q-${t2.id} .qmeta`).textContent()).trim().startsWith('Reset Demo ·')), 'true');
+      await p.goto(projUrl); await p.waitForTimeout(2500);
       await p.locator('#main .dhead [data-rename]').click(); await p.waitForTimeout(400);
       expect('rename dialog starts at the current name', await p.locator('#ask-field').inputValue(), 'Reset Demo');
       await p.locator('#ask-field').fill(''); await p.locator('#ask-yes').click();

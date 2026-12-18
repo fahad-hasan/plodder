@@ -1051,7 +1051,7 @@ function projectHtml(dir) {
 }
 function folderHtml(dir) {
   const g = groupFor(dir);
-  return `<div class="dhead"><h2>${esc(dirName(dir))}</h2>${g?.working ? `<span class="chip s-active">${g.working} working</span>` : ""}<span class="grow"></span></div>
+  return `<div class="dhead"><h2>${esc(dname(dir))}</h2>${g?.working ? `<span class="chip s-active">${g.working} working</span>` : ""}<span class="grow"></span></div>
     <div class="small muted" style="margin:4px 0 10px">${esc(dir)}: OpenCode sessions only, no harness runs here.</div>
     ${folderModelHtml(folderDetails(g))}
     <section><h2>Sessions</h2>${sessionList(g, sess?.now ?? Date.now(), 12)}</section>`;
@@ -1090,6 +1090,8 @@ const repoOf = (dir) => {
 };
 /** A project's display name: names.json first (any project folder), then an old run's label, then the folder. */
 const pname = (r) => pnames?.[r.name] || r.label || r.name;
+/** A project folder's display name (names.json), else the folder name: wherever a page names a project by its path. */
+const dname = (dir) => pnames?.[dirName(dir)] || dirName(dir);
 /** A project folder under the roots (/api/folders), so it can be renamed (plan 2026-12-18-project-rename-back). */
 const renamable = (r) => (folders ?? []).some((f) => normDir(f) === r.key);
 function repoTree() {
@@ -2365,7 +2367,7 @@ function qCard(t) {
   const editB = edit && chain && t.editable ? `<button class="btn" data-qedit="${esc(t.id)}" title="Change this job before it starts; it keeps its place">Edit</button>` : "";
   return `<div class="card qcard ${highlightTask === t.id ? "hl" : ""}" id="q-${esc(t.id)}">
     <div class="row nowrap"><span class="kchip">${esc(t.kind)}</span><b class="grow clamp2">${esc(t.title)}</b>${pill(cls, word)}</div>
-    <div class="small muted qmeta">${esc(dirName(t.dir))} · ${esc(t.priority)} priority · added ${fmtWhen(t.created)}${t.model ? ` · local model ${esc((nowd?.queue?.models ?? []).find((m) => m.id === t.model)?.label ?? t.model)}` : ""}${chain && costCache[t.id]?.cost > 0 ? ` · cloud ${usd(costCache[t.id].cost)}` : ""}${t.finished ? ` · finished ${fmtWhen(t.finished)}` : ""}</div>
+    <div class="small muted qmeta">${esc(dname(t.dir))} · ${esc(t.priority)} priority · added ${fmtWhen(t.created)}${t.model ? ` · local model ${esc((nowd?.queue?.models ?? []).find((m) => m.id === t.model)?.label ?? t.model)}` : ""}${chain && costCache[t.id]?.cost > 0 ? ` · cloud ${usd(costCache[t.id].cost)}` : ""}${t.finished ? ` · finished ${fmtWhen(t.finished)}` : ""}</div>
     ${t.text.trim() !== t.title.trim() ? `<div class="clamp small ${opened.has("qt-" + t.id) ? "open" : ""}" data-k="qt-${esc(t.id)}">${esc(t.text)}</div>` : ""}
     ${chain ? chainRows(t) : ""}
     ${body}
@@ -2404,19 +2406,19 @@ function nowHtml() {
     const x = w[0];
     h += `<div class="nowcard" data-sel="sess:${esc(x.id)}" role="button" tabindex="0"><div class="row nowrap"><span class="dot live"></span><b class="brandt grow">Plodding</b><span class="mono muted small">${dur(Date.now() - x.created)}</span></div>
       <div class="nc-title">${esc(shortTitle(cleanTitle(x.title), 60))}</div>
-      <div class="row nowrap small"><span class="kchip">${esc(x.agent || "session")}</span><span class="muted clamp1">${esc(dirName(x.dir))} · ${esc(x.doing)}</span></div>
+      <div class="row nowrap small"><span class="kchip">${esc(x.agent || "session")}</span><span class="muted clamp1">${esc(dname(x.dir))} · ${esc(x.doing)}</span></div>
       <div class="nc-stats">${mini("Speed", s?.processing && !s.readingPrompt ? tps(s.tps) : "-")}${mini("Context", s?.processing ? `${kc(s.ctx)} / ${kc(s.nCtx || d.nCtx)}` : "-")}${mini("Steps", String(x.steps))}</div></div>`;
     if (w.length > 1) h += `<div class="small muted" style="margin-top:8px">and ${w.length - 1} more session${w.length > 2 ? "s" : ""} working</div>`;
   } else h += `<div class="nowcard rest"><div class="row nowrap"><span class="dot ${d?.modelUp === false ? "bad" : ""}"></span><b class="grow">${d?.modelUp === false ? "Model down" : "Resting"}</b></div><div class="small muted" style="margin-top:6px">${esc(d?.queue?.paused ? "Queue paused." : queueSentence(d?.queue ?? { status: "" }))}</div></div>`;
   const up = q.filter((t) => t.state !== "running");
   h += `<div class="isec"><span class="grow">Up next · ${up.length}</span>${edit ? `<button class="linkbtn" data-addtask="">${ic(ICON.plus, 14)} Add task</button>` : ""}</div>`;
-  h += up.map((t) => `<div class="card qnow" data-qtask="${esc(t.id)}" role="button" tabindex="0"><div class="grow"><b class="clamp2">${esc(t.title)}</b><div class="small muted">${esc(dirName(t.dir))} · ${qSub(t)}</div></div><span class="kchip">${esc(t.kind)}</span></div>`).join("") || `<p class="empty">Nothing queued.</p>`;
+  h += up.map((t) => `<div class="card qnow" data-qtask="${esc(t.id)}" role="button" tabindex="0"><div class="grow"><b class="clamp2">${esc(t.title)}</b><div class="small muted">${esc(dname(t.dir))} · ${qSub(t)}</div></div><span class="kchip">${esc(t.kind)}</span></div>`).join("") || `<p class="empty">Nothing queued.</p>`;
   h += `<div class="isec">Projects</div>`;
   const cut = Date.now() - sessHours * 3600e3;
   for (const r of repoTree().slice(0, 14)) {
     const quiet = !r.working && !r.live && r.updated < cut;
     const last = r.runs[0], sub = [last ? (last.finished ? `run ${last.outcome === "done" ? "done" : "failed"}` : last.stopped ? "run stopped" : "run going") : "", r.working ? `${r.working} session${r.working === 1 ? "" : "s"} working` : `${r.sessions} session${r.sessions === 1 ? "" : "s"}`, quiet ? "quiet" : ""].filter(Boolean).join(" · ");
-    h += `<div class="card prow ${quiet ? "quiet" : ""}" data-goto-repo="${esc(r.key)}" role="button" tabindex="0"><div class="grow"><b>${esc(r.label ?? r.name)}</b><div class="small muted">${esc(sub)}</div></div>${r.working || r.live ? pill("s-active", "working") : ""}<span class="chev">›</span></div>`;
+    h += `<div class="card prow ${quiet ? "quiet" : ""}" data-goto-repo="${esc(r.key)}" role="button" tabindex="0"><div class="grow"><b>${esc(pname(r))}</b><div class="small muted">${esc(sub)}</div></div>${r.working || r.live ? pill("s-active", "working") : ""}<span class="chev">›</span></div>`;
   }
   return `<div class="nowpage">${h}</div>`;
 }
@@ -2802,7 +2804,7 @@ async function refresh() {
       return;
     }
     if (view === "queue") {
-      await Promise.all([refreshLogs(), refreshChains()]);
+      await Promise.all([refreshLogs(), refreshChains(), loadFolders()]);
       paint(queueHtml());
       if (highlightTask) { const el = document.getElementById(`q-${highlightTask}`); if (el && !el.dataset.seen) { el.dataset.seen = "1"; el.scrollIntoView({ block: "center" }); } }
       showMood(); ok();
