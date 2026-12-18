@@ -73,6 +73,7 @@ export const handler = (queue: Queue) => async (req: Request): Promise<Response>
   else if (p === "/edit") { const t = queue.edit(String(body?.id ?? ""), body?.task, String(body?.by ?? "")); if (typeof t === "string") err = t; else { queue.tick(); return json({ ok: true, task: t }); } }
   else if (p === "/cancel") err = await queue.cancel(String(body?.id ?? ""));
   else if (p === "/answer") err = queue.answer(String(body?.id ?? ""), body?.answers ?? {});
+  else if (p === "/message") err = queue.message(String(body?.id ?? ""), body?.text);
   else if (p === "/approve") err = queue.approve(String(body?.id ?? ""), body?.note);
   else if (p === "/retry") err = queue.retry(String(body?.id ?? ""));
   else if (p === "/pause") queue.pause(!!body?.paused);

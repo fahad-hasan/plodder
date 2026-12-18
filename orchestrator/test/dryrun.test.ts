@@ -127,11 +127,11 @@ test("2. Feature: Planner(deepseek) > Approval > Coder > Judge(deepseek) > Coder
   expect(calls.map((c) => (c.argv.includes("--ask") ? "ask" : c.argv.includes("--continue") ? "continue" : "other"))).toEqual(["ask", "continue", "continue"]);
   for (const c of calls) expect(c.argv.slice(-2)).toEqual(["--agent", "planner-deepseek"]);
   expect(calls.map((c) => c.answers ?? null)).toEqual([null, { q1: "b", q2: "Yes" }, { q3: "Only on the main screen" }]);
-  // the note reaches step 3 only
+  // the note reaches step 3 and every later step (plan 2026-12-18-chain-messages)
   const coder3 = ses(state.steps[2].sessions[0]), coder5 = ses(state.steps[4].sessions[0]);
   expect(coder3.prompts[0]).toContain("Note from the operator: Keep the reset button small.");
   expect(coder3.prompts[0]).toContain("Input (Feature plan: Plan for c02)");
-  expect(coder5.prompts[0]).not.toContain("Note from the operator");
+  expect(coder5.prompts[0]).toContain("Note from the operator: Keep the reset button small.");
   // the judge's 2 findings: step 5 runs with both
   expect(state.steps[3].findings).toBe(2);
   expect(coder5.prompts[0]).toContain("judge-deepseek finding 1");

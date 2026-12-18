@@ -957,7 +957,7 @@ Bun.serve({
       let body: any;
       try { body = await req.json(); } catch { return json({ error: "bad body" }, 400); }
       const action = url.pathname.slice("/api/queue/".length);
-      if (!["add", "edit", "cancel", "answer", "approve", "pause", "retry"].includes(action)) return json({ error: "unknown action" }, 404);
+      if (!["add", "edit", "cancel", "answer", "approve", "pause", "retry", "message"].includes(action)) return json({ error: "unknown action" }, 404);
       const r = await queueCall(`/${action}`, action === "add" ? { task: body, by: w.login } : action === "edit" ? { id: body?.id, task: body?.task, by: w.login } : body);
       await pollQueue();
       return json(r.data, r.status);

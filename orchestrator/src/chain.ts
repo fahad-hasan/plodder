@@ -31,7 +31,8 @@ export interface StepState {
   task?: number;        // Task Coder: index of the plan task in progress
 }
 /** `step` is the 1-based number of the step in progress (the last one once the chain is done). */
-export interface ChainState { step: number; steps: StepState[]; result?: "done" | "failed" | "stopped" | "waiting"; planOfRecord?: string; stopped?: boolean }
+/** `msgSeen`: how many lines of messages.jsonl (the operator's messages from Plodder) a step has been given. */
+export interface ChainState { step: number; steps: StepState[]; result?: "done" | "failed" | "stopped" | "waiting"; planOfRecord?: string; stopped?: boolean; msgSeen?: number }
 export interface Output { id: string; label: string; kind: string; task: string; step: number; agent: string; model: string; at: string; path: string }
 export interface ChainDeps {
   backend: Backend; spawn: (argv: string[], cwd: string) => Promise<number>; now: () => number; sleep?: (ms: number) => Promise<void>;
@@ -214,7 +215,16 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     if (!existsSync(chain.input)) throw new Error(`input file not found: ${chain.input}`);
     return [{ label: labelOfPath(chain.input), path: chain.input, text: readText(chain.input) }];
   }
-  const noteFor = (i: number) => (i > 0 && chain.steps[i - 1].agent === "approval" ? st.steps[i - 1].note : undefined);
+  // The operator's notes (plan 2026-12-18-chain-messages): every earlier Approval's note and every message sent from
+  // Plodder (messages.jsonl, appended by the queue) reach each later step; a step's input marks the messages seen.
+  const msgF = join(cdir, "messages.jsonl");
+  const readMessages = (): { at: string; text: string }[] => {
+    if (!existsSync(msgF)) return [];
+    return readText(msgF).split("\n").flatMap((l) => { try { const m = JSON.parse(l); return typeof m?.text === "string" && m.text.trim() ? [m] : []; } catch { return []; } });
+  };
+  const pendingMessages = () => readMessages().slice(st.msgSeen ?? 0);
+  const deliverText = (ms: { text: string }[]) =>
+    `Message from the operator (where it differs from the plan of record or the request, the message wins):\n\n${ms.map((m) => m.text.trim()).join("\n\n")}\n\nTake it into account and carry on.`;
   // The steps get a copy of each image inside the chain's folder: OpenCode refuses reads outside the project
   // ("external_directory"), and the queue keeps the originals in its own folder. A missing original keeps its path.
   const images = (chain.images ?? []).map((p) => {
@@ -222,7 +232,14 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     try { if (!existsSync(copy)) { mkdirSync(dirname(copy), { recursive: true }); copyFileSync(p, copy); } return copy; } catch { return p; }
   });
   const imagesText = () => (images.length ? `Images (the operator's screenshots):\n${images.map((p) => `- ${p}`).join("\n")}` : "");
-  const noteText = (i: number) => (noteFor(i) ? `Note from the operator: ${noteFor(i)}` : "");
+  const noteText = (i: number) => {
+    const approvals = chain.steps.slice(0, i).flatMap((x, j) => (x.agent === "approval" && st.steps[j]?.note ? [st.steps[j].note!] : []));
+    const msgs = readMessages();
+    st.msgSeen = Math.max(st.msgSeen ?? 0, msgs.length);
+    if (!approvals.length && !msgs.length) return "";
+    return ["Notes from the operator, oldest first. Where a note differs from the plan of record or the request, the note wins.",
+      ...approvals.map((n) => `Note from the operator: ${n}`), ...msgs.map((m) => `Message from the operator: ${m.text.trim()}`)].join("\n\n");
+  };
   const blocksText = (b: Block[]) => b.map((x) => `Input (${x.label}): ${x.path}\n${x.text.trim()}`).join("\n\n");
   /** A Coder whose next step is a Visual Review must leave it fresh screenshots to compare. */
   const shotsText = (i: number) => {
@@ -355,7 +372,15 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
         save();
       }
       await b.wait(ses, TURN_TIMEOUT_MS);
-      await settle(b, ses, deps.now() + TURN_TIMEOUT_MS, deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))), deps.now);
+      await settle(b, ses, deps.now() + TURN_TIMEOUT_MS, deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))), deps.now, () => pendingMessages().length > 0);
+      // The operator's messages sent while the step ran go in at this turn boundary, before the step's decision.
+      const fresh = pendingMessages();
+      if (fresh.length) {
+        st.msgSeen = (st.msgSeen ?? 0) + fresh.length;
+        Object.assign(s, { next: deliverText(fresh), sent: false });
+        save();
+        continue;
+      }
       const turn = await b.lastTurn(ses);
       if (turn.report) report = turn.report;
       const steps = await stepCount(b, ses, cap);
@@ -617,11 +642,16 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
 /** A turn is not over while background shell jobs it started are still running: OpenCode wakes the session with each
  *  result, and the agent works on. Wait for the results, then for the turn they wake, until none is left (plan
  *  2026-12-15-background-shell-step-end: a finished step's Coder ran on for 30 min beside the next steps). */
-async function settle(b: Backend, s: Session, deadline: number, sleep: (ms: number) => Promise<void>, now: () => number): Promise<void> {
+async function settle(b: Backend, s: Session, deadline: number, sleep: (ms: number) => Promise<void>, now: () => number, hasMessages: () => boolean = () => false): Promise<void> {
   if (!b.messages) return;
   let waited = false;
   while (now() < deadline) {
-    if (pendingJobs(await b.messages(s, 200)).length) { waited = true; await sleep(5_000); continue; }
+    const msgs = await b.messages(s, 200);
+    if (pendingJobs(msgs).length) {
+      // An operator message goes in while the session only waits on its jobs (plan 2026-12-18-chain-messages).
+      if (hasMessages() && msgs[0]?.type === "idle") return;
+      waited = true; await sleep(5_000); continue;
+    }
     if (!waited) return;
     waited = false;
     await sleep(2_000);                                     // the result has landed: let the turn it wakes start

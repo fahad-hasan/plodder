@@ -1,5 +1,5 @@
 import { describe, expect, test, beforeEach, afterEach } from "bun:test";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, utimesSync } from "node:fs";
+import { appendFileSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, utimesSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { runChain, type ChainFile, type ChainState } from "../src/chain";
@@ -280,6 +280,64 @@ describe("runChain", () => {
     expect(b.prompts().length).toBe(2);
     expect(b.prompts()[1].text).toContain("Note from the operator: skip finding 3");
     expect(st.result).toBe("done");
+  });
+
+  // Operator messages (plan 2026-12-18-chain-messages): Plodder appends them to messages.jsonl beside chain.json.
+  const say = (f: string, text: string) => appendFileSync(join(dirname(f), "messages.jsonl"), JSON.stringify({ at: new Date().toISOString(), text }) + "\n");
+
+  test("operator notes reach every later step: earlier Approval notes and messages, and they win over the plan (plan 2026-12-18-chain-messages)", async () => {
+    const f = chainFile([coder, approval, coder, coder]);
+    const b = new FakeBackend(root, () => "Done.");
+    await runChain(f, deps(b));
+    setState(f, (s) => { (s.steps[1] as any).approved = true; s.steps[1].note = "skip finding 3"; });
+    say(f, "5 clean runs are enough, not 10.");
+    const st = await runChain(f, deps(b));
+    expect(st.result).toBe("done");
+    expect(b.prompts()).toHaveLength(3);          // in the steps' input, not as extra prompts
+    for (const p of [b.prompts()[1].text!, b.prompts()[2].text!]) {
+      expect(p).toContain("Note from the operator: skip finding 3");
+      expect(p).toContain("Message from the operator: 5 clean runs are enough, not 10.");
+      expect(p).toContain("the note wins");
+    }
+    expect((st as any).msgSeen).toBe(1);
+  });
+
+  test("a message sent while a step runs reaches its session at the next turn boundary, once (plan 2026-12-18-chain-messages)", async () => {
+    const f = chainFile([coder, coder]);
+    const b = new FakeBackend(root, ({ text, session }) => {
+      if (session === "s1" && !text.includes("Message from the operator")) say(f, "Use 5 runs.");
+      return "Done.";
+    });
+    const st = await runChain(f, deps(b));
+    expect(st.result).toBe("done");
+    const s1 = b.prompts().filter((c) => c.session === "s1");
+    expect(s1).toHaveLength(2);
+    expect(s1[1].text).toContain("Message from the operator");
+    expect(s1[1].text).toContain("Use 5 runs.");
+    const s2 = b.prompts().filter((c) => c.session === "s2");
+    expect(s2).toHaveLength(1);                   // the next step gets it in its input, not delivered again
+    expect(s2[0].text).toContain("Use 5 runs.");
+    expect((st as any).msgSeen).toBe(1);
+  });
+
+  test("a message reaches a session that only waits on its background job at once (plan 2026-12-18-chain-messages)", async () => {
+    class BgBackend extends FakeBackend {
+      sleeps = 0; sleepsAtMsg = -1;
+      override async prompt(s: Session, text: string) { if (text.includes("Message from the operator")) this.sleepsAtMsg = this.sleeps; return super.prompt(s, text); }
+      override async messages(_s: Session) {
+        const bg = { type: "assistant", content: [{ type: "tool", name: "shell", state: { status: "completed", metadata: { status: "running", shellID: "sh_1" } } }] };
+        if (this.sleeps < 5) return [{ type: "idle" }, { type: "assistant", content: [{ type: "text", text: "Waiting on the suite." }] }, bg];
+        return [{ type: "assistant", content: [] }, { type: "synthetic", metadata: { shellID: "sh_1" } }, bg];
+      }
+    }
+    const f = chainFile([coder]);
+    const b = new BgBackend(root, ({ text }) => { if (!text.includes("Message from the operator")) say(f, "Stop at the first failure."); return "Done."; });
+    const st = await runChain(f, { ...deps(b), sleep: async () => { b.sleeps++; } });
+    expect(st.steps[0].status).toBe("done");
+    expect(b.prompts("coder-local")).toHaveLength(2);
+    expect(b.prompts("coder-local")[1].text).toContain("Stop at the first failure.");
+    expect(b.sleepsAtMsg).toBe(0);                // delivered before the job's result, not after it
+    expect(b.sleeps).toBeGreaterThanOrEqual(5);   // and the step still waited for the job
   });
 
   test("stop at an approval ends the chain stopped", async () => {

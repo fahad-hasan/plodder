@@ -184,6 +184,14 @@ function startEnv() {
     expect('ui2 approval shows the plan', String((await p.locator(`${c2} details[data-plan] .md`).textContent()).includes('Written by planner-deepseek')), 'true');
     await p.fill(`${c2} textarea[data-anote]`, 'Keep the reset button small.');
     await shot('ui2-approval', p.locator(c2));
+    // Chain messages (plan 2026-12-18-chain-messages): a chain that has not finished takes a message from its card.
+    await p.locator(`${c2} details[data-msgbox] summary`).click();
+    await p.fill(`${c2} textarea[data-cmsg]`, 'Use 5 runs, not 10.');
+    await p.locator(`${c2} [data-csend]`).click();
+    await waitUntil('ui2 message listed', async () => (await p.locator(`${c2} .cmsgs li`).count()) === 1);
+    expect('ui2 message waits for a step', String((await p.locator(`${c2} .cmsgs li`).first().innerText()).includes('waits for a step')), 'true');
+    expect('ui2 message box emptied', await p.inputValue(`${c2} textarea[data-cmsg]`), '');
+    await shot('ui2-message', p.locator(c2));
     await p.locator(`${c2} [data-capprove]`).click();
 
     // Config 8: failed as stuck; the fake behaves; Retry from the card.
@@ -211,6 +219,8 @@ function startEnv() {
     expect('step row tap opens its session in Projects', /^#projects\/sess%3A/.test(await p.evaluate(() => location.hash)), true);
     await p.goto(p.url().split('#')[0] + '#queue'); await p.waitForTimeout(800);
     expect('ui2 approval note', (await p.locator(`#q-${t2.id} .cstep`).nth(1).locator('.sout').allTextContents()).join(' | '), 'Your note: Keep the reset button small.');
+    expect('ui2 message delivered', String((await p.locator(`#q-${t2.id} .cmsgs li`).first().innerText()).includes('delivered')), 'true');
+    expect('ui2 finished chain has no message box', String(await p.locator(`#q-${t2.id} [data-cmsg]`).count()), '0');
     expect('ui8 rows after retry', await rows(t8.id), 'Coder:done');
     for (const [id, name] of [[t2.id, 'ui2'], [t5.id, 'ui5'], [t6.id, 'ui6'], [t8.id, 'ui8']]) await shot(`${name}-done`, p.locator(`#q-${id}`));
     await shot('queue-final');
@@ -225,6 +235,7 @@ function startEnv() {
       if (t === t6) expect('effort: the ui6 Coder ran on the high entry, the Judges on their own', JSON.stringify(st.steps.map((s) => sesOf(s.sessions[0])?.modelRef ?? null)), JSON.stringify([null, null, 'strata/m-effort-high']));
       if (t === t2) {
         expect('ui2 note reached step 3', String(sesOf(st.steps[2].sessions[0]).prompts[0].includes('Note from the operator: Keep the reset button small.')), 'true');
+        expect('ui2 message reached steps 3 and 5', String([2, 4].every((k) => sesOf(st.steps[k].sessions[0]).prompts[0].includes('Message from the operator: Use 5 runs, not 10.'))), 'true');
         expect('ui2 answers', JSON.stringify(st.steps[0].answers), JSON.stringify([{ q1: 'b', q2: 'a' }, { q3: 'Only on the main screen' }]));   // the form sends option letters (q2: the recommended one, left checked)
       }
       if (t === t6) expect('ui6 coder got both findings', String(['judge-opus finding 1', 'judge-deepseek finding 1'].every((s) => sesOf(st.steps[2].sessions[0]).prompts[0].includes(s))), 'true');

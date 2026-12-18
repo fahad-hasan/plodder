@@ -438,8 +438,19 @@ export function createQueue(d: QueueDeps) {
       touch(t, { state: "queued", error: undefined, finished: undefined, pid: undefined });
       return null;
     },
+    /** The operator's message to a chain (plan 2026-12-18-chain-messages): appended to messages.jsonl, which the runner
+     *  hands to the step in progress at its next turn boundary and to every later step. Never the operator's login. */
+    message(id: string, text: unknown): string | null {
+      const t = find(id);
+      if (!t || t.kind !== "chain" || t.state === "done" || t.state === "cancelled") return "only a chain that has not finished takes messages";
+      const n = typeof text === "string" ? text.replace(/\r\n/g, "\n").trim().slice(0, 2000) : "";
+      if (!n) return "the message is empty";
+      mkdirSync(chainDir(t), { recursive: true });
+      appendFileSync(join(chainDir(t), "messages.jsonl"), JSON.stringify({ at: new Date().toISOString(), text: n }) + "\n");
+      return null;
+    },
     /** A chain task's snapshot and state (null state before its first launch). */
-    chain(id: string): { chain: ChainFile | null; state: ChainState | null; planLabel?: string } | null {
+    chain(id: string): { chain: ChainFile | null; state: ChainState | null; planLabel?: string; messages: { at: string; text: string }[] } | null {
       const t = find(id);
       if (!t || t.kind !== "chain") return null;
       let chain: ChainFile | null = null;
@@ -448,7 +459,12 @@ export function createQueue(d: QueueDeps) {
       // Each step's prompt stays on disk only: the page never shows it, and an old judge prompt held an 11 MB pack.
       const state = raw && { ...raw, steps: raw.steps.map(({ next: _, ...s }) => s) };
       // The plan of record is a step input (the Judge's spec, Task Coder's tasks), so the card names it.
-      return { chain, state, ...(state?.planOfRecord ? { planLabel: planLabel(t.dir, state.planOfRecord) } : {}) };
+      let messages: { at: string; text: string }[] = [];
+      try {
+        messages = readFileSync(join(chainDir(t), "messages.jsonl"), "utf8").split("\n")
+          .flatMap((l) => { try { const m = JSON.parse(l); return typeof m?.text === "string" ? [{ at: String(m.at ?? ""), text: m.text }] : []; } catch { return []; } });
+      } catch { /* none yet */ }
+      return { chain, state, messages, ...(state?.planOfRecord ? { planLabel: planLabel(t.dir, state.planOfRecord) } : {}) };
     },
     /** The text of a chain step's output, read only from that chain's own folder (403 outside it, 404 when missing). */
     output(id: string, stepIn: string): { text: string } | { status: number; error: string } {

@@ -206,6 +206,20 @@ describe("queue: chain tasks", () => {
     expect(taskOf(q, "t0").state).toBe("queued");
   });
 
+  test("message appends to the chain's messages.jsonl and the chain view lists them (plan 2026-12-18-chain-messages)", () => {
+    seed([{ state: "running" }, { state: "done" }, { kind: "change", state: "running" }, { state: "cancelled" }]);
+    const q = queue();
+    expect(q.message("t0", "  Use 5 runs.\r\nNot 10.  ")).toBeNull();
+    expect(q.message("t0", "x".repeat(3000))).toBeNull();
+    const lines = readFileSync(join(proj, ".harness/chains/t0/messages.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    expect(lines.map((m: any) => m.text)).toEqual(["Use 5 runs.\nNot 10.", "x".repeat(2000)]);
+    expect(Object.keys(lines[0]).sort()).toEqual(["at", "text"]);
+    expect(q.chain("t0")!.messages.map((m) => m.text)).toEqual(["Use 5 runs.\nNot 10.", "x".repeat(2000)]);
+    expect(q.message("t0", "   ")).toBe("the message is empty");
+    expect(q.message("t0", 42)).toBe("the message is empty");
+    for (const id of ["t1", "t2", "t3", "nope"]) expect(q.message(id, "hi")).toBe("only a chain that has not finished takes messages");
+  });
+
   test("cancel stops a waiting chain in its state", async () => {
     seed([{ state: "plan_ready", step: 2 }]);
     putState("t0", { step: 2, result: "waiting", steps: [{ status: "done", sessions: [] }, { status: "waiting", sessions: [], wait: "approval" }] });
