@@ -1040,7 +1040,7 @@ function projectHtml(dir) {
   const tab = tabs.some(([k]) => k === dtab) ? dtab : "overview";
   const body = tab === "files" ? filesPane(repo.path) : { overview: ov, sessions: ss, tasks: tk, runs: rn }[tab];
   return `<div class="crumb">Project</div>
-    <div class="dhead"><h1 class="title">${esc(r?.label ?? repo.name)}</h1>${working ? pill("s-active", `${working} working`) : ""}<span class="grow"></span>${nowd?.queue?.canEdit ? `<button class="btnp" data-addtask="${esc(repo.path)}">${ic(ICON.plus)} Add task</button>` : ""}</div>
+    <div class="dhead"><h1 class="title">${esc(pname(r ?? repo))}</h1>${nowd?.queue?.canEdit && renamable(repo) ? `<button class="btn ghost" data-rename="${esc(repo.name)}" data-label="${esc(pname(r ?? repo))}" title="Rename" aria-label="Rename ${esc(pname(r ?? repo))}">&#9998;</button>` : ""}${working ? pill("s-active", `${working} working`) : ""}<span class="grow"></span>${nowd?.queue?.canEdit ? `<button class="btnp" data-addtask="${esc(repo.path)}">${ic(ICON.plus)} Add task</button>` : ""}</div>
     <div class="small muted" style="margin:4px 0 10px">${esc(repo.path)}</div>
     <nav class="dtabs" role="tablist">${tabs.map(([k, l, n]) => `<button role="tab" data-dtab="${k}" class="${tab === k ? "on" : ""}" aria-selected="${tab === k}">${esc(l)}${n ? `<i>${esc(n)}</i>` : ""}</button>`).join("")}</nav>
     ${body}`;
@@ -1084,6 +1084,10 @@ const repoOf = (dir) => {
   if (m) { const seg = String(dir).replace(/\//g, "\\").split("\\")[2]; return { key: m[1], name: seg, path: "D:\\Code\\" + seg }; }
   return { key: n, name: dirName(dir), path: dir };
 };
+/** A project's display name: names.json first (any project folder), then an old run's label, then the folder. */
+const pname = (r) => pnames?.[r.name] || r.label || r.name;
+/** A project folder under the roots (/api/folders), so it can be renamed (plan 2026-12-18-project-rename-back). */
+const renamable = (r) => (folders ?? []).some((f) => normDir(f) === r.key);
 function repoTree() {
   const repos = new Map(), t = (x) => typeof x === "number" ? x : Date.parse(x || 0) || 0;
   const get = (dir) => { const r = repoOf(dir); if (!repos.has(r.key)) repos.set(r.key, { ...r, runs: [], folders: [], working: 0, live: 0, updated: 0, label: null }); return repos.get(r.key); };
@@ -1146,11 +1150,10 @@ function projectsHtml() {
   if (!repos.length) h += '<p class="empty">No harness runs or OpenCode sessions yet.</p>';
   for (const r of active) {
     const open = openRepos.has(r.key), qt = tasksFor(r);
-    const proj = r.runs.find((x) => normDir(x.dir) === r.key)?.project;
     const need = qt.some((t) => t.state === "questions" || t.state === "plan_ready");
     const status = r.working ? pill("s-active", r.working > 1 ? `${r.working} working` : "working") : r.live ? pill("s-active", "run going") : need ? pill("s-warn", "needs you") : "";
     h += `<div class="card repo ${open ? "open" : ""}">
-      <div class="rhead ${selected === "dir:" + r.path ? "sel" : ""}" data-repo="${esc(r.key)}" data-proj="${esc(r.path)}" role="button" tabindex="0" aria-expanded="${open}"><span class="caret" data-caret title="${open ? "Fold" : "Unfold"}">${open ? "&#9662;" : "&#9656;"}</span>${totCell(r.key)}<div class="grow" style="min-width:0"><div class="rname clamp1" title="Open the project page">${esc(r.label ?? r.name)}</div><div class="rpath clamp1">${esc(r.path)}${r.label ? ` · ${esc(r.name)}` : ""}</div></div>${status}${proj && open ? `<button class="btn ghost" data-rename="${esc(proj)}" data-label="${esc(r.label ?? r.name)}" title="Rename" aria-label="Rename ${esc(r.label ?? r.name)}">&#9998;</button>` : ""}</div>`;
+      <div class="rhead ${selected === "dir:" + r.path ? "sel" : ""}" data-repo="${esc(r.key)}" data-proj="${esc(r.path)}" role="button" tabindex="0" aria-expanded="${open}"><span class="caret" data-caret title="${open ? "Fold" : "Unfold"}">${open ? "&#9662;" : "&#9656;"}</span>${totCell(r.key)}<div class="grow" style="min-width:0"><div class="rname clamp1" title="Open the project page">${esc(pname(r))}</div><div class="rpath clamp1">${esc(r.path)}${pname(r) !== r.name ? ` · ${esc(r.name)}` : ""}</div></div>${status}${edit && open && renamable(r) ? `<button class="btn ghost" data-rename="${esc(r.name)}" data-label="${esc(pname(r))}" title="Rename" aria-label="Rename ${esc(pname(r))}">&#9998;</button>` : ""}</div>`;
     if (open) {
       if (qt.length) h += `<div class="isec">Queue · ${qt.length}</div>${qt.map(qItem).join("")}`;
       const byRun = new Map(), loose = new Set();
@@ -2788,7 +2791,7 @@ async function refresh() {
       showMood(); ok();
       return;
     }
-    const [, sres] = await Promise.all([loadRuns(), api(`/api/sessions?hours=${sessHours}`), loadTotals()]);
+    const [, sres] = await Promise.all([loadRuns(), api(`/api/sessions?hours=${sessHours}`), loadTotals(), loadFolders()]);
     if (sres.ok) sess = await sres.json();
     if (view === "now") { paint(nowHtml()); showMood(); ok(); return; }
     if (!selected && sess?.groups?.length) selected = "dir:" + sess.groups[0].dir;
@@ -2953,6 +2956,7 @@ async function renameProject(project, current) {
   if (name === null) return;
   const r = await fetch("/api/rename", { method: "POST", headers: { "content-type": "application/json", "x-harness": "1" }, body: JSON.stringify({ project, name }) });
   if (!r.ok) await notice(`Rename failed: ${(await r.json().catch(() => ({}))).error ?? r.status}`);
+  await loadFolders(true);
   refresh();
 }
 

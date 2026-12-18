@@ -52,8 +52,16 @@ const namesFile = join(here, "names.json");
 const names = (): Record<string, string> => readJson(namesFile) ?? {};
 
 /** Sets or clears (empty name) a project's display name. */
+/** Project folders: the non-hidden direct children of each root (what a task can be added to). */
+function projectFolders(): string[] {
+  const out: string[] = [];
+  for (const root of cfg.roots) { try { for (const n of readdirSync(root, { withFileTypes: true })) if (n.isDirectory() && !n.name.startsWith(".")) out.push(join(root, n.name)); } catch { /* missing root */ } }
+  return out;
+}
+
+// Any project folder, not only one with old cli.ts runs: chains replaced those (plan 2026-12-18-project-rename-back).
 function rename(project: string, name: string): string | null {
-  if (!projects().some((p) => p.name === project)) return "no such project";
+  if (!project || !projectFolders().some((d) => basename(d) === project)) return "no such project";
   const clean = name.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 60);
   const all = names();
   if (clean && clean !== project) all[project] = clean; else delete all[project];
@@ -965,9 +973,7 @@ Bun.serve({
     }
     if (url.pathname === "/api/folders") {
       // Project folders a task can be added to: the direct children of each root.
-      const out: string[] = [];
-      for (const root of cfg.roots) { try { for (const n of readdirSync(root, { withFileTypes: true })) if (n.isDirectory() && !n.name.startsWith(".")) out.push(join(root, n.name).replace(/\//g, "\\")); } catch { /* missing root */ } }
-      return json(out.sort((a, b) => a.localeCompare(b)));
+      return json(projectFolders().map((d) => d.replace(/\//g, "\\")).sort((a, b) => a.localeCompare(b)));
     }
     if (url.pathname.startsWith("/api/files/")) {
       // The Files tab (plan 2026-12-16-plodder-files-tab): read-only and owner-only, a project below the roots, hidden

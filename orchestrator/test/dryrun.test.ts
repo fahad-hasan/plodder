@@ -605,6 +605,22 @@ test("/api/stats answers with the services list", async () => {
   expect("strata" in s).toBe(true);
 });
 
+// Rename used to accept only folders with old cli.ts runs (.harness/runs); chains replaced those, so no project could
+// be renamed any more (plan 2026-12-18-project-rename-back). Any project folder under a root can be renamed now.
+test("/api/rename names a project folder that has no harness runs", async () => {
+  mkdirSync(join(d.code, "norun-proj"), { recursive: true });
+  const post = (body: any) => fetch(`http://127.0.0.1:${d.dashPort}/api/rename`, { method: "POST", headers: { "content-type": "application/json", "x-harness": "1" }, body: JSON.stringify(body) });
+  const r = await post({ project: "norun-proj", name: "No Runs" });
+  expect(r.status).toBe(200);
+  expect((await (await fetch(`http://127.0.0.1:${d.dashPort}/api/names`)).json())["norun-proj"]).toBe("No Runs");
+  // Empty resets to the folder name.
+  expect((await post({ project: "norun-proj", name: "" })).status).toBe(200);
+  expect("norun-proj" in (await (await fetch(`http://127.0.0.1:${d.dashPort}/api/names`)).json())).toBe(false);
+  // Still refused: a folder that is not there, a path, a hidden folder.
+  mkdirSync(join(d.code, ".hidden-proj"), { recursive: true });
+  for (const project of ["missing-proj", "../escape", "norun-proj/sub", ".hidden-proj", ""]) expect((await post({ project, name: "X" })).status).toBe(400);
+});
+
 test("no product source names opencode.json, outside comments (except server.ts's configured price file)", () => {
   // The tracer sees node:fs and Bun.file at run time; this check covers any read path at all, run or not. The one
   // allowed mention is server.ts's default `opencodeJson` (prices for cloud cost, a dashboard.json setting): in the

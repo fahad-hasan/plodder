@@ -339,6 +339,22 @@ function startEnv() {
       expect('project page Add task: title names the project', await p.locator('#at-title').textContent(), 'Add a task to ui2');
     }
 
+    // Rename (display name) on any project, not only one with old cli.ts runs: a pencil on the unfolded list row and
+    // beside the project page title; the new name shows in both (plan 2026-12-18-project-rename-back).
+    await p.keyboard.press('Escape'); await p.waitForTimeout(300);
+    expect('projects list: ui2 unfolded row has a Rename pencil', String(await card2.locator('.rhead [data-rename]').count()), '1');
+    expect('project page: Rename beside the title', String(await p.locator('#main .dhead [data-rename]').count()), '1');
+    if (await p.locator('#main .dhead [data-rename]').count()) {
+      await p.locator('#main .dhead [data-rename]').click(); await p.waitForTimeout(400);
+      await p.locator('#ask-field').fill('Reset Demo'); await p.locator('#ask-yes').click();
+      await waitUntil('project page title renamed', async () => (await p.locator('#main .dhead .title').textContent()).trim() === 'Reset Demo');
+      expect('projects list: row shows the new name', (await card2.locator('.rname').textContent()).trim(), 'Reset Demo');
+      await p.locator('#main .dhead [data-rename]').click(); await p.waitForTimeout(400);
+      expect('rename dialog starts at the current name', await p.locator('#ask-field').inputValue(), 'Reset Demo');
+      await p.locator('#ask-field').fill(''); await p.locator('#ask-yes').click();
+      await waitUntil('empty name resets to the folder', async () => (await p.locator('#main .dhead .title').textContent()).trim() === 'ui2');
+    }
+
     // A tab switch during an in-flight refresh paints right after it, not at the next 5 s tick (plan 2026-12-14-dash-click-lag).
     await p.keyboard.press('Escape'); await p.waitForTimeout(300);
     await p.goto(`${DASH}/#projects`); await p.waitForTimeout(2500);
