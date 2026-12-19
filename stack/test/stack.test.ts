@@ -11,7 +11,7 @@ const Q6 = "qwen4-35b-a3b-strata-thinkingcap-q6", IQ3 = "qwen4-35b-a3b-strata-th
 const m = { id: Q6, name: "Qwen4 TC Q6_K", strataBase: "launch-tcap-q6-256k", port: 8890, context: 262144, outputLimit: 40960,
   effort: "xhigh", drafter: "dflash2", draftWindow: 5, draftConf: 0.65, vision: true, vramReserveMiB: 1536 };
 const m2 = { ...m, id: IQ3, name: "Qwen4 TC IQ3_XXS", strataBase: "launch-gsq-rco-iq3_xxs-256k", effort: "high" };
-const ok = { defaultModel: Q6, ports: { opencode: 4096, dashboard: 4097 }, models: [m, m2], agents: { "harness-worker": { effort: "high", thinking: 6144 } } };
+const ok = { defaultModel: Q6, ports: { opencode: 4096, dashboard: 4097 }, models: [m, m2], drafters: { dflash2: { pack: "p", vocab: "v" } }, agents: { "harness-worker": { effort: "high", thinking: 6144 } } };
 const dir = mkdtempSync(join(tmpdir(), "stack-test-"));
 let n = 0;
 const fileWith = (text: string) => { const f = join(dir, `s${n++}.json`); writeFileSync(f, text); return f; };
@@ -78,4 +78,15 @@ describe("cli.ts", () => {
   test("names: the default first", () => {
     expect(cli(["names"], fileWith(JSON.stringify({ ...ok, defaultModel: IQ3 })))).toEqual({ code: 0, out: `${IQ3}\tQwen4 TC IQ3_XXS\t8890\n${Q6}\tQwen4 TC Q6_K\t8890` });
   });
+});
+
+describe("drafters", () => {
+  test("a dflash2 model needs the drafter files", () => {
+    const { drafters, ...noDrafters } = ok;
+    expect(errs(noDrafters)).toEqual([`models[0] (${Q6}): drafter dflash2 needs drafters.dflash2 (its pack and vocab files)`, `models[1] (${IQ3}): drafter dflash2 needs drafters.dflash2 (its pack and vocab files)`]);
+  });
+  test("an unknown drafter and a missing file", () => {
+    expect(errs({ ...ok, drafters: { dflash2: { pack: "p" }, eagle: {} } })).toEqual(["drafters.dflash2: vocab is missing", 'drafters: unknown drafter "eagle"']);
+  });
+  test("draftTap is one word", () => expect(errs(withModel({ draftTap: "block input" }))).toEqual([`models[0] (${Q6}): draftTap must be one word (e.g. block-input)`]));
 });

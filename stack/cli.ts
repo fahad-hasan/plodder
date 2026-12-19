@@ -2,11 +2,17 @@
 // scripts call it through Invoke-StackCli (stack/Paths.ps1).
 //   check   prints "ok", or one problem per line and exits 1
 //   names   prints "<id>\t<name>\t<port>" per model, the default first (for the tray)
+//   apply <id> [--dry]   writes the model's Strata launch file (strata.ts); --dry prints it and writes nothing
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { repoRoot } from "./paths";
 import { readStack } from "./stack";
+import { applyStrata, launchFile, strataLaunch } from "./strata";
+import { readFileSync } from "node:fs";
 
 export const stackFile = () => process.env.PLODDER_STACK || join(repoRoot(), "stack.json");
+/** Strata's launch folder (PLODDER_STRATA_LAUNCH for tests). */
+export const strataLaunchDir = () => process.env.PLODDER_STRATA_LAUNCH || join(process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "Strata", "launch");
 
 function main(argv: string[]): number {
   const [cmd] = argv;
@@ -21,7 +27,22 @@ function main(argv: string[]): number {
     for (const m of ms) console.log(`${m.id}\t${m.name}\t${m.port}`);
     return 0;
   }
-  console.log(`usage: cli.ts check | names`);
+  if (cmd === "apply") {
+    const m = stack.models.find((x) => x.id === argv[1]);
+    if (!m) { console.log(`no model "${argv[1] ?? ""}" in stack.json (models: ${stack.models.map((x) => x.id).join(", ")})`); return 1; }
+    try {
+      if (argv.includes("--dry")) {
+        const f = launchFile(strataLaunchDir(), m);
+        console.log(JSON.stringify(strataLaunch(JSON.parse(readFileSync(f, "utf8").replace(/^\uFEFF/, "")), m, stack.drafters), null, 2));
+        return 0;
+      }
+      const r = applyStrata(m, strataLaunchDir(), stack.drafters);
+      if (r.overwroteEdit) console.log(`note: ${r.path} was edited since the last apply; replaced from stack.json`);
+      console.log(`wrote ${r.path}`);
+      return 0;
+    } catch (e: any) { console.log(String(e?.message ?? e)); return 1; }
+  }
+  console.log(`usage: cli.ts check | names | apply <id> [--dry]`);
   return 2;
 }
 

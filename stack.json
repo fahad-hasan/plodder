@@ -6,7 +6,7 @@
     "models: one entry per model, all served to OpenCode as 'local' (one runs at a time, so they share a port).",
     "  name: shown everywhere. strataBase: the Strata launch file (in %LOCALAPPDATA%\\Strata\\launch) the settings apply to.",
     "  context, outputLimit: tokens. effort: low, high or xhigh (how hard it thinks by default).",
-    "  drafter: dflash2, mtp or off; draftWindow (--spec) and draftConf (--draft-conf) tune it.",
+    "  drafter: dflash2, mtp or off; draftWindow (--spec), draftConf (--draft-conf) and draftTap (--draft-tap) tune it. drafters: the draft model files.",
     "  vision: images in. vramReserveMiB: VRAM left free (Strata raises 512 to 1280 when it picks the drafter itself).",
     "agents: per-agent thinking: effort (low, high, xhigh) and thinking (a cap on thinking tokens). Unlisted agents use the model's effort."
   ],
@@ -25,6 +25,7 @@
       "drafter": "dflash2",
       "draftWindow": 5,
       "draftConf": 0.35,
+      "draftTap": "block-input",
       "vision": true,
       "vramReserveMiB": 1280,
       "_notes": "BottleCap ThinkingCap RCO-IQ3_XXS, live since 2026-12-19 (plan 2026-12-19-thinkingcap-iq3xxs). Values are what the engine ran on 2026-12-19 with Strata choosing the drafter."
@@ -52,6 +53,13 @@
     "harness-reviewer": { "effort": "xhigh" },
     "harness-reviewer-quick": { "effort": "low", "thinking": 6144 },
     "harness-judge": { "effort": "xhigh" }
+  },
+  "drafters": {
+    "_notes": "The DFlash2 draft model's files, for every model with drafter dflash2. D:\\LLM Models\\dflash2 holds the same two files (SHA-256 equal, 2026-12-19).",
+    "dflash2": {
+      "pack": "D:\\LLM Models\\tcap-data\\dflash2\\qwen4-35b-a3b-dflash2.q4_0-selq4.pack",
+      "vocab": "D:\\LLM Models\\tcap-data\\dflash2\\draft_vocab.bin"
+    }
   },
   "tools": { "cloudflared": "D:\\Code\\_utils\\cloudflared\\cloudflared.exe" }
 }
