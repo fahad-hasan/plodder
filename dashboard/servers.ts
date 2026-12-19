@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { basename, dirname, join } from "node:path";
+import { toolPath } from "../stack/paths";
 
 export type ServerDef = { name: string; command: string; port: number | null };
 
@@ -508,7 +509,7 @@ export function realOps(): Ops {
       // PLODDER_TUNNEL_CMD ({url} = target) stands in for cloudflared in the dry run, so no test opens a real tunnel.
       const tpl = process.env.PLODDER_TUNNEL_CMD;
       if (tpl) return tpl.replaceAll("{url}", target);
-      const exe = win ? "D:\\Code\\_utils\\cloudflared\\cloudflared.exe" : Bun.which("cloudflared");
+      const exe = toolPath("cloudflared");
       if (!exe || !existsSync(exe)) return null;
       return `"${exe}" tunnel --no-autoupdate --url ${target}`;
     },

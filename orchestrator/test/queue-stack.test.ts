@@ -14,7 +14,7 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "qstack-")); harness = join(root, "harness"); proj = join(root, "code", "proj");
   mkdirSync(join(harness, "queue"), { recursive: true }); mkdirSync(proj, { recursive: true });
 });
-const queue = (o: { slot?: boolean; busy?: boolean } = {}) => createQueue({ harnessDir: harness, roots: [join(root, "code")], opencode: "http://127.0.0.1:1", authHeader: () => "",
+const queue = (o: { slot?: boolean; busy?: boolean } = {}) => createQueue({ harnessDir: harness, dataDir: harness, roots: [join(root, "code")], opencode: "http://127.0.0.1:1", authHeader: () => "",
   sessions: async () => (o.busy ? [{ id: "s1" }] : []), isBusy: () => !!o.busy, slotBusy: () => !!o.slot, timer: false });
 const seed = (tasks: Partial<Task>[]) => writeFileSync(join(harness, "queue", "queue.json"), JSON.stringify({ paused: false, loaded: null, modelJob: null,
   tasks: tasks.map((t, i) => ({ id: `t${i}`, dir: proj, title: "Racer mountains", text: "x", kind: "chain", priority: "normal", state: "queued", created: i, updated: i, ...t })) }));

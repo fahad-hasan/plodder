@@ -14,7 +14,7 @@
 #   - harness v3: the "harness" MCP server (orchestrator\src\toolserver.ts, run by the Bun inside opencode.exe) with
 #     codemode off, so its tools are offered as harness_<tool>; the planner may call harness_verify_plan and the worker
 #     the other harness tools; every other agent and mode denies them (their rules start with a deny-all)
-# Prompts stay in D:\Code\_harness\opencode and are referenced with {file:...}.
+# Prompts stay in opencode\ and are referenced with {file:...}.
 # start_llm_remote.ps1 owns the provider/model keys and leaves everything else alone, so the two coexist.
 # Idempotent; backs up opencode.json once per day before changing it.
 

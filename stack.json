@@ -1,0 +1,4 @@
+{
+  "_comment": "Plodder's settings. Edit, then Restart from the tray or the dashboard. README.md says what each key does.",
+  "tools": { "cloudflared": "D:\\Code\\_utils\\cloudflared\\cloudflared.exe" }
+}

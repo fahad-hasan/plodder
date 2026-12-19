@@ -1,6 +1,6 @@
 {
   "_help": [
-    "Cloud models OpenCode and the harness can use. Edit this file, then run: powershell -File D:\\Code\\_harness\\opencode\\apply-cloud.ps1",
+    "Cloud models OpenCode and the harness can use. Edit this file, then run: powershell -File opencode\\apply-cloud.ps1 (in the Plodder repo)",
     "Never run apply-cloud.ps1 while a build is running: OpenCode applies opencode.json changes live.",
     "providers: one entry per cloud account. keyFile holds the API key on its own (one line). A provider whose key file is",
     "  empty or missing is left out of OpenCode, so a placeholder does nothing until you paste the key in.",
@@ -11,7 +11,7 @@
     "  maxOutput = cap on output tokens per call (default 32768); cost = USD per million tokens. For OpenRouter models",
     "  cost, context and limits are read from OpenRouter's public model list when you run the script; for other",
     "  providers set cost yourself (the dashboard's per-session spend uses it).",
-    "Use a model for an agent in D:\\Code\\_harness\\opencode\\agents.json: add it to the agent's models, e.g. for the Planner",
+    "Use a model for an agent in opencode\\agents.json: add it to the agent's models, e.g. for the Planner",
     "  \"deepseek\": { \"id\": \"openrouter/deepseek-flash-low\" }, or change models.<key>.id for every agent on that model; then run",
     "  apply-config.ps1. roles.json sets thinking for local agents only and refuses models. Pick one by hand in OpenCode's model list.",
     "Claude models go through the Anthropic API only (operator 2026-12-11), not OpenRouter."
@@ -20,12 +20,12 @@
     "openrouter": {
       "name": "OpenRouter",
       "baseURL": "https://openrouter.ai/api/v1",
-      "keyFile": "D:/Code/_harness/secrets/openrouter.key"
+      "keyFile": "openrouter.key"
     },
     "anthropic": {
       "name": "Anthropic (direct API)",
       "native": true,
-      "keyFile": "D:/Code/_harness/secrets/anthropic.key"
+      "keyFile": "anthropic.key"
     }
   },
   "models": [

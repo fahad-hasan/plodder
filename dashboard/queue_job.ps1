@@ -5,9 +5,11 @@
 # dashboard as the scheduled task PlodderQueueJob (desktop session, outlives the dashboard), headless.
 param([Parameter(Mandatory)][string]$Job)
 $env:BROWSER = 'none'   # dev servers (vite open: true) must not open tabs on the desktop (plan 2026-12-10-browser-none)
-$Harness = 'D:\Code\_harness'
-$Jobs = Join-Path $Harness 'queue\jobs'
-$Bun = 'C:\Users\USER\.local\bin\bun.cmd'
+. (Join-Path $PSScriptRoot '..\stack\Paths.ps1')
+$Harness = Get-PlodderRoot
+$Jobs = Join-Path (Get-PlodderData) 'queue\jobs'
+$Bun = Join-Path $env:USERPROFILE '.local\bin\bun.cmd'
+$StackScript = Join-Path $Harness 'stack\start_llm_remote.ps1'
 $log = Join-Path $Jobs "$Job.log"
 $exit = 1
 Set-Content (Join-Path $Jobs "$Job.pid") $PID
@@ -16,12 +18,12 @@ try {
     if ($spec -isnot [array] -and $spec.stack) {
         # Model controls from Plodder (plan 2026-12-19-plodder-model-controls): the tray's actions through the same
         # script. "start" makes the model llm-stack.json's defaultModel (the live coder, operator's choice) first.
-        $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'D:\Code\_utils\start_llm_remote.ps1')
+        $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $StackScript)
         Add-Content $log ("==== {0:yyyy-MM-dd HH:mm:ss} stack {1} {2}" -f (Get-Date), $spec.stack, $spec.model)
         switch ([string]$spec.stack) {
             'start' {
                 . (Join-Path $PSScriptRoot 'stack_default.ps1')
-                Add-Content $log ("defaultModel: " + (Set-DefaultModel 'D:\Code\_utils\llm-stack.json' ([string]$spec.model)))
+                Add-Content $log ("defaultModel: " + (Set-DefaultModel (Join-Path $Harness 'stack\llm-stack.json') ([string]$spec.model)))
                 $a += @('-Restart', '-Model', [string]$spec.model)
             }
             'restart' { $a += '-Restart' }
@@ -38,7 +40,7 @@ try {
         # Model load: the same script the tray and the operator use; it waits until the server reports healthy.
         # The live coder is llm-stack.json's defaultModel (operator 2026-12-08: Strata 192k is the default); a bench
         # config names the llama.cpp coder, whose id it shares.
-        $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'D:\Code\_utils\start_llm_remote.ps1', '-Restart')
+        $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $StackScript, '-Restart')
         if ($spec.model) { $a += @('-Model', 'qwen4-35b-a3b', '-ConfigPath', $spec.model) }
         Add-Content $log ("==== {0:yyyy-MM-dd HH:mm:ss} load model: {1}" -f (Get-Date), $(if ($spec.model) { $spec.model } else { 'live coder' }))
         & powershell.exe @a *>> $log

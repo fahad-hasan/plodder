@@ -103,7 +103,7 @@ describe("queue: chain tasks", () => {
     proj = join(root, "code", "proj"); harness = join(root, "harness");
     mkdirSync(proj, { recursive: true }); mkdirSync(join(harness, "queue"), { recursive: true });
   });
-  const queue = (kill?: (pid: number) => void) => createQueue({ harnessDir: harness, roots: [join(root, "code")], opencode: "http://127.0.0.1:1", authHeader: () => "",
+  const queue = (kill?: (pid: number) => void) => createQueue({ harnessDir: harness, dataDir: harness, roots: [join(root, "code")], opencode: "http://127.0.0.1:1", authHeader: () => "",
     sessions: async () => [], isBusy: () => false, slotBusy: () => false, timer: false, kill });
   const seed = (tasks: Partial<Task>[]) => writeFileSync(join(harness, "queue", "queue.json"), JSON.stringify({ paused: false, loaded: null, modelJob: null,
     tasks: tasks.map((t, i) => ({ id: `t${i}`, dir: proj, title: "x", text: "x", kind: "chain", priority: "normal", state: "queued", created: i, updated: i, ...t })) }));
@@ -405,7 +405,7 @@ describe("queue: old task kinds", () => {
     proj = join(root, "code", "proj"); harness = join(root, "harness");
     mkdirSync(proj, { recursive: true }); mkdirSync(join(harness, "queue"), { recursive: true });
   });
-  const queue = () => createQueue({ harnessDir: harness, roots: [join(root, "code")], opencode: "http://127.0.0.1:1", authHeader: () => "",
+  const queue = () => createQueue({ harnessDir: harness, dataDir: harness, roots: [join(root, "code")], opencode: "http://127.0.0.1:1", authHeader: () => "",
     sessions: async () => [], isBusy: () => false, slotBusy: () => false, timer: false });
   const seed = (tasks: Partial<Task>[]) => writeFileSync(join(harness, "queue", "queue.json"), JSON.stringify({ paused: false, loaded: null, modelJob: null,
     tasks: tasks.map((t, i) => ({ id: `t${i}`, dir: proj, title: "x", text: "x", priority: "normal", state: "queued", created: i, updated: i, ...t })) }));

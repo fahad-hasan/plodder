@@ -144,7 +144,9 @@ try {
             }
             $json
         }
-        $oldRoot = Root $today.worker.system; $newRoot = Root $agents.'harness-worker'.system
+        # The reviewer's prompt names no folder, so it is never a filled-in copy under the generated folder (Task 2 of
+        # plan 2026-12-19-plodder-takeover-plan); its folder is the opencode folder on each side.
+        $oldRoot = Root $today.reviewer.system; $newRoot = Root $agents.'harness-reviewer'.system
         $oldTemp = if ([string]($today.judge.permissions | Where-Object { $_.resource -like '*\judge' } | Select-Object -First 1).resource -match '^(.+)\\judge$') { $Matches[1] } else { $null }
         Check 'fixture roots found' ([bool]($oldRoot -and $newRoot -and $oldTemp))
         foreach ($pair in @(@('worker', 'harness-worker'), @('reviewer', 'harness-reviewer'), @('reviewer-quick', 'harness-reviewer-quick'), @('judge', 'harness-judge'))) {

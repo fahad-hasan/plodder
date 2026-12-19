@@ -1,10 +1,11 @@
-# Writes the cloud providers and models of D:\Code\_harness\cloud-models.json into OpenCode's opencode.json
+# Writes the cloud providers and models of cloud-models.json (repo root) into OpenCode's opencode.json
 # (plan 2026-12-11-cloud-planner-openrouter). Only providers listed there are touched; start_llm_remote.ps1 owns the
 # local "unsloth" and "strata" providers and apply-config.ps1 the agents, so the three coexist. A provider whose key
 # file is empty or missing is removed from opencode.json (placeholder). Keys are referenced by file, never copied.
 # -Target: another opencode.json (dry run). Never run while a build is running: OpenCode applies changes live.
-param([string]$Target = "$env:USERPROFILE\.config\opencode\opencode.json", [string]$Models = 'D:\Code\_harness\cloud-models.json')
+param([string]$Target = "$env:USERPROFILE\.config\opencode\opencode.json", [string]$Models = (Join-Path (Split-Path $PSScriptRoot -Parent) 'cloud-models.json'))
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '..\stack\Paths.ps1')
 $cm = Get-Content $Models -Raw | ConvertFrom-Json
 $oc = Get-Content $Target -Raw | ConvertFrom-Json
 function Set-Prop($o, $n, $v) { if ($o.PSObject.Properties[$n]) { $o.$n = $v } else { $o | Add-Member -NotePropertyName $n -NotePropertyValue $v } }
@@ -19,12 +20,14 @@ $perM = { param($v) if ($null -eq $v -or "$v" -eq '') { $null } else { [math]::R
 
 foreach ($pp in $cm.providers.PSObject.Properties) {
   $pid_ = $pp.Name; $p = $pp.Value
-  $key = if (Test-Path $p.keyFile) { (Get-Content $p.keyFile -Raw) } else { '' }
+  # keyFile: a file name in the secrets folder (stack.json secretsDir, default data\secrets), or a full path.
+  $kf = if ([IO.Path]::IsPathRooted($p.keyFile)) { $p.keyFile } else { Join-Path (Get-PlodderSecrets) $p.keyFile }
+  $key = if (Test-Path $kf) { (Get-Content $kf -Raw) } else { '' }
   if (-not "$key".Trim()) {
     if ($oc.provider.PSObject.Properties[$pid_]) { $oc.provider.PSObject.Properties.Remove($pid_) }
-    "$($pid_): no key in $($p.keyFile); left out"; continue
+    "$($pid_): no key in $kf; left out"; continue
   }
-  $opts = [ordered]@{ apiKey = "{file:$($p.keyFile)}" }
+  $opts = [ordered]@{ apiKey = "{file:$($kf -replace '\\', '/')}" }
   if ($p.baseURL) { $opts.baseURL = $p.baseURL }
   $block = [ordered]@{ name = $p.name; options = [pscustomobject]$opts; models = [ordered]@{} }
   if (-not $p.native) { $block.npm = '@ai-sdk/openai-compatible' }   # native: OpenCode's own client for that provider id

@@ -3,7 +3,7 @@
 // dashboard web process"). It owns queue\queue.json, watches OpenCode and the llama-server slots itself, starts jobs
 // through the scheduled task PlodderQueueJob as before, and listens on 127.0.0.1 only. The dashboard checks who may
 // change the queue (the PC's Tailscale owner or this PC) and forwards to it.
-// Run: bun run D:\Code\_harness\dashboard\queued.ts   (task PlodderQueue starts it at logon, start-queue.ps1)
+// Run: bun run dashboard\queued.ts from the Plodder repo   (task PlodderQueue starts it at logon, start-queue.ps1)
 // Config: dashboard.json next to this file, the same file the dashboard reads; "queuePort" (default 4099; 4098 is the search service).
 
 import { existsSync, readFileSync } from "node:fs";
@@ -11,11 +11,12 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { createResolver } from "./modelserver";
 import { createQueue } from "./queue";
+import { dataDir, repoRoot } from "../stack/paths";
 
 const here = import.meta.dir;
 const cfgFile = join(here, "dashboard.json");
 const cfg = { roots: ["D:/Code"], opencode: "http://127.0.0.1:4096", modelServer: "http://127.0.0.1:8888", queuePort: 4099,
-  keyDir: join(homedir(), ".unsloth", "studio", "auth"), stackJson: "D:/Code/_utils/llm-stack.json", ...(existsSync(cfgFile) ? JSON.parse(readFileSync(cfgFile, "utf8")) : {}) };
+  keyDir: join(homedir(), ".unsloth", "studio", "auth"), stackJson: join(repoRoot(), "stack", "llm-stack.json"), ...(existsSync(cfgFile) ? JSON.parse(readFileSync(cfgFile, "utf8")) : {}) };
 
 let auth = "";
 function authHeader(): string {
@@ -85,7 +86,7 @@ export const handler = (queue: Queue) => async (req: Request): Promise<Response>
 if (import.meta.main) {
   setInterval(sampleSlots, 2000);
   sampleSlots();
-  const queue = createQueue({ harnessDir: join(here, ".."), roots: cfg.roots, opencode: cfg.opencode, authHeader, sessions, isBusy, slotBusy: () => slotBusy });
+  const queue = createQueue({ harnessDir: repoRoot(), dataDir: dataDir(), roots: cfg.roots, opencode: cfg.opencode, authHeader, sessions, isBusy, slotBusy: () => slotBusy });
   Bun.serve({ hostname: "127.0.0.1", port: cfg.queuePort, fetch: handler(queue) });
   console.log(`${new Date().toISOString()} queue service on 127.0.0.1:${cfg.queuePort}`);
 }

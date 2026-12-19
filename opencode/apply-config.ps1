@@ -14,7 +14,8 @@
 #   - harness v3: the "harness" MCP server (orchestrator\src\toolserver.ts, run by the Bun inside opencode.exe) with
 #     codemode off, so its tools are offered as harness_<tool>; the planner may call harness_verify_plan and the worker
 #     the other harness tools; every other agent denies them (their rules start with a deny-all)
-# Prompts stay in D:\Code\_harness\opencode and are referenced with {file:...}. A prompt with the web part
+# Prompts stay in opencode\ and are referenced with {file:...}; one that says {{PLODDER}} (the repo folder) is written
+# filled in under opencode\generated, since OpenCode reads {file:} as is. A prompt with the web part
 # (agents\parts\web.md, local planner and research) is written whole to opencode\generated\<id>.md: run this script
 # again after editing either file.
 # start_llm_remote.ps1 owns the provider/model keys and leaves everything else alone, so the two coexist.
@@ -27,7 +28,7 @@ param([string]$OpencodeJson = (Join-Path $env:USERPROFILE '.config\opencode\open
       [string]$Roles = (Join-Path (Split-Path $PSScriptRoot -Parent) 'roles.json'),
       [string]$Registry = (Join-Path $PSScriptRoot 'agents.json'),
       [string]$OpencodeExe = (Join-Path $env:USERPROFILE '.local\bin\opencode.exe'),
-      [string]$PointerFile = (Join-Path (Split-Path $PSScriptRoot -Parent) 'state\current-run.json'),
+      [string]$PointerFile,
       [string]$InFile,
       [string]$OutFile)
 $ErrorActionPreference = 'Stop'
@@ -35,6 +36,9 @@ $ErrorActionPreference = 'Stop'
 # unknown arguments by hand: an unknown -OutFile-like switch must never fall through to writing the live config.
 if ($args.Count) { throw "unknown arguments: $($args -join ' ')" }
 $Here = $PSScriptRoot -replace '\\', '/'
+. (Join-Path $PSScriptRoot '..\stack\Paths.ps1')
+$Root = Split-Path $PSScriptRoot -Parent
+if (-not $PointerFile) { $PointerFile = Join-Path (Get-PlodderData) 'state\current-run.json' }
 if ($InFile -and -not $OutFile) { throw '-InFile needs -OutFile (this script never writes a copy over the live config)' }
 # Test mode (-InFile or -OutFile given) never writes a live config: an empty -OutFile would fall through to the live
 # write, and an -OutFile naming the live file would skip its backup. Full paths, case-insensitive; both the default
@@ -73,6 +77,16 @@ function Perms([string[]]$tools, [string[]]$extras) {
     foreach ($k in $ExtraRules.Keys) { if ($extras -contains $k) { $p += $ExtraRules[$k] } }
     , $p
 }
+function Read-Text($path) { [IO.File]::ReadAllText($path) }   # UTF-8, whatever the console code page
+$prompts = [ordered]@{}   # generated prompt file name -> text
+# A prompt file's {file:} reference: the file itself, or, when it says {{PLODDER}}, a copy with the repo folder filled
+# in, written under the generated folder at the same relative path (plan 2026-12-19-plodder-takeover-plan, Task 2).
+function SystemRef([string]$rel) {
+    $text = Read-Text (Join-Path $PSScriptRoot $rel)
+    if (-not $text.Contains('{{PLODDER}}')) { return "{file:$Here/$rel}" }
+    $script:prompts[$rel] = $text.Replace('{{PLODDER}}', $Root)
+    return "{file:$($promptDir -replace '\\', '/')/$rel}"
+}
 function Has($obj, $name) { [bool]($obj -and $obj.PSObject.Properties[$name]) }
 
 # The harness's own agents (plan 2026-12-09-agent-names, renamed by plan 2026-12-12-agent-chains): today's prompts and
@@ -103,7 +117,7 @@ $hiddenAgents = [ordered]@{
         description = 'Harness: builds the plan milestone by milestone in one session, with the harness checks as tools'
         mode        = 'all'
         hidden      = $true
-        system      = "{file:$Here/agents/worker.md}"
+        system      = SystemRef 'agents/worker.md'
         steps       = 60
         permissions = Perms @('shell', 'read', 'edit', 'glob', 'grep', 'list') @('guides')
     }
@@ -113,7 +127,7 @@ $hiddenAgents = [ordered]@{
         description = 'Harness: uses a built product as its user would and reads its code; reports critical and major bugs (read-only). Runs at the end of each build.'
         mode        = 'all'
         hidden      = $true
-        system      = "{file:$Here/agents/judge.md}"
+        system      = SystemRef 'agents/judge.md'
         permissions = Perms @('read', 'glob', 'grep', 'list', 'shell') @('judge-temp', 'guides', 'no-vendor')
     }
 }
@@ -123,7 +137,6 @@ $oc = $before | ConvertFrom-Json
 function Set-Prop($obj, $name, $value) {
     if ($obj.PSObject.Properties[$name]) { $obj.$name = $value } else { $obj | Add-Member -NotePropertyName $name -NotePropertyValue $value }
 }
-function Read-Text($path) { [IO.File]::ReadAllText($path) }   # UTF-8, whatever the console code page
 
 # The generated agents (agents.json): one per (agent, model) pair. A model's entry may override the agent's id, prompt,
 # steps, tools or extras. Web tools and the web part of the prompt go to local models only; a cloud model is refused
@@ -137,7 +150,6 @@ $batchPart = Join-Path $PSScriptRoot 'agents\parts\batch.md'
 # (plan 2026-12-17-review-report-tool).
 $reportPart = Join-Path $PSScriptRoot 'agents\parts\report.md'
 $agents = [ordered]@{}
-$prompts = [ordered]@{}   # generated prompt file name -> text
 foreach ($a in $reg.agents) {
     foreach ($mp in $a.models.PSObject.Properties) {
         $mk = $mp.Name; $o = $mp.Value; $model = $reg.models.$mk
@@ -159,11 +171,11 @@ foreach ($a in $reg.agents) {
         if (-not (Test-Path $promptPath)) { throw "agents.json: $id`: prompt file $prompt not found" }
         $parts = @(if ($web.Count) { $webPart }) + @(if ($tools -contains 'harness_report') { $reportPart }) + @($batchPart)
         if ($parts.Count) {
-            $text = (Read-Text $promptPath).TrimEnd()
+            $text = (Read-Text $promptPath).Replace('{{PLODDER}}', $Root).TrimEnd()
             foreach ($part in $parts) { $text += "`n`n" + (Read-Text $part) }
             $prompts["$id.md"] = $text
             $system = "{file:$($promptDir -replace '\\', '/')/$id.md}"
-        } else { $system = "{file:$Here/$prompt}" }
+        } else { $system = SystemRef $prompt }
         $e = [ordered]@{ description = "$($a.label) ($($model.label)): $($a.description)"; mode = 'primary'; system = $system }
         if ($null -ne $steps) { $e['steps'] = [int]$steps }
         $e['permissions'] = Perms ($tools + $web) $extras
@@ -285,6 +297,7 @@ if ($prompts.Count) {
     if (-not (Test-Path $promptDir)) { New-Item -ItemType Directory $promptDir | Out-Null }
     foreach ($k in $prompts.Keys) {
         $f = Join-Path $promptDir $k
+        New-Item -ItemType Directory (Split-Path $f) -Force | Out-Null
         if (-not (Test-Path $f) -or (Read-Text $f) -ne $prompts[$k]) { [IO.File]::WriteAllText($f, $prompts[$k], $utf8) }
     }
 }

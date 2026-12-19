@@ -8,8 +8,9 @@
 # Output goes to the job log. Exit 0 when the fix session ran (or there was nothing to fix), 1 on a failure.
 param([Parameter(Mandatory)][string]$Job)
 $ErrorActionPreference = 'Continue'   # not Stop: Windows PowerShell turns a native tool's stderr into errors
-$Harness = 'D:\Code\_harness'
-$Jobs = Join-Path $Harness 'queue\jobs'
+. (Join-Path $PSScriptRoot '..\stack\Paths.ps1')
+$Harness = Get-PlodderRoot
+$Jobs = Join-Path (Get-PlodderData) 'queue\jobs'
 $OC = Join-Path $env:USERPROFILE '.local\bin\opencode.exe'
 $Bun = Join-Path $env:USERPROFILE '.local\bin\bun.cmd'
 $Api = Join-Path $Harness 'dashboard\judge_fix_api.ts'

@@ -1,5 +1,5 @@
 // Plodder task queue: tasks added from the dashboard, started one at a time when the stack has been idle for a minute.
-// State: D:\Code\_harness\queue\queue.json (tasks + pause switch). Jobs run through queue_job.ps1, started by
+// State: data\queue\queue.json (tasks + pause switch). Jobs run through queue_job.ps1, started by
 // the scheduled task PlodderQueueJob (desktop session) so they outlive dashboard restarts; each writes jobs\<id>-<stage>.result.json.
 // A task may name a model from queue\models.json (default: the live coder). The queue loads it before the task (a
 // model job: start_llm_remote.ps1 -ConfigPath ... -Restart) and loads the live coder again once nothing is queued.
@@ -45,7 +45,8 @@ export interface Task {
 export interface ModelChoice { id: string; label: string; config: string | null }
 
 export interface QueueDeps {
-  harnessDir: string;                                   // D:\Code\_harness
+  harnessDir: string;                                   // the Plodder repo (code)
+  dataDir: string;                                      // runtime data (stack/paths.ts dataDir)
   roots: string[];                                      // project roots (D:/Code)
   opencode: string; authHeader: () => string;
   sessions: () => Promise<any[]>; isBusy: (s: any) => boolean;
@@ -56,12 +57,11 @@ export interface QueueDeps {
 
 const IDLE_MS = 60_000, TICK_MS = 5_000;
 const STOPPED = "stopped";   // db.loaded after the operator stopped the stack from Plodder
-const BUN = "C:\\Users\\USER\\.local\\bin\\bun.cmd";
 const AGENTS_FILE = join(import.meta.dir, "..", "opencode", "agents.json");   // the agent registry (keyless)
 const spawnLaunch = () => process.env.PLODDER_QUEUE_LAUNCH === "spawn";
 
 export function createQueue(d: QueueDeps) {
-  const qDir = join(d.harnessDir, "queue"), jobsDir = join(qDir, "jobs"), file = join(qDir, "queue.json");
+  const qDir = join(d.dataDir, "queue"), jobsDir = join(qDir, "jobs"), file = join(qDir, "queue.json");
   mkdirSync(jobsDir, { recursive: true });
   // loaded: the model the queue last loaded (null = the live coder). modelJob: a model load in progress.
   let db: { paused: boolean; tasks: Task[]; loaded: string | null; modelJob: { job: string; pid: number; target: string; started: number; forTask?: string; label?: string; stop?: boolean } | null } = { paused: false, tasks: [], loaded: null, modelJob: null };
@@ -232,7 +232,7 @@ export function createQueue(d: QueueDeps) {
    *  it runs only when a task is about to start. Returns what is going on, or "" when nothing is. */
   function harnessActivity(): string {
     if (spawnLaunch()) return "";   // a dry run off the PC: no scheduled tasks to look at
-    if (existsSync("D:\\Code\\_utils\\logs\\bench-current.txt")) return "a benchmark config is loaded";
+    if (existsSync(join(d.dataDir, "bench", "current.txt"))) return "a benchmark config is loaded";
     const ps = `$t = Get-ScheduledTask -TaskName LocalHarnessRun,HarnessReplay,PlanBench -ErrorAction SilentlyContinue | Where-Object State -eq 'Running' | ForEach-Object TaskName; $p = Get-CimInstance Win32_Process -Filter "Name='bun.exe'" | Where-Object { $_.CommandLine -match 'cli\\.ts' -and $_.CommandLine -notmatch 'queue_job' } | Select-Object -First 1; (@($t) + @($(if ($p) { 'cli.ts process' }))) -join ', '`;
     const out = Bun.spawnSync(["powershell.exe", "-NoProfile", "-Command", ps], { stdout: "pipe" });
     const busy = out.stdout.toString().trim();

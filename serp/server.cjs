@@ -9,17 +9,17 @@ const path = require("path");
 const crypto = require("crypto");
 
 const PORT = Number(process.env.SERP_PORT || 4098);
-const HERE = __dirname;
-const CACHE = path.join(HERE, "cache");
+// Runtime data: PLODDER_DATA (start.ps1 sets it from stack/Paths.ps1), else the repo's data folder.
+const DATA = process.env.PLODDER_DATA || path.join(__dirname, "..", "data");
+const CACHE = path.join(DATA, "serp-cache");
 const GAP_MS = 1100, CACHE_MS = 24 * 3600e3;
 fs.mkdirSync(CACHE, { recursive: true });
 
-// Key: BRAVE_API_KEY from the process environment, else from the harness .env (D:\Code\_harness\.env, readable only
-// by the operator's account). Read on every search, so rotating the key needs no restart.
+// Key: BRAVE_API_KEY from the process environment, else from data\.env (readable only by the operator's account). Read on every search, so rotating the key needs no restart.
 function apiKey() {
   if (process.env.BRAVE_API_KEY) return process.env.BRAVE_API_KEY.trim();
   try {
-    const line = fs.readFileSync(path.join(HERE, "..", ".env"), "utf8").split(/\r?\n/).find((l) => /^\s*BRAVE_API_KEY\s*=/.test(l));
+    const line = fs.readFileSync(path.join(DATA, ".env"), "utf8").split(/\r?\n/).find((l) => /^\s*BRAVE_API_KEY\s*=/.test(l));
     return line ? line.replace(/^\s*BRAVE_API_KEY\s*=\s*/, "").replace(/^["']|["']$/g, "").trim() : "";
   } catch { return ""; }
 }

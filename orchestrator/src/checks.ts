@@ -11,6 +11,8 @@ import { buildCommand, runAcceptance, isGpu, type AcceptanceResult, type Probe }
 import { orderProblems, type Task } from "./graph";
 import { timelineBlock } from "./timeline";
 import { detectTestCommand } from "./repomap";
+import { dataPath } from "../../stack/paths";
+
 
 // ------------------------------------------------------------------ the run pointer (step 2)
 // One run on the PC at a time (one llama slot), so the tool server finds the current run from one file.
@@ -36,9 +38,9 @@ export interface RunPointer {
 }
 
 /** Where the orchestrator writes the pointer and the tool server reads it: HARNESS_POINTER, else
- *  <harness>/state/current-run.json (D:\Code\_harness\state on the PC). */
+ *  data/state/current-run.json under the Plodder repo (stack/paths.ts). */
 export function defaultPointerFile(): string {
-  return process.env.HARNESS_POINTER ?? join(import.meta.dir, "..", "..", "state", "current-run.json");
+  return process.env.HARNESS_POINTER ?? dataPath("state", "current-run.json");
 }
 
 export function readPointer(file: string): RunPointer | null {

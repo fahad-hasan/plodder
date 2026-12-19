@@ -23,7 +23,7 @@ async function sessions(): Promise<any[]> {
     return r.ok ? (((await r.json()) as any).data ?? []) : [];
   } catch { return []; }
 }
-const queue = createQueue({ harnessDir, roots: [root], opencode: oc, authHeader: () => auth, sessions, isBusy, slotBusy: () => false, timer: false });
+const queue = createQueue({ harnessDir, dataDir: process.env.PLODDER_DATA || harnessDir, roots: [root], opencode: oc, authHeader: () => auth, sessions, isBusy, slotBusy: () => false, timer: false });
 const h = handler(queue);
 const mac = (p: string) => p.replace(/\\/g, "/");
 const server = Bun.serve({

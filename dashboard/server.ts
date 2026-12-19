@@ -4,7 +4,7 @@
 // It reads each project's .harness/runs/<id>/{state.json,events.jsonl} and asks the opencode service which
 // harness sessions are working right now. The only thing it writes is names.json next to this file: display names
 // for projects (rename in the page). Project folders and run files are never touched.
-// Run: bun run D:\Code\_harness\dashboard\server.ts   (task HarnessDashboard starts it at logon)
+// Run: bun run dashboard\server.ts from the Plodder repo   (task HarnessDashboard starts it at logon)
 // Config (optional): dashboard.json next to this file: { "port": 4097, "roots": ["D:/Code"], "opencode": "http://127.0.0.1:4096" }
 
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
@@ -21,16 +21,18 @@ import { sshUserFor } from "./sshlink";
 import { DownWatch, taskNotes, type Note, type TaskSnap } from "./notify";
 import { newVapidKeys, sendPush, validSub, type PushSub, type VapidKeys } from "./webpush";
 
+import { dataPath, repoRoot, secretsDir } from "../stack/paths";
+
 const here = import.meta.dir;
 const startedAt = Date.now();
 const cfgFile = join(here, "dashboard.json");
 const cfg = { port: 4097, roots: ["D:/Code"], opencode: "http://127.0.0.1:4096", modelServer: "http://127.0.0.1:8888",
-  keyDir: join(homedir(), ".unsloth", "studio", "auth"), serverLog: "D:/Code/_utils/logs/llamacpp.err.log", stackJson: "D:/Code/_utils/llm-stack.json",
-  opencodeJson: join(homedir(), ".config", "opencode", "opencode.json"), openrouterKey: "D:/Code/_harness/secrets/openrouter.key",
+  keyDir: join(homedir(), ".unsloth", "studio", "auth"), serverLog: dataPath("logs", "llamacpp.err.log"), stackJson: join(repoRoot(), "stack", "llm-stack.json"),
+  opencodeJson: join(homedir(), ".config", "opencode", "opencode.json"), openrouterKey: join(secretsDir(), "openrouter.key"),
   vramTotal: 16 * 1024 ** 3, historyHours: 6, queuePort: 4099, ...(existsSync(cfgFile) ? JSON.parse(readFileSync(cfgFile, "utf8")) : {}) };
 
-// Project servers' state and logs live next to the harness (D:\\Code\\_harness\\servers), so they outlive a dashboard restart.
-const serverRunner = new Runner(process.env.PLODDER_SERVERS_DIR || join(dirname(here), "servers"), realOps());
+// Project servers' state and logs live in data\\servers, so they outlive a dashboard restart.
+const serverRunner = new Runner(process.env.PLODDER_SERVERS_DIR || dataPath("servers"), realOps());
 
 function readJson(p: string): any { try { return JSON.parse(readFileSync(p, "utf8")); } catch { return null; } }
 const normPath = (s: any) => String(s ?? "").replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
@@ -50,7 +52,7 @@ function projects(): { name: string; dir: string }[] {
 }
 
 // ---- display names (names.json: { "<folder name>": "<display name>" }) ----
-const namesFile = join(here, "names.json");
+const namesFile = dataPath("dashboard", "names.json");
 const names = (): Record<string, string> => readJson(namesFile) ?? {};
 
 /** Sets or clears (empty name) a project's display name. */
@@ -157,7 +159,7 @@ async function allSessions(): Promise<any[]> {
 }
 /** One session's numbers, kept on disk by id and last-update time so a restart does not recount them. */
 interface SessSum { updated: number; stats: ReturnType<typeof agg>; models: string[]; cloud: number }
-const sumFile = join(here, "cache", "session-sums.json");
+const sumFile = dataPath("dashboard", "cache", "session-sums.json");
 const sums: Record<string, SessSum> = (() => { try { return JSON.parse(readFileSync(sumFile, "utf8")); } catch { return {}; } })();
 let sumsDirty = false, counting = false;
 const sumQueue = new Map<string, any>();
@@ -183,7 +185,7 @@ async function countSums() {
           if (!kept && !isBusy(s) && (s.time?.updated ?? 0) < Date.now() - 7 * 86400_000) stepCache.delete(s.id);
         } catch { /* opencode busy or down: counted on a later request */ }
       }));
-      if (sumsDirty) { mkdirSync(join(here, "cache"), { recursive: true }); writeFileSync(sumFile, JSON.stringify(sums)); sumsDirty = false; }
+      if (sumsDirty) { mkdirSync(dirname(sumFile), { recursive: true }); writeFileSync(sumFile, JSON.stringify(sums)); sumsDirty = false; }
     }
   } finally { counting = false; }
 }
@@ -568,7 +570,7 @@ function serverSpeeds(from: number) {
 
 // ---- stack history: one sample every ~5 s (system counters from sysmon.ps1 + model slot state), kept 6 h on disk ----
 interface Sample { t: number; vram?: number; shared?: number; cpu?: number; ramUsed?: number; ramTotal?: number; llamaCpu?: number | null; llamaUp?: number; llamaMem?: number; modelUp: boolean; ocUp: boolean; proc: boolean; ctx: number; nCtx: number }
-const historyFile = join(here, "history.jsonl");
+const historyFile = dataPath("dashboard", "history.jsonl");
 let history: Sample[] = [];
 try {
   const cut = Date.now() - HISTORY_MS;
@@ -1255,7 +1257,7 @@ Bun.serve({
 
 // ---- notifications (plan 2026-12-14-plodder-notifications) ----
 // Keys and devices live in the harness state folder (not secrets: the key signs pushes and logs in nowhere).
-const pushFile = (cfg as any).pushFile || join(here, "..", "state", "push.json");
+const pushFile = (cfg as any).pushFile || dataPath("state", "push.json");
 let pushCache: { keys: VapidKeys; subs: PushSub[] } | null = null;
 function pushData() {
   if (pushCache) return pushCache;

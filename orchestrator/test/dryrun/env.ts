@@ -88,6 +88,7 @@ export async function startDryRun(o: { dashboard?: boolean; failAt?: "queue"; qu
     chmodSync(join(bin, "tailscale"), 0o755);
     symlinkSync(join(REPO, "orchestrator"), join(harness, "orchestrator"));
     symlinkSync(join(REPO, "opencode"), join(harness, "opencode"));
+    symlinkSync(join(REPO, "stack"), join(harness, "stack"));
 
     const oc = (fake = startFakeOC({ password }));
     const env: Record<string, string> = {};
@@ -98,6 +99,8 @@ export async function startDryRun(o: { dashboard?: boolean; failAt?: "queue"; qu
       HARNESS_EFFORT_FILE: join(tmp, "local-effort.json"),
       // Project servers: never touch the Mac's own Tailscale Serve in a dry run (plan 2026-12-16-plodder-servers).
       PLODDER_SERVE: "off",
+      // Runtime data (stack/paths.ts): the fake harness folder, never the repo's data/ (plan 2026-12-19-plodder-takeover-plan).
+      PLODDER_DATA: harness,
       // Share publicly: a stand-in for cloudflared that prints a quick-tunnel link and stays up, so no dry run opens a
       // real public tunnel.
       PLODDER_TUNNEL_CMD: `node -e "console.error('INF |  https://dry-run-demo.trycloudflare.com  | to {url}'); setInterval(() => {}, 1e6)"`,
