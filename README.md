@@ -1,0 +1,161 @@
+# Plodder on this PC
+
+Plodder runs coding jobs on a local model. On this PC it is four things, all started from this folder,
+`D:\Code\plodder`:
+
+| Part | What it is | Where |
+|---|---|---|
+| The model | Strata serving one model at a time on port 8890 | files in `D:\Models` |
+| OpenCode | the coding agents, on port 4096 (and the tailnet, if `tailscaleServe` is on) | config written from `stack.json` |
+| The dashboard and queue | the web page on port 4097: Now, Projects, Queue, Stats | `dashboard\` |
+| Web search | the agents' search service on port 4098 | `serp\` |
+
+Everything you tune is in one file, `stack.json`. Everything that changes while it runs (queue, logs, results,
+secrets, speed checks) is in `data\`, which git ignores.
+
+## The tray and the dashboard
+
+The Plodder icon in the tray starts at logon (scheduled task `Plodder`). Its menu:
+
+- the models, the running one marked `(active)`; **Activate** another makes it the default and loads it
+- **Restart model**, **Stop stack**, **Start everything** (whatever is down of: model, OpenCode, web search, dashboard)
+- **Open dashboard**, **Edit settings (stack.json)**, **Open README**, **Open logs**
+- **Speed check** (below)
+
+Double-click the icon to open the dashboard. Plodder also has a Start menu and a desktop shortcut.
+
+## Change a setting
+
+1. **Edit settings (stack.json)** in the tray. Every key is explained in the file's `_notes`. The usual ones are a
+   model's `name` (the label shown everywhere), `effort` (`low`, `high`, `xhigh`), `context`, `drafter`, and the
+   per-agent `agents` entries.
+2. Save, then **Restart model** in the tray. From a terminal:
+   `powershell -File D:\Code\plodder\stack\stack.ps1 -Action Restart`
+
+A mistake (a misspelt key, a bad value) changes nothing. The tray and the dashboard show one line per problem
+(`stack.json has a problem: Edit settings`), and the running model keeps going. To check the file without
+restarting anything: `powershell -File D:\Code\plodder\stack\stack.ps1 -Action List`
+
+Other `stack.ps1` actions: `-Action Status`, `-Action Stop`, `-Action Start -Model <id>` (ids are in `stack.json`).
+
+Restart the model only while the queue is idle. Pause the queue on the dashboard first.
+
+## Undo a setting
+
+Each Start or Restart that finds `stack.json` changed commits it in git, with a message that names the changed keys.
+This needs a git identity in this folder. One isn't set yet, so set it once:
+
+```
+git -C D:\Code\plodder config user.name "<your name>"
+git -C D:\Code\plodder config user.email "<your email>"
+```
+
+Then, to go back:
+
+```
+git -C D:\Code\plodder log --oneline -- stack.json
+git -C D:\Code\plodder checkout <commit> -- stack.json
+```
+
+and **Restart model**.
+
+## The model files
+
+```
+D:\Models\
+  Qwen4_ThinkingCap_Q6_K\       the Q6_K's GGUF parts; strata-names\ holds the same files under Strata's names
+  Qwen4_ThinkingCap_IQ3_XXS\    the IQ3_XXS; strata-names\ part 2 is the engram file under Strata's name
+  Qwen4_Engram_Q8_0\            the engram table both models load
+  Qwen4_Vision_F16\             mmproj (image input)
+  Qwen4_MTP\                    MTP draft files from the Q5 era
+  _strata\                      Strata's data folder: packs, prepared trunks, expert profiles, the DFlash2 drafter
+  _cache\                       download caches; safe to empty
+  _unused\                      files no model uses; delete when you like
+```
+
+Each folder has a `MODEL.md` that lists its files and what uses them. Several large files have two names (hard links),
+so they take their space once. Windows Defender skips `D:\Models` (a path exclusion), so model reads aren't
+scanned.
+
+The move from `D:\LLM Models` (2026-12-20) is recorded in `data\models-moves.json`.
+`powershell -File D:\Code\plodder\stack\models.ps1 -Undo` puts every file, every rewritten setting and the
+Defender exclusion back. Stop the model first.
+
+## Add a model
+
+Stop the model first (**Stop stack**). Strata's command is:
+
+```
+$strata = (Get-ChildItem "$env:LOCALAPPDATA\Strata\terminal\*\bin\strata.cmd" | Select-Object -Last 1).FullName
+```
+
+1. Download into `D:\Models`:
+   `powershell -File D:\Code\plodder\stack\download_model.ps1 -Repo <org/repo> -Variant <quant>`.
+   The files land in `D:\Models\<repo name>`; rename the folder to say what the model is
+   (`Qwen4_<Name>_<Quant>`). `download_model.ps1 -Status` shows progress. Once a model has an entry with a
+   `folder`, `-Model <id>` downloads straight into that folder.
+2. See what Strata makes of it (changes nothing): `& $strata scan D:\Models\<folder>`
+3. Let Strata prepare it and write its launch file, the way the IQ3 was added on 2026-12-19. `--model` names the
+   layout Strata knows that the files match (`& $strata launch --help` lists them; the IQ3 is `GSQ-RCO-IQ3_XXS`).
+   Add `--plan` first to see what it would do without changing anything:
+   `& $strata launch --model <layout> --model-path D:\Models\<folder> --custom-label <name> --data-dir D:\Models\_strata --context 256k --drafting dflash2 --effort high --tune skip --port 8890`
+   If Strata wants its own file names, make hard links under those names in a `strata-names\` folder (the IQ3
+   folder does this) and give that folder as `--model-path`. `--vision off` skips the 0.9 GB picture reader.
+4. Add an entry to `models` in `stack.json`. Copy an existing one, set `id`, `name` and `folder`, and set
+   `strataBase` to `launch-<launch file name>` (the files are in `%LOCALAPPDATA%\Strata\launch`).
+5. **Activate** it in the tray, then run a Speed check.
+
+`& $strata models list` shows the models Strata knows and whether their files are present.
+
+## Logs
+
+**Open logs** in the tray opens `D:\Code\plodder\data\logs`:
+
+| File | What writes it |
+|---|---|
+| `llm-stack.log` | every Start, Restart and Stop of the model, OpenCode and Tailscale serve |
+| `tray-last-action.log` | the tray's last action, in full |
+| `dashboard.log`, `queue.log`, `serp.log` | the dashboard, the queue runner, web search |
+| `download.log` | `download_model.ps1` |
+
+Strata's own engine log for a model: `%LOCALAPPDATA%\Strata\launch\<launch file name>.engine.log`.
+
+## Speed check
+
+**Speed check** in the tray, or:
+
+```
+powershell -File D:\Code\plodder\bench\run.ps1 -Suite speed -Label <name>
+```
+
+It measures the default model on its port (run it only when no queue job is working) and prints `pp8k <n> tg_edit <n>` (prompt and generation tokens per second). Results
+go in `data\bench\`. What to expect (2026-12-20, after the model move):
+
+| Model | pp8k | pp24k | tg_edit |
+|---|---|---|---|
+| Qwen4 TC IQ3_XXS | about 1500 | about 1530 | about 215 |
+| Qwen4 TC Q6_K | about 870-920 | about 1080-1160 | about 125-140 |
+
+The first run after a model starts is slower, and the Q6 varies more from run to run (it reads much of itself from
+the SSD). `-Suite full` also runs the quality suite and takes much longer.
+
+## Roll back to the old folders
+
+Until `D:\Code\_harness` and `D:\Code\_utils` are deleted, one command puts everything back the way it was before
+2026-12-19: the scheduled tasks, the old tray, the old OpenCode config and the queue. Pause the queue first.
+
+```
+powershell -File D:\Code\plodder\stack\cutover.ps1 -To old
+```
+
+`-To repo` moves everything here again. Both take about a minute and print what they changed.
+
+## How changes arrive
+
+The assistant works on the Mac. It sends its commits to this folder as a git bundle, fast-forwards the branch
+(`git merge --ff-only`), and restarts only what changed, with the queue idle. If you change a file here, commit it.
+An uncommitted change to a file the assistant also changed stops the fast-forward, and nothing is overwritten.
+`git -C D:\Code\plodder log` shows what arrived and when.
+
+---
+Checked on the PC against commit b92e1d9, 2026-12-20.
