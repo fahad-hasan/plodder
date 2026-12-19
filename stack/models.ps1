@@ -171,7 +171,14 @@ if ($Apply) {
         $rec.files += [ordered]@{ path = $f.FullName; copy = $copy; inTree = $true }; & $save
         "rewrote $($f.FullName)"
     }
-    # 4. MODEL.md in each top folder: what it is, what uses it, its files.
+    # 4. A Defender exclusion for the old folder follows the files (operator 2026-12-20: without it the Q6, which reads
+    #    much from the SSD, lost 15-25 % to scanning).
+    if ($Real -and @((Get-MpPreference).ExclusionPath) -contains $Source) {
+        Add-MpPreference -ExclusionPath $Target; Remove-MpPreference -ExclusionPath $Source
+        $rec.defender = $true; & $save
+        "Defender: exclusion moved from $Source to $Target"
+    }
+    # 5. MODEL.md in each top folder: what it is, what uses it, its files.
     foreach ($d in Get-ChildItem -LiteralPath $Target -Directory) {
         $files = @(Get-ChildItem -LiteralPath $d.FullName -Recurse -File -Force | Where-Object { $_.Length -gt 1MB } | ForEach-Object { "| ``$($_.FullName.Substring($d.FullName.Length + 1))`` | $([math]::Round($_.Length / 1MB)) MB |" })
         $md = @("# $($d.Name)", '', $(if ($Uses.Contains($d.Name)) { $Uses[$d.Name] } else { '' }), '', "Moved here from $Source by stack\models.ps1 on $(Get-Date -Format 'yyyy-MM-dd'); undo with models.ps1 -Undo.", '', '| file | size |', '|---|---|') + $files
@@ -195,6 +202,7 @@ if ($Undo) {
         "moved back $($m.to)"
     }
     foreach ($f in @($rec.files) | Where-Object { -not $_.inTree }) { if (Test-Path -LiteralPath $f.copy) { Copy-Item -LiteralPath $f.copy $f.path -Force; "restored $($f.path)" } }
+    if ($rec.defender) { Add-MpPreference -ExclusionPath $rec.source; Remove-MpPreference -ExclusionPath $rec.target; "Defender: exclusion back on $($rec.source)" }
     Get-ChildItem -LiteralPath $rec.target -Recurse -Directory -Force -ErrorAction SilentlyContinue | Sort-Object { $_.FullName.Length } -Descending |
         Where-Object { -not (Get-ChildItem -LiteralPath $_.FullName -Force) } | ForEach-Object { Remove-Item -LiteralPath $_.FullName }
     Move-Item $Record ("$Record.undone-{0:yyyyMMdd-HHmmss}" -f (Get-Date))
