@@ -588,13 +588,13 @@
   #shotview > img { flex: 0 1 auto; min-height: 0; max-width: 100%; max-height: calc(100vh - 170px); object-fit: contain; border-radius: 6px; cursor: zoom-in; touch-action: pan-y pinch-zoom; }
   #shotview.zoomed { justify-content: flex-start; align-items: flex-start; overflow: auto; }
   #shotview.zoomed > img { max-width: none; max-height: none; cursor: zoom-out; }
-  #shotview.zoomed .bar, #shotview.zoomed .shotstrip { position: sticky; left: 0; }
+  #shotview.zoomed .shotbar, #shotview.zoomed .shotstrip { position: sticky; left: 0; }
   .shotstrip { display: flex; gap: 6px; overflow-x: auto; max-width: 100%; padding: 2px; scrollbar-width: thin; }
   .shotstrip button { flex: none; padding: 0; border: 2px solid transparent; border-radius: 5px; background: none; cursor: pointer; }
   .shotstrip button.on { border-color: #f5c84c; }
   .shotstrip img { display: block; height: 52px; width: auto; border-radius: 3px; }
-  #shotview > .bar, #shotview > .shotstrip { flex: none; }   /* on a short screen the picture gives way, not these */
-  #shotview .bar { display: flex; flex-wrap: wrap; justify-content: center; min-height: 32px; gap: 8px; align-items: center; color: #eee; font-size: 13px; max-width: 100%; overflow-wrap: anywhere; }
+  #shotview > .shotbar, #shotview > .shotstrip { flex: none; }   /* on a short screen the picture gives way, not these */
+  #shotview .shotbar { display: flex; flex-wrap: wrap; justify-content: center; min-height: 32px; gap: 8px; align-items: center; color: #eee; font-size: 13px; max-width: 100%; overflow-wrap: anywhere; }
   .cmsgs li { border-top: 1px solid var(--line); padding: 6px 0; overflow-wrap: anywhere; }
   .cmsgs li .small { white-space: pre-wrap; }
   .cmsgbox { margin-top: 8px; }
@@ -2321,7 +2321,7 @@ function drawShotView() {
   // The original at full resolution; a tap zooms to its real size and back. Swipe or the strip to move.
   v.classList.toggle("zoomed", !!shotView.zoom);
   v.innerHTML = `<img alt="${esc(x.path)}" src="${shotSrc(g.dir, x)}" data-shotzoom title="${shotView.zoom ? "Fit to screen" : "Real size"}">`
-    + `<div class="bar"><button type="button" class="btn" data-shotnav="-1" ${shotView.i <= 0 ? "disabled" : ""}>\u2039 Newer</button><span>${esc(x.path)} · ${clock(x.mtime)} · ${shotView.i + 1} of ${c.images.length}</span><button type="button" class="btn" data-shotnav="1" ${shotView.i >= c.images.length - 1 ? "disabled" : ""}>Older \u203a</button><button type="button" class="btn" data-shotclose>Close</button></div>`
+    + `<div class="shotbar"><button type="button" class="btn" data-shotnav="-1" ${shotView.i <= 0 ? "disabled" : ""}>\u2039 Newer</button><span>${esc(x.path)} · ${clock(x.mtime)} · ${shotView.i + 1} of ${c.images.length}</span><button type="button" class="btn" data-shotnav="1" ${shotView.i >= c.images.length - 1 ? "disabled" : ""}>Older \u203a</button><button type="button" class="btn" data-shotclose>Close</button></div>`
     + `<div class="shotstrip">${c.images.map((y, i) => `<button type="button" data-shotgo="${i}" class="${i === shotView.i ? "on" : ""}" aria-label="${esc(y.path)}"><img loading="lazy" alt="" src="${shotThumb(g.dir, y)}"></button>`).join("")}</div>`;
   v.hidden = false;
   v.querySelector(".shotstrip .on")?.scrollIntoView({ block: "nearest", inline: "center" });

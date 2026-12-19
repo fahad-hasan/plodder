@@ -243,9 +243,12 @@ function startEnv() {
     // On a phone the picture gives way, not the buttons: the bar keeps its height and sits below the picture.
     const vp = p.viewportSize(); await p.setViewportSize({ width: 430, height: 760 }); await p.waitForTimeout(200);
     const box = async (s) => await p.locator(s).boundingBox();
-    const [ib, bb, sb] = [await box('#shotview > img'), await box('#shotview .bar'), await box('#shotview .shotstrip')];
+    const [ib, bb, sb] = [await box('#shotview > img'), await box('#shotview .shotbar'), await box('#shotview .shotstrip')];
     expect('gallery viewer on a phone: the bar keeps its height', String(bb.height >= 28), 'true');
     expect('gallery viewer on a phone: picture, bar and strip do not overlap', String(ib.y + ib.height <= bb.y + 1 && bb.y + bb.height <= sb.y + 1 && sb.y + sb.height <= 760), 'true');
+    const tappable = (s) => p.evaluate((s) => { const el = document.querySelector(s), r = el.getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest(s) === el; }, s);
+    expect('gallery viewer on a phone: Close can be tapped', String(await tappable('#shotview [data-shotclose]')), 'true');
+    expect('gallery viewer on a phone: Older can be tapped', String(await tappable('#shotview [data-shotnav="1"]')), 'true');
     await p.setViewportSize(vp); await p.waitForTimeout(200);
     await p.locator('#shotview > img').click(); await p.waitForTimeout(200);
     expect('gallery viewer: a tap zooms to real size', String(await p.locator('#shotview.zoomed').count()), '1');
