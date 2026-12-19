@@ -585,6 +585,7 @@
   .shot span { display: block; padding: 3px 6px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #shotview { position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,.95); display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 12px; gap: 8px; }
   #shotview[hidden] { display: none; }
+  .spane[hidden] { display: none; }
   #shotview > img { flex: 0 1 auto; min-height: 0; max-width: 100%; max-height: calc(100vh - 170px); object-fit: contain; border-radius: 6px; cursor: zoom-in; touch-action: pan-y pinch-zoom; }
   #shotview.zoomed { justify-content: flex-start; align-items: flex-start; overflow: auto; }
   #shotview.zoomed > img { max-width: none; max-height: none; cursor: zoom-out; }
@@ -1320,11 +1321,21 @@ function promptsHtml(p) {
   if (!p) return "";
   const n = p.prompts?.length ?? 0;
   return `<section><h2>Prompts${n ? ` (${n})` : ""}</h2><div class="card prompts">
-    ${(p.prompts ?? []).map((m, i) => `<details data-key="pr-${esc(p.id)}-${i}" ${i === 0 && n === 1 ? "open" : ""}><summary><b>${i === 0 ? "First prompt" : `Prompt ${i + 1}`}</b> <span class="small muted">${clock(m.at)} · ${kt(m.chars)} characters</span> <span class="small muted clamp1">${esc(m.text.slice(0, 90).replace(/\s+/g, " "))}</span></summary><pre>${esc(m.text)}</pre></details>`).join("") || '<p class="empty">No prompts found.</p>'}
+    ${(p.prompts ?? []).map((m, i) => `<details data-key="pr-${esc(p.id)}-${i}"><summary><b>${i === 0 ? "First prompt" : `Prompt ${i + 1}`}</b> <span class="small muted">${clock(m.at)} · ${kt(m.chars)} characters</span> <span class="small muted clamp1">${esc(m.text.slice(0, 90).replace(/\s+/g, " "))}</span></summary><pre>${esc(m.text)}</pre></details>`).join("") || '<p class="empty">No prompts found.</p>'}
     ${p.system ? `<details data-key="sys-${esc(p.id)}"><summary><b>Agent instructions</b> <span class="small muted">${esc(p.agent)} · ${kt(p.system.length)} characters, sent before every prompt</span></summary><pre>${esc(p.system)}</pre></details>` : ""}
   </div></section>`;
 }
 const sessionNumbers = (st) => `<div class="card"><div class="kv" style="margin-top:0"><span><b>${st.steps ?? 0}</b> steps</span><span><b>${tps(st.genTps ?? 0)}</b> generation</span><span><b>${pct(st.thinking ?? 0)}</b> of output is thinking</span><span>prompt cache <b>${pct(st.cacheRate ?? 0)}</b></span><span>prompt reading <b>${dur(st.promptMs ?? 0)}</b></span><span>context peak <b>${kt(st.ctxPeak ?? 0)}</b></span><span><b>${kt(st.generated ?? 0)}</b> tokens generated</span></div></div>`;
+// Recent steps and Screenshots as two tabs (operator 2026-12-19); the second is the queue's gallery for this session.
+let stab = "steps";
+function sessionTabs(d, feed) {
+  if (!d.dir) return `<section><h2>Recent steps</h2>${feedHtml(feed)}</section>`;
+  const key = `s-${d.id}`, c = shotCache[key], n = c ? c.images.length + (c.more ? "+" : "") : "";
+  const tabs = [["steps", "Recent steps", ""], ["shots", "Screenshots", n === "" ? "" : String(n)]];
+  return `<section><nav class="dtabs" role="tablist">${tabs.map(([k, l, c]) => `<button role="tab" data-stab="${k}" class="${stab === k ? "on" : ""}" aria-selected="${stab === k}">${esc(l)}${c ? `<i>${esc(c)}</i>` : ""}</button>`).join("")}</nav>
+    <div class="spane" data-spane="steps" ${stab === "steps" ? "" : "hidden"}>${feedHtml(feed)}</div>
+    ${shotsSection(key, d.dir, d.created, !!d.busy, null, { shown: stab === "shots" })}</section>`;
+}
 function sessionDetailHtml(d) {
   const st = d.stats ?? {};
   const feed = { now: d.now, feed: [{ session: d.id, task: d.harness ? "harness" : (d.agent || "session"), phase: d.title, live: d.busy ? d.live : null, steps: d.steps ?? [] }] };
@@ -1344,9 +1355,8 @@ function sessionDetailHtml(d) {
     </div>
     ${sessionNumbers(st)}
     <div style="margin-top:10px">${sessionCharts(d)}${sessionSpeedCharts(d)}</div>
-    ${d.dir ? shotsSection(`s-${d.id}`, d.dir, d.created, !!d.busy, null) : ""}
     ${promptsHtml(d.prompts)}
-    <section><h2>Recent steps</h2>${feedHtml(feed)}</section>`;
+    ${sessionTabs(d, feed)}`;
 }
 
 function runPicker() {
@@ -1848,7 +1858,7 @@ function feedHtml(d) {
         <span class="small muted">${kt(st.out)} tok · ${tps(st.genMs > 0 ? st.out / (st.genMs / 1000) : 0)} · ctx ${kt(st.ctx)}</span></div>
       ${st.tools.map((t) => `<div class="tools">${esc(t.name)} ${esc(t.brief)}${t.status && t.status !== "completed" ? ` <span class="muted">(${esc(t.status)})</span>` : ""}</div>`).join("")}
       ${st.tools.length && st.text ? `<div class="small" style="margin-top:3px">${esc(st.text)}</div>` : ""}
-      ${st.thinkTail || st.tools.some((t) => t.tail) ? `<details><summary>thinking and tool output</summary>${st.thinkTail ? `<pre>${esc(st.thinkTail)}</pre>` : ""}${st.tools.filter((t) => t.tail).map((t) => `<pre>${esc(t.name)}: ${esc(t.tail)}</pre>`).join("")}</details>` : ""}
+      ${st.thinkTail || st.tools.some((t) => t.tail) ? `<details data-key="st-${esc(f.session)}-${st.at}"><summary>thinking and tool output</summary>${st.thinkTail ? `<pre>${esc(st.thinkTail)}</pre>` : ""}${st.tools.filter((t) => t.tail).map((t) => `<pre>${esc(t.name)}: ${esc(t.tail)}</pre>`).join("")}</details>` : ""}
     </div>`).join("");
     return `<div class="card"><div class="row"><span class="tid">${esc(f.task)}</span><span class="grow">${esc(f.phase)}</span><code class="muted">${esc(f.session.slice(-8))}</code>${openBtn(f.session, "Open")}</div>${liveLine}
       <div style="margin-top:6px">${steps || '<p class="empty">No finished steps yet.</p>'}</div></div>`;
@@ -2286,7 +2296,9 @@ let shotView = null;
 const shotSrc = (dir, x) => `/api/files/raw?${fq(dir, x.path)}&v=${x.mtime}`;
 const shotThumb = (dir, x) => `/api/files/thumb?${fq(dir, x.path)}&w=320&v=${x.mtime}`;   // low-res copy for grids and the strip
 /** A "Screenshots" section that loads when opened. groups(images) gives [label, images][]; live sections reload. */
-function shotsSection(key, dir, since, live, groups) {
+/** pane: drawn as the session page's Screenshots tab (always open, hidden while another tab shows) instead of a
+ *  collapsible section. */
+function shotsSection(key, dir, since, live, groups, pane = null) {
   const c = shotCache[key];
   shotGroupsOf[key] = { dir, groups };
   const n = c ? c.images.length + (c.more ? "+" : "") : "";
@@ -2298,7 +2310,9 @@ function shotsSection(key, dir, since, live, groups) {
       : '<div class="small muted">No pictures saved in the project yet.</div>';
     if (c.more) inner += `<div class="small muted" style="margin-top:6px">${c.more} older not shown.</div>`;
   }
-  return `<details data-key="shots-${esc(key)}" data-shots="${esc(key)}" data-sdir="${esc(dir)}" data-since="${since}" data-live="${live ? 1 : 0}"><summary class="link">Screenshots${n !== "" ? ` · ${n}` : ""}</summary>${inner}</details>`;
+  const attrs = `data-shots="${esc(key)}" data-sdir="${esc(dir)}" data-since="${since}" data-live="${live ? 1 : 0}"`;
+  if (pane) return `<div class="spane" data-spane="shots" ${attrs} ${pane.shown ? "" : "hidden"}>${inner}</div>`;
+  return `<details data-key="shots-${esc(key)}" ${attrs}><summary class="link">Screenshots${n !== "" ? ` · ${n}` : ""}</summary>${inner}</details>`;
 }
 async function loadShots(d) {
   const key = d.dataset.shots, c = shotCache[key];
@@ -2312,7 +2326,7 @@ async function loadShots(d) {
   } catch { return false; }
 }
 /** Open screenshot sections reload with the poll while their chain or session is still working. */
-async function refreshShots() { await Promise.all([...document.querySelectorAll("details[data-shots][open]")].map(loadShots)); }
+async function refreshShots() { await Promise.all([...document.querySelectorAll("details[data-shots][open], .spane[data-shots]")].map(loadShots)); }
 function drawShotView() {
   const v = $("#shotview");
   if (!shotView) { v.hidden = true; v.innerHTML = ""; v.classList.remove("zoomed"); return; }
@@ -2328,6 +2342,8 @@ function drawShotView() {
 }
 const shotGo = (i) => { const n = shotCache[shotView.key]?.images.length ?? 0; if (i >= 0 && i < n) { shotView = { ...shotView, i, zoom: false }; drawShotView(); } };
 document.addEventListener("click", (e) => {
+  const tb = e.target.closest?.("[data-stab]");
+  if (tb) { stab = tb.dataset.stab; refresh(); return; }
   const b = e.target.closest?.("[data-shot]");
   if (b) { shotView = { key: b.dataset.shot, i: Number(b.dataset.i), zoom: false }; return drawShotView(); }
   if (!shotView) return;

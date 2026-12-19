@@ -274,9 +274,20 @@ function startEnv() {
     await shot('ui2-gallery', p.locator(`#q-${t2.id}`));
     const gst2 = (await (await fetch(`${DASH}/api/queue/chain?id=${t2.id}`)).json()).state;
     await p.goto(p.url().split('#')[0] + '#projects/sess%3A' + gst2.steps[4].sessions[0]); await p.waitForTimeout(2500);
-    await p.locator('#main details[data-shots] summary').click();
-    await waitUntil('session gallery loads', async () => (await p.locator('#main .shotgrid .shot').count()) > 0);
+    // Recent steps and Screenshots are two tabs (operator 2026-12-19); the second is the same gallery as the queue's.
+    expect('session page: steps tab shown first', String(await p.locator('#main .spane[data-spane="steps"]').isVisible()), 'true');
+    await p.locator('#main [data-stab="shots"]').click();
+    await waitUntil('session screenshots tab shows', async () => await p.locator('#main .spane[data-spane="shots"] .shotgrid .shot').first().isVisible().catch(() => false));
     expect('session page gallery: the pictures saved since the session started', String(await p.locator('#main .shotgrid .shot').count()), '2');
+    expect('session page: the steps are hidden on the screenshots tab', String(await p.locator('#main .spane[data-spane="steps"]').isVisible()), 'false');
+    expect('session page: the tab counts the pictures', String((await p.locator('#main [data-stab="shots"]').innerText()).includes('2')), 'true');
+    await p.locator('#main .shotgrid .shot').first().click(); await p.waitForTimeout(300);
+    expect('session page gallery: opens the viewer with its strip', String(await p.locator('#shotview .shotstrip img').count()), '2');
+    await p.keyboard.press('Escape'); await p.waitForTimeout(200);
+    await p.waitForTimeout(16000);
+    expect('session page: the screenshots tab survives the refresh', String(await p.locator('#main .shotgrid .shot').count()), '2');
+    await p.locator('#main [data-stab="steps"]').click(); await p.waitForTimeout(300);
+    expect('session page: back to the steps tab', String(await p.locator('#main .spane[data-spane="steps"]').isVisible()), 'true');
     await p.goto(p.url().split('#')[0] + '#queue'); await p.waitForTimeout(800);
     expect('ui8 rows after retry', await rows(t8.id), 'Coder:done');
     for (const [id, name] of [[t2.id, 'ui2'], [t5.id, 'ui5'], [t6.id, 'ui6'], [t8.id, 'ui8']]) await shot(`${name}-done`, p.locator(`#q-${id}`));
@@ -552,6 +563,20 @@ function startEnv() {
       return `${document.querySelector('[data-key="pr-x-0"]').open} ${document.querySelector('[data-key="sys-x"]').open}`;
     });
     expect('details: a closed default-open section stays closed, an opened one stays open', dk, 'false true');
+    // A session's prompt starts closed (operator 2026-12-19: "keep the prompt collapsed by default").
+    expect('prompts: the only prompt starts closed', await p.evaluate(() => { paint(promptsHtml({ id: 'x', prompts: [{ at: Date.now(), chars: 5100, text: 'Add more detail' }] })); return String(document.querySelector('[data-key="pr-x-0"]').open); }), 'false');
+    // Each step's "thinking and tool output" opens on its own and stays open across the repaint, even when several
+    // steps share a minute (operator 2026-12-19: one expanded step expanded every step, or reset after the refresh).
+    const sk = await p.evaluate(() => {
+      const at = new Date(2026, 11, 19, 12, 55, 5).getTime();
+      const step = (i) => ({ at: at + i * 1000, out: 100, genMs: 1000, ctx: 1000, text: '', thinkTail: `think ${i}`, tools: [{ name: 'shell', brief: `cmd ${i}`, tail: 'ok', status: 'completed' }] });
+      const html = () => feedHtml({ now: at + 9000, feed: [{ session: 'ses_abc', task: 'harness', phase: 'Coder', live: null, steps: [step(3), step(2), step(1)] }] });
+      paint(html());
+      document.querySelectorAll('#main .step details')[1].open = true;
+      paint(html());
+      return [...document.querySelectorAll('#main .step details')].map((d) => d.open ? 1 : 0).join('');
+    });
+    expect('steps: only the opened step stays open across the repaint', sk, '010');
 
     // Project card session rows (plan 2026-12-15-dashboard-cleanup part 2): line 1 = "Step N · Role" (or the title) +
     // time or live dot, line 2 = agent (only when the title does not name the role) · models · cost, "now:" one line.
