@@ -23,9 +23,10 @@ const wholeAbove0 = (v: unknown) => Number.isInteger(v) && (v as number) > 0;
 type Rule = { need?: boolean; check: (v: any) => boolean; msg: string };
 const str: Rule = { need: true, check: (v) => typeof v === "string" && v.trim() !== "", msg: "must be text" };
 const int: Rule = { need: true, check: wholeAbove0, msg: "must be a whole number above 0" };
+const port: Rule = { need: true, check: (v) => Number.isInteger(v) && v >= 1 && v <= 65535, msg: "must be a whole number from 1 to 65535" };
 const MODEL: Record<string, Rule> = {
   id: { ...str, check: (v) => typeof v === "string" && /^[\w.-]+$/.test(v), msg: "must be letters, digits, . _ or -" },
-  name: str, strataBase: str, port: int, context: int, outputLimit: int, vramReserveMiB: { ...int, check: (v) => Number.isInteger(v) && v >= 0, msg: "must be a whole number" },
+  name: str, strataBase: str, port, context: int, outputLimit: int, vramReserveMiB: { ...int, check: (v) => Number.isInteger(v) && v >= 0, msg: "must be a whole number" },
   effort: { need: true, check: (v) => EFFORTS.includes(v), msg: "must be low, high or xhigh" },
   drafter: { need: true, check: (v) => DRAFTERS.includes(v), msg: "must be dflash2, mtp or off" },
   draftWindow: { check: wholeAbove0, msg: "must be a whole number above 0" },
@@ -54,7 +55,7 @@ export function readStack(file: string): { stack: Stack | null; errors: string[]
   for (const k of keysOf(s)) if (!TOP.includes(k)) errors.push(`unknown key "${k}"`);
   const ports = isObj(s.ports) ? s.ports : null;
   if (!ports) errors.push("ports is missing");
-  else checkKeys(ports, { opencode: int, dashboard: int }, "ports", errors);
+  else checkKeys(ports, { opencode: port, dashboard: port }, "ports", errors);
   if (s.tailscaleServe !== undefined && typeof s.tailscaleServe !== "boolean") errors.push("tailscaleServe must be true or false");
   for (const k of ["secretsDir", "dataDir"]) if (s[k] !== undefined && !(typeof s[k] === "string" && s[k].trim())) errors.push(`${k} must be a folder path`);
   if (s.tools !== undefined && !(isObj(s.tools) && keysOf(s.tools).every((k) => typeof s.tools[k] === "string"))) errors.push("tools must map a tool name to a path");
@@ -73,6 +74,7 @@ export function readStack(file: string): { stack: Stack | null; errors: string[]
     const where = `models[${i}]${isObj(m) && typeof m.id === "string" ? ` (${m.id})` : ""}`;
     if (!isObj(m)) { errors.push(`${where}: must be a { ... } object`); return; }
     checkKeys(m, MODEL, where, errors);
+    if (wholeAbove0(m.context) && wholeAbove0(m.outputLimit) && m.outputLimit >= m.context) errors.push(`${where}: outputLimit (${m.outputLimit}) must be below context (${m.context})`);
     if (typeof m.id === "string") { if (seen.has(m.id)) errors.push(`${where}: id is used twice`); seen.add(m.id); }
     // Models run one at a time, so they may share a port; a service's port they may not.
     if (ports) for (const svc of ["opencode", "dashboard"]) if (m.port === ports[svc]) errors.push(`${where}: port ${m.port} is the ${svc} port`);

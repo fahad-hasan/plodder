@@ -159,7 +159,7 @@ function Set-JsonProperty($obj, [string]$name, $value) {
 # longer names runs on the plain default model. Returns $true when the file changed (OpenCode needs a restart).
 function Sync-OpencodeConfig {
     $frag = (Invoke-StackCli @('opencode')) -join "`n" | ConvertFrom-Json
-    $before = if (Test-Path $OpencodeJson) { Get-Content $OpencodeJson -Raw } else { '{ "$schema": "https://opencode.ai/config.json" }' }
+    $before = if (Test-Path $OpencodeJson) { [IO.File]::ReadAllText($OpencodeJson, [Text.Encoding]::UTF8) } else { '{ "$schema": "https://opencode.ai/config.json" }' }
     $oc = $before | ConvertFrom-Json
     if (-not $oc.PSObject.Properties['provider']) { Set-JsonProperty $oc 'provider' ([pscustomobject]@{}) }
     $local = @('strata')
@@ -184,6 +184,7 @@ function Sync-OpencodeConfig {
     if ((Test-Path $OpencodeJson) -and -not (Test-Path $backup)) { Copy-Item $OpencodeJson $backup }
     # UTF-8 without BOM: PowerShell 5.1's -Encoding UTF8 adds a BOM, which JSON parsers can reject.
     [IO.File]::WriteAllText($OpencodeJson, $after, (New-Object Text.UTF8Encoding $false))
+    [IO.File]::WriteAllText("$OpencodeJson.PLODDER.txt", "In opencode.json, provider.strata, model, small_model (when it was local) and the local agents' models are written from Plodder's stack.json each time a model starts. Change them in stack.json; edits here are replaced.`r`n", (New-Object Text.UTF8Encoding $false))
     Write-Host "OpenCode config: updated $OpencodeJson (model $($frag.model))" -ForegroundColor DarkGray
     return $true
 }
@@ -276,6 +277,13 @@ function Get-GitExe {
 }
 # Commits stack.json alone when it differs from the last commit: "stack.json: <changed keys>". Other changed files
 # are left as they are. No git, or no git identity: a warning, nothing else.
+# stack.json as last committed in git ($null without git or a commit).
+function Get-CommittedStack {
+    $git = Get-GitExe; if (-not $git) { return $null }
+    $text = (& $git -C (Get-PlodderRoot) show HEAD:stack.json 2>$null) -join "`n"
+    if ($LASTEXITCODE -ne 0 -or -not $text) { return $null }
+    try { return $text | ConvertFrom-Json } catch { return $null }
+}
 function Save-StackCommit {
     $root = Get-PlodderRoot; $git = Get-GitExe
     if (-not $git) { Write-Host "stack.json: not recorded (git not found)" -ForegroundColor Yellow; return }
@@ -287,7 +295,10 @@ function Save-StackCommit {
     $old = (& $git -C $root show HEAD:stack.json 2>$null) -join "`n"
     $paths = if ($old) { Get-StackChange -Old $old -New (Get-Content (Join-Path $root 'stack.json') -Raw -Encoding UTF8) } else { @('new file') }
     $msg = "stack.json: " + $(if ($paths.Count) { $paths -join ', ' } else { 'notes' })
-    & $git -C $root commit -q -m $msg -- stack.json 2>&1 | Out-Null
+    # The message goes through a file: PowerShell 5.1 passes a double quote inside an argument to git badly.
+    $msgFile = Join-Path ([IO.Path]::GetTempPath()) ("plodder-commit-{0}.txt" -f [guid]::NewGuid().ToString('N'))
+    [IO.File]::WriteAllText($msgFile, $msg, (New-Object Text.UTF8Encoding $false))
+    try { & $git -C $root commit -q -F $msgFile -- stack.json 2>&1 | Out-Null } finally { Remove-Item $msgFile -ErrorAction SilentlyContinue }
     if ($LASTEXITCODE -eq 0) { Write-Host "Recorded in git: $msg" -ForegroundColor DarkGray } else { Write-Host "stack.json: git commit failed" -ForegroundColor Yellow }
 }
 
@@ -379,7 +390,16 @@ function Show-Status {
 # One action from the command line; returns the exit code. stack.json is checked first, so a bad file changes nothing.
 function Invoke-Action([string]$Action, [string]$Model) {
     # One ERROR: line per problem, so the tray's balloon (the last ERROR line) names a problem, not just the header.
-    try { $script:Stack = Read-Stack } catch { foreach ($l in ($_.Exception.Message -split "`r?`n" | Where-Object { $_.Trim() })) { Write-Host "ERROR: $l" -ForegroundColor Red }; return 1 }
+    # Stop and Status still work on a refused file: they warn, then use the file as it parses, else the last
+    # committed one, so a typo never keeps the model from stopping.
+    try { $script:Stack = Read-Stack } catch {
+        $problems = @($_.Exception.Message -split "`r?`n" | Where-Object { $_.Trim() })
+        if ($Action -notin @('Stop', 'Status')) { foreach ($l in $problems) { Write-Host "ERROR: $l" -ForegroundColor Red }; return 1 }
+        foreach ($l in $problems) { Write-Host "WARNING: $l" -ForegroundColor Yellow }
+        $raw = Get-PlodderStackRaw
+        $script:Stack = if (@($raw.models).Count) { $raw } else { Get-CommittedStack }
+        if (-not $script:Stack -or -not @($script:Stack.models).Count) { Write-Host "WARNING: no readable model list, so no model is stopped" -ForegroundColor Yellow; $script:Stack = [pscustomobject]@{ models = @() } }
+    }
     if ($Action -eq 'List') {
         $running = Get-RunningModel
         foreach ($m in $Stack.models) {

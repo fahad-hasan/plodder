@@ -17,7 +17,8 @@ secrets, speed checks) is in `data\`, which git ignores.
 
 The Plodder icon in the tray starts at logon (scheduled task `Plodder`). Its menu:
 
-- the models, the running one marked `(active)`; **Activate** another makes it the default and loads it
+- the models: the default is marked `(active)`, with a tick while it is loaded; **Activate** another makes it the
+  default and loads it (if that load fails, the old default is put back)
 - **Restart model**, **Stop stack**, **Start everything** (whatever is down of: model, OpenCode, web search, dashboard)
 - **Open dashboard**, **Edit settings (stack.json)**, **Open README**, **Open logs**
 - **Speed check** (below)
@@ -128,27 +129,18 @@ Strata's own engine log for a model: `%LOCALAPPDATA%\Strata\launch\<launch file 
 powershell -File D:\Code\plodder\bench\run.ps1 -Suite speed -Label <name>
 ```
 
-It measures the default model on its port (run it only when no queue job is working) and prints `pp8k <n> tg_edit <n>` (prompt and generation tokens per second). Results
+It measures the model that is running and names it in the results (run it only when no queue job is working; the tray asks first if one is) and prints `pp8k <n> tg_edit <n>` (prompt and generation tokens per second). Results
 go in `data\bench\`. What to expect (2026-12-20, after the model move):
 
 | Model | pp8k | pp24k | tg_edit |
 |---|---|---|---|
 | Qwen4 TC IQ3_XXS | about 1500 | about 1530 | about 215 |
-| Qwen4 TC Q6_K | about 870-920 | about 1080-1160 | about 125-140 |
+| Qwen4 TC Q6_K | about 600-700 | about 800-900 | about 115-135 |
 
-The first run after a model starts is slower, and the Q6 varies more from run to run (it reads much of itself from
-the SSD). `-Suite full` also runs the quality suite and takes much longer.
-
-## Roll back to the old folders
-
-Until `D:\Code\_harness` and `D:\Code\_utils` are deleted, one command puts everything back the way it was before
-2026-12-19: the scheduled tasks, the old tray, the old OpenCode config and the queue. Pause the queue first.
-
-```
-powershell -File D:\Code\plodder\stack\cutover.ps1 -To old
-```
-
-`-To repo` moves everything here again. Both take about a minute and print what they changed.
+The first run after a model starts is slower. The Q6's long prompts are limited by the SSD: with this PC's RAM, Strata
+keeps none of the experts a long prompt needs in RAM, so a 24k prompt reads about 21 GB from `D:\Models`, and after
+many long prompts in a row the drive can slow to a tenth of that (2026-12-20: pp24k 85 on one run). The learned expert
+profile is not the cause; Strata's stock profile measured no faster. `-Suite full` also runs the quality suite and takes much longer.
 
 ## How changes arrive
 

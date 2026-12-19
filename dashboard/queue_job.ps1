@@ -22,9 +22,13 @@ try {
         Add-Content $log ("==== {0:yyyy-MM-dd HH:mm:ss} stack {1} {2}" -f (Get-Date), $spec.stack, $spec.model)
         switch ([string]$spec.stack) {
             'start' {
+                # The model becomes the default; a start that fails puts the old default back.
                 . (Join-Path $PSScriptRoot 'stack_default.ps1')
-                Add-Content $log ("defaultModel: " + (Set-DefaultModel (Join-Path $Harness 'stack.json') ([string]$spec.model)))
                 $a += @('-Action', 'Restart', '-Model', [string]$spec.model)
+                $exit = Invoke-AsDefault (Join-Path $Harness 'stack.json') ([string]$spec.model) { & powershell.exe @a *>> $log; $LASTEXITCODE }
+                Add-Content $log ("==== {0:yyyy-MM-dd HH:mm:ss} exit {1}; defaultModel now {2}" -f (Get-Date), $exit, (Get-Content (Join-Path $Harness 'stack.json') -Raw | ConvertFrom-Json).defaultModel)
+                @{ exit = $exit; finished = (Get-Date).ToString('o') } | ConvertTo-Json | Set-Content (Join-Path $Jobs "$Job.result.json") -Encoding UTF8
+                return
             }
             'restart' { $a += @('-Action', 'Restart') }
             'stop' { $a += @('-Action', 'Stop') }

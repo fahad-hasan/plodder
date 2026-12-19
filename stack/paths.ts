@@ -12,9 +12,21 @@ export function repoRoot(): string {
   }
 }
 
-/** stack.json as written (no checks: Task 3's readStack does those); {} when missing or unreadable. */
+/** stack.json's text as an object. A file that does not parse (a typo while editing) still yields its dataDir and
+ *  secretsDir, read line by line, so the services keep their data and keys until it is fixed. */
+export function stackFromText(text: string): any {
+  try { return JSON.parse(text.replace(/^\uFEFF/, "")); } catch {}
+  const out: Record<string, string> = {};
+  for (const k of ["dataDir", "secretsDir"]) {
+    const m = text.match(new RegExp(`"${k}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"`));
+    if (m) try { out[k] = JSON.parse(`"${m[1]}"`); } catch {}
+  }
+  return out;
+}
+
+/** stack.json as written (no checks: Task 3's readStack does those); {} when missing. */
 export function stackRaw(): any {
-  try { return JSON.parse(readFileSync(join(repoRoot(), "stack.json"), "utf8").replace(/^\uFEFF/, "")); } catch { return {}; }
+  try { return stackFromText(readFileSync(join(repoRoot(), "stack.json"), "utf8")); } catch { return {}; }
 }
 
 const fromRoot = (p: string) => (isAbsolute(p) || /^[A-Za-z]:[\\/]/.test(p) ? p : join(repoRoot(), p));

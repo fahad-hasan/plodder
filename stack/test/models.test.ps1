@@ -31,8 +31,10 @@ $s1 = Join-Path $out 'install.json'
 $s2 = Join-Path $out 'settings.txt'; [IO.File]::WriteAllText($s2, "data_dir=$src\tcap-data`r`nold=$src\dflash2\qwen4-35b-a3b-dflash2.q4_0-selq4.pack`r`n", (New-Object Text.UTF8Encoding $true))
 $s3 = Join-Path $out 'slash.json'; [IO.File]::WriteAllText($s3, "{`"dir`": `"$($src.Replace('\', '/'))/hub`"}")
 $s4 = Join-Path $out 'other.json'; [IO.File]::WriteAllText($s4, '{"a": 1}')
-$before = @{}; foreach ($f in $s1, $s2, $s3, $s4, $compat) { $before[$f] = [IO.File]::ReadAllBytes($f) }
-function Run([string]$mode) { $ErrorActionPreference = 'Continue'; @(powershell -NoProfile -ExecutionPolicy Bypass -Command "& '$Script' -$mode -Source '$src' -Target '$dst' -Record '$rec' -StoredFiles '$s1','$s2','$s3','$s4'" 2>&1 | ForEach-Object { "$_" }) }
+# Final review M6: one string holding two old paths; a sibling folder whose name starts like the old one.
+$s5 = Join-Path $out 'two.json'; [IO.File]::WriteAllText($s5, "{`"two`": `"$srcJ\\hub;$srcJ\\dflash2`", `"sib`": `"${srcJ}2\\x`"}")
+$before = @{}; foreach ($f in $s1, $s2, $s3, $s4, $s5, $compat) { $before[$f] = [IO.File]::ReadAllBytes($f) }
+function Run([string]$mode) { $ErrorActionPreference = 'Continue'; @(powershell -NoProfile -ExecutionPolicy Bypass -Command "& '$Script' -$mode -Source '$src' -Target '$dst' -Record '$rec' -StoredFiles '$s1','$s2','$s3','$s4','$s5' -EngineProcess 'plodder-test-engine*'" 2>&1 | ForEach-Object { "$_" }) }
 
 # 1. Plan: a row per file, second names marked, nothing changed.
 $plan = Run 'Plan'
@@ -42,8 +44,15 @@ Check 'plan: unknown dflash2 copy to _unused' ([bool]($plan -match '_unused\\dfl
 Check 'plan: lists the stored files to rewrite' ([bool](($plan -match 'install\.json') -and -not ($plan -match 'other\.json'))) $true
 Check 'plan: nothing moved' (Test-Path $dst) $false
 
+# Final review M7: a MODEL.md a person wrote before the move is left alone by Apply and Undo.
+$mine = Join-Path $dst 'PersonModel\MODEL.md'; New-Item -ItemType Directory -Force (Split-Path $mine) | Out-Null; Set-Content $mine 'mine'
 # 2. Apply: files in their new places, hard links kept, paths rewritten, MODEL.md written, source empty.
 $ap = Run 'Apply'
+Check 'apply: a person''s MODEL.md kept' ((Get-Content $mine) -join '') 'mine'
+$t5 = Get-Content $s5 -Raw | ConvertFrom-Json
+Check 'apply: both paths in one string rewritten' $t5.two "$dst\_cache\hub;$dst\_unused\dflash2"
+Check 'apply: a sibling folder left alone' $t5.sib "${src}2\x"
+$q6md = Join-Path $dst 'Qwen4_ThinkingCap_Q6_K\MODEL.md'; Add-Content $q6md 'my note'
 Check 'apply: says done' ([bool]($ap -match '^done: ')) $true
 Check 'apply: Q6 file' (Test-Path (Join-Path $dst 'Qwen4_ThinkingCap_Q6_K\ThinkingCap-Qwen4-35B-A3B-Q6_K-00001-of-00002.gguf')) $true
 Check 'apply: Q6 strata name' (Test-Path (Join-Path $dst 'Qwen4_ThinkingCap_Q6_K\strata-names\Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf')) $true
@@ -70,6 +79,14 @@ Check 'rewrite: a file naming nothing untouched' ([IO.File]::ReadAllText($s4)) '
 Check 'rewrite: compat-bf16.json in the moved tree' ((Get-Content (Join-Path $dst '_strata\packs\p\compat-bf16.json') -Raw | ConvertFrom-Json).trunk) (Join-Path $dst '_strata\models\qwen4-35b-a3b\prepared\UD-Q6_K_XL\trunk40-UD-Q6_K_XL.gguf')
 Check 'apply: a second apply refuses' ([bool]((Run 'Apply') -match 'already exists')) $true
 
+# Final review M5: Undo refuses while the engine runs (a stand-in process with the name the test passes).
+$fake = Join-Path $tmp 'plodder-test-engine.exe'; Copy-Item "$env:WINDIR\System32\ping.exe" $fake
+$fp = Start-Process $fake -ArgumentList '-n', '60', '127.0.0.1' -WindowStyle Hidden -PassThru
+Start-Sleep -Milliseconds 500
+$refused = Run 'Undo'
+Stop-Process -Id $fp.Id -Force; $fp.WaitForExit()
+Check 'undo: refused while the engine runs' ([bool]($refused -match 'Stop the model first')) $true
+Check 'undo: the refusal moved nothing' (Test-Path (Join-Path $dst 'Qwen4_ThinkingCap_Q6_K')) $true
 # Final review I5: a stored file changed after the move (Strata rewrites its launch files, the operator edits stack.json)
 # keeps that change on Undo; only its paths go back.
 $jj = Get-Content $s1 -Raw | ConvertFrom-Json; $jj | Add-Member later 'kept' -Force
@@ -78,6 +95,8 @@ $jj | Add-Member other "$dst\Qwen4_ThinkingCap_Q6_K" -Force
 [IO.File]::WriteAllText($s1, ($jj | ConvertTo-Json -Depth 5))
 # 3. Undo: every file back, every unchanged stored file byte-identical, no MODEL.md left behind.
 $un = Run 'Undo'
+Check 'undo: a person''s MODEL.md kept' ((Get-Content $mine) -join '') 'mine'
+Check 'undo: an edited MODEL.md kept' ([bool]((Test-Path $q6md) -and ((Get-Content $q6md -Raw) -match 'my note'))) $true
 $u1 = Get-Content $s1 -Raw | ConvertFrom-Json
 Check 'undo, changed file: the later edit kept' $u1.later 'kept'
 Check 'undo, changed file: own_gguf_dir back' $u1.own_gguf_dir (Join-Path $src $q6)
@@ -95,7 +114,7 @@ Check 'undo: UD name back' (Test-Path (Join-Path $src "$q6\Qwen4-35B-A3B-UD-Q6_K
 Check 'undo: IQ3 strata-names back' (Test-Path (Join-Path $src 'models\ThinkingCap-Qwen4-35B-A3B-RCO-GGUF\strata-names\Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf')) $true
 Check 'undo: root dflash2 back' (Test-Path (Join-Path $src 'dflash2\qwen4-35b-a3b-dflash2.q4_0-selq4.pack')) $true
 Check 'undo: no MODEL.md in the old tree' (@(Get-ChildItem -Recurse -Force $src -Filter MODEL.md).Count) 0
-Check 'undo: no files left in the new tree' (@(Get-ChildItem -Recurse -Force -File $dst).Count) 0
+Check 'undo: no files left in the new tree but the two kept MODEL.md' ((@(Get-ChildItem -Recurse -Force -File $dst | ForEach-Object { $_.FullName }) | Sort-Object) -join ',') ((@($mine, $q6md) | Sort-Object) -join ',')
 foreach ($f in $before.Keys) { Check "undo: $(Split-Path $f -Leaf) byte-identical" ([Convert]::ToBase64String([IO.File]::ReadAllBytes($f))) ([Convert]::ToBase64String($before[$f])) }
 Check 'undo: record set aside' (Test-Path $rec) $false
 

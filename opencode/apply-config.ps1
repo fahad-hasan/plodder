@@ -129,7 +129,7 @@ $hiddenAgents = [ordered]@{
     }
 }
 
-$before = Get-Content $source -Raw
+$before = [IO.File]::ReadAllText($source, [Text.Encoding]::UTF8)   # UTF-8 (no BOM), not the ANSI code page
 $oc = $before | ConvertFrom-Json
 function Set-Prop($obj, $name, $value) {
     if ($obj.PSObject.Properties[$name]) { $obj.$name = $value } else { $obj | Add-Member -NotePropertyName $name -NotePropertyValue $value }

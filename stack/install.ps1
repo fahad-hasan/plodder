@@ -41,6 +41,7 @@ New-Item -ItemType Directory -Force -Path $Bin | Out-Null
 if (-not (Test-Path $Csc)) { throw "No .NET Framework compiler at $Csc" }
 $out = & $Csc /nologo /target:winexe /optimize+ "/out:$Exe" "/win32icon:$Ico" (Join-Path $PSScriptRoot 'Plodder.cs') 2>&1
 if ($LASTEXITCODE -ne 0) { throw "csc failed:`n$($out -join "`n")" }
+[IO.File]::WriteAllText((Join-Path $Bin 'root.txt'), $Root, (New-Object Text.UTF8Encoding $false))   # where the exe finds the repo
 "built $Exe"
 
 # 2. The task: at logon, desktop session, normal token; never stopped for running long.

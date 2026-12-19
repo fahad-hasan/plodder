@@ -119,6 +119,23 @@ describe("applyStrata", () => {
     expect(applyStrata(m, dir, stack.drafters).overwroteEdit).toBe(true);
     expect(JSON.parse(readFileSync(f, "utf8")).effort).toBe("xhigh");
   });
+  // Final review M12: Strata rewrites its own fields (component paths, versions) on each start; that is not an edit.
+  test("Strata's own changes since the last apply bring no edit note", () => {
+    const dir = setup(), m = model("q6"), f = join(dir, "tcap-q6-256k.json");
+    applyStrata(m, dir, stack.drafters);
+    const j = JSON.parse(readFileSync(f, "utf8").replace(/^\uFEFF/, ""));
+    j.strata_seen = "0.1.99"; j.args = [...j.args, "--strata-derived", "1"]; j.args_derived = j.args;
+    writeFileSync(f, JSON.stringify(j, null, 2));
+    expect(applyStrata(m, dir, stack.drafters).overwroteEdit).toBe(false);
+  });
+  test("an edited knob flag since the last apply is reported", () => {
+    const dir = setup(), m = model("q6"), f = join(dir, "tcap-q6-256k.json");
+    applyStrata(m, dir, stack.drafters);
+    const j = JSON.parse(readFileSync(f, "utf8").replace(/^\uFEFF/, ""));
+    j.user_args = [...j.user_args, "--spec", "9"];
+    writeFileSync(f, JSON.stringify(j, null, 2));
+    expect(applyStrata(m, dir, stack.drafters).overwroteEdit).toBe(true);
+  });
   test("an apply never feeds on its own output: off then on gives the first file again", () => {
     const dir = setup(), m = model("q6"), f = join(dir, "tcap-q6-256k.json");
     applyStrata(m, dir, stack.drafters);

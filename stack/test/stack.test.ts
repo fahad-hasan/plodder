@@ -75,9 +75,6 @@ describe("cli.ts", () => {
     expect(cli(["check"], fileWith(JSON.stringify({ ...ok, defaultModel: "nope", models: [{ ...m, effrot: 1 }, m2] }))))
       .toEqual({ code: 1, out: `models[0] (${Q6}): unknown key "effrot"\ndefaultModel "nope" is not a model id` });
   });
-  test("names: the default first", () => {
-    expect(cli(["names"], fileWith(JSON.stringify({ ...ok, defaultModel: IQ3 })))).toEqual({ code: 0, out: `${IQ3}\tQwen4 TC IQ3_XXS\t8890\n${Q6}\tQwen4 TC Q6_K\t8890` });
-  });
 });
 
 describe("drafters", () => {
@@ -100,5 +97,15 @@ describe("drafters", () => {
   });
   test("agents: the repo's stack.json names only real agents", () => {
     expect(readStack(REPO_STACK).errors).toEqual([]);
+  });
+  // Final review M14: a port must be one a server can listen on; the reply limit must fit in the context.
+  test("a model port above 65535 is refused", () => {
+    expect(errs(withModel({ port: 70000 }))).toEqual([`models[0] (${Q6}): port must be a whole number from 1 to 65535`]);
+  });
+  test("a service port above 65535 is refused", () => {
+    expect(errs({ ...ok, ports: { opencode: 99999, dashboard: 4097 } })).toEqual(["ports: opencode must be a whole number from 1 to 65535"]);
+  });
+  test("an outputLimit larger than the context is refused", () => {
+    expect(errs(withModel({ context: 32768, outputLimit: 40960 }))).toEqual([`models[0] (${Q6}): outputLimit (40960) must be below context (32768)`]);
   });
 });

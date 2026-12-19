@@ -21,7 +21,7 @@ describe("paths", () => {
   // Replaced by later tasks (each drops its line): T10 download_model.ps1. Machine paths belong in stack.json.
   const LATER: string[] = [];
   // Name the old folders because moving off them is their job (Tasks 9 and 10), or to explain the rollback (README).
-  const ON_PURPOSE = ["stack/cutover.ps1", "stack/models.ps1", "README.md"];
+  const ON_PURPOSE = ["stack/models.ps1", "README.md"];
   test("no tracked file names the old folders", () => {
     const files = execSync("git ls-files", { cwd: repoRoot(), encoding: "utf8" }).split("\n").filter(Boolean)
       .filter((f) => /\.(ts|ps1|cjs|js|json|md|html)$/.test(f))
@@ -31,5 +31,17 @@ describe("paths", () => {
       .filter((f) => !f.startsWith("bench/") || ["bench/run.ps1", "bench/run.sh", "bench/bench.py"].includes(f));
     const bad = files.filter((f) => /D:[\\/]+Code[\\/]+_(harness|utils)|[\\/]_utils[\\/]|LLM Models/.test(readFileSync(join(repoRoot(), f), "utf8")));
     expect(bad).toEqual([]);
+  });
+});
+
+// Final review M10: a stack.json with a syntax error still names its data and secrets folders, so the services keep
+// their data while the operator fixes the file.
+describe("stack.json that does not parse", () => {
+  test("dataDir and secretsDir are still read", async () => {
+    const { stackFromText } = await import("../paths");
+    const broken = '{\n  "dataDir": "E:\\\\PlodderData",\n  "secretsDir": "keys",\n  "models": [ { "id": "x", }\n';
+    expect(stackFromText(broken)).toEqual({ dataDir: "E:\\PlodderData", secretsDir: "keys" });
+    expect(stackFromText('{ "dataDir": "D:\\\\x" }')).toEqual({ dataDir: "D:\\x" });
+    expect(stackFromText("not json")).toEqual({});
   });
 });

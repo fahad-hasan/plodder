@@ -143,6 +143,74 @@ $errLines = @($script:said | ForEach-Object { $_ -split "`n" } | Where-Object { 
 Check 'refused file: each line marked ERROR' $errLines.Count 3
 Check 'refused file: the last ERROR line is a problem' ($errLines[-1]) 'ERROR: agents.harness-workr: not an agent'
 
+# 12. Final review M1: non-ASCII text survives. (a) the CLI's output reaches PowerShell as UTF-8: a model name with a
+#     middle dot and an umlaut, through the real stack/cli.ts in a scratch copy of the repo.
+$nb = "Qwen4 $([char]0x00B7) $([char]0x00DC)ber"
+$croot = Join-Path $tmp 'cliroot'; New-Item -ItemType Directory (Join-Path $croot 'stack'), (Join-Path $croot 'opencode') | Out-Null
+$srcRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+Copy-Item (Join-Path $srcRoot 'stack\*.ts') (Join-Path $croot 'stack'); Copy-Item (Join-Path $srcRoot 'opencode\agents.json') (Join-Path $croot 'opencode')
+$sj = [IO.File]::ReadAllText((Join-Path $srcRoot 'stack.json')) | ConvertFrom-Json
+($sj.models | Where-Object { $_.id -eq $sj.defaultModel }).name = $nb
+[IO.File]::WriteAllText((Join-Path $croot 'stack.json'), ($sj | ConvertTo-Json -Depth 20), (New-Object Text.UTF8Encoding $false))
+. (Join-Path $PSScriptRoot '..\Paths.ps1')   # the real Invoke-StackCli again
+function Get-PlodderRoot { return $script:croot }
+$fragOut = try { ((Invoke-StackCli @('opencode')) -join "`n" | ConvertFrom-Json).provider.strata.models.local.name } catch { "threw: $_" }
+Check 'utf8: a non-ASCII model name comes through the CLI' ($fragOut -ceq $nb) $true
+# (b) opencode.json (UTF-8, no BOM) keeps its non-ASCII text, and a second sync sees no change.
+$frag = '{ "provider": { "strata": { "name": "Strata (Local)", "models": { "local": { "name": "' + $nb + '" } } } }, "model": "strata/local", "agents": {} }'
+function Invoke-StackCli([string[]]$Arguments) { return @($script:frag) }
+[IO.File]::WriteAllText($OpencodeJson, ('{ "model": "strata/local", "agents": { "x": { "description": "caf' + [char]0x00E9 + '" } } }'), (New-Object Text.UTF8Encoding $false))
+[void](Sync-OpencodeConfig)
+$back = [IO.File]::ReadAllText($OpencodeJson, [Text.Encoding]::UTF8) | ConvertFrom-Json
+Check 'utf8: opencode.json keeps its own non-ASCII text' ($back.agents.x.description -ceq ('caf' + [char]0x00E9)) $true
+Check 'utf8: the model name written as is' ($back.provider.strata.models.local.name -ceq $nb) $true
+Check 'utf8: a second sync changes nothing' (Sync-OpencodeConfig) $false
+# Final review M14: a note beside opencode.json says which parts come from stack.json (OpenCode drops unknown keys
+# inside the file, so the mark lives beside it, as the launch files' GENERATED.txt does).
+$note = "$OpencodeJson.PLODDER.txt"
+Check 'sync: a note beside opencode.json' ([bool]((Test-Path $note) -and ((Get-Content $note -Raw) -match 'stack\.json'))) $true
+
+# 13. Final review M10: a stack.json that does not parse still gives its dataDir and secretsDir.
+$broken = "{`n  `"dataDir`": `"E:\\PlodderData`",`n  `"secretsDir`": `"keys`",`n  `"models`": [ { `"id`": `"x`", }`n"
+$r = ConvertFrom-StackText $broken
+Check 'broken file: dataDir still read' $r.dataDir 'E:\PlodderData'
+Check 'broken file: secretsDir still read' $r.secretsDir 'keys'
+Check 'not json at all: nothing' (@((ConvertFrom-StackText 'nope').PSObject.Properties).Count) 0
+
+# 14. Final review M2: Stop and Status work with a stack.json the check refuses: a warning, then the file as it
+#     parses (or, when it does not parse, the last committed one).
+function Read-Stack { throw "stack.json has a problem; nothing was changed:`nagents.x: not an agent" }
+function Get-PlodderStackRaw { return [pscustomobject]@{ defaultModel = 'iq3'; models = @($IQ, $Q6) } }
+function Stop-Stack { $script:stopped = $true }
+function Test-StackDown { return $true }
+function Show-Status { $script:shown = $true }
+$script:stopped = $false; $script:said = @()
+$code = Invoke-Action -Action 'Stop' -Model ''
+Check 'refused file: Stop still stops' "$code $script:stopped" '0 True'
+Check 'refused file: Stop warns about the file' ([bool](($script:said -join "`n") -match 'WARNING: agents.x: not an agent')) $true
+$script:shown = $false; Check 'refused file: Status still shows' "$(Invoke-Action -Action 'Status' -Model '') $script:shown" '0 True'
+function Get-PlodderStackRaw { return [pscustomobject]@{ dataDir = 'x' } }
+function Get-CommittedStack { return [pscustomobject]@{ defaultModel = 'q6'; models = @($Q6) } }
+$script:stopped = $false; [void](Invoke-Action -Action 'Stop' -Model '')
+Check 'unparsable file: Stop uses the committed models' "$script:stopped $(@($script:Stack.models).Count)" 'True 1'
+$script:said = @(); Check 'refused file: Restart still refused' (Invoke-Action -Action 'Restart' -Model '') 1
+
+# 15. Final review M14: a missing opencode.exe is said plainly, not read from a stale exit code.
+. (Join-Path $PSScriptRoot '..\Paths.ps1')
+function Get-PlodderRoot { return $script:croot }
+$keepProfile = $env:USERPROFILE; $env:USERPROFILE = $tmp; $global:LASTEXITCODE = 0; $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+try { $o = Invoke-StackCli @('check'); $err = "returned: $o" } catch { $err = "$_" } finally { $env:USERPROFILE = $keepProfile; $ErrorActionPreference = $eap }
+Check 'no opencode.exe: a plain error' ([bool]($err -match 'opencode\.exe not found')) $true
+
+# 16. Final review M14: a changed key with a double quote in it is committed with that name.
+function Get-PlodderRoot { return $script:repo }
+foreach ($f in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Save-StackCommit', 'Get-StackChange' }, $false)) { . ([scriptblock]::Create($f.Extent.Text)) }   # section 10 faked it
+& $git -C $repo config user.name 'Test'; & $git -C $repo config user.email 'test@example.invalid'
+& $git -C $repo add -A 2>&1 | Out-Null; & $git -C $repo commit -q -m base 2>&1 | Out-Null
+[IO.File]::WriteAllText((Join-Path $repo 'stack.json'), '{ "defaultModel": "q9", "_say \"hi\"": 1 }')
+$script:said = @(); Save-StackCommit
+Check 'commit: a quote in the key kept' ([bool]((& $git -C $repo log -1 --format=%s) -like 'stack.json: _say "hi"*')) $true
+
 # 8. Strata only.
 $text = Get-Content $Script -Raw
 foreach ($w in 'unsloth', 'llama', '8080') { Check "no '$w' in stack.ps1" ([bool]($text -match $w)) $false }

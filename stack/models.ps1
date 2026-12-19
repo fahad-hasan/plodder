@@ -13,7 +13,8 @@ param(
     [string]$Source = 'D:\LLM Models',
     [string]$Target = 'D:\Models',
     [string]$Record,
-    [string[]]$StoredFiles   # files outside the tree that name model paths; default: Strata's and stack.json
+    [string[]]$StoredFiles,  # files outside the tree that name model paths; default: Strata's and stack.json
+    [string]$EngineProcess = 'strata*'   # Apply and Undo refuse while a process of this name runs (tests pass another)
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Paths.ps1')
@@ -99,7 +100,9 @@ function Get-OldPath([string]$new) {
 # Rewrites every path under $root in a text through $map, keeping how it was written (\, \\ in JSON, or /). The
 # root must end there or at a separator (D:\Models2 is another folder). $map returning $null leaves the path alone.
 function Convert-Text([string]$text, [string]$root = $Source, [scriptblock]$map = { param($p) Get-NewPath $p }) {
-    $re = [regex]::Escape($root).Replace('\\', '(?:\\\\|\\|/)') + '(?![\w.-])(?:(?:\\\\|\\|/)[^"\r\n]*)?'
+    # A path ends at a quote, a line end, a ; or where the next old root starts, so one string can hold several.
+    $rootRe = [regex]::Escape($root).Replace('\\', '(?:\\\\|\\|/)')
+    $re = $rootRe + '(?![\w.-])(?:(?:\\\\|\\|/)(?:(?!' + $rootRe + ')[^"\r\n;])*)?'
     return [regex]::Replace($text, $re, [Text.RegularExpressions.MatchEvaluator] {
         param($m)
         $v = $m.Value; $sep = if ($v -match '\\\\') { '\\' } elseif ($v -match '/') { '/' } else { '\' }
@@ -138,11 +141,14 @@ if ($Plan) {
     exit 0
 }
 
+function Assert-EngineStopped {
+    $running = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -like $EngineProcess })
+    if ($running) { throw "Stop the model first (stack\stack.ps1 -Action Stop); still running: $(($running.Name | Sort-Object -Unique) -join ', ')" }
+}
 if ($Apply) {
-    $running = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'strata*' })
-    if ($Real -and $running) { throw "Stop the model first (stack\stack.ps1 -Action Stop); still running: $(($running.Name | Sort-Object -Unique) -join ', ')" }
+    Assert-EngineStopped
     if (Test-Path $Record) { throw "A move record already exists ($Record): -Undo it first, or move it away" }
-    $rec = [ordered]@{ applied = (Get-Date).ToString('o'); source = $Source; target = $Target; moves = @(); files = @() }
+    $rec = [ordered]@{ applied = (Get-Date).ToString('o'); source = $Source; target = $Target; moves = @(); files = @(); modelMd = @() }
     $save = { New-Item -ItemType Directory -Force -Path (Split-Path $Record) | Out-Null; [IO.File]::WriteAllText($Record, ($rec | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding $false)) }
     New-Item -ItemType Directory -Force -Path $Target | Out-Null
     # 1. Stored files outside the tree, rewritten first (a copy kept beside the record), so a stop halfway can be undone.
@@ -192,11 +198,14 @@ if ($Apply) {
         $rec.defender = $true; & $save
         "Defender: exclusion moved from $Source to $Target"
     }
-    # 5. MODEL.md in each top folder: what it is, what uses it, its files.
+    # 5. MODEL.md in each top folder that has none: what it is, what uses it, its files. A person's own is left alone.
     foreach ($d in Get-ChildItem -LiteralPath $Target -Directory) {
+        if (Test-Path -LiteralPath (Join-Path $d.FullName 'MODEL.md')) { continue }
         $files = @(Get-ChildItem -LiteralPath $d.FullName -Recurse -File -Force | Where-Object { $_.Length -gt 1MB } | ForEach-Object { "| ``$($_.FullName.Substring($d.FullName.Length + 1))`` | $([math]::Round($_.Length / 1MB)) MB |" })
         $md = @("# $($d.Name)", '', $(if ($Uses.Contains($d.Name)) { $Uses[$d.Name] } else { '' }), '', "Moved here from $Source by stack\models.ps1 on $(Get-Date -Format 'yyyy-MM-dd'); undo with models.ps1 -Undo.", '', '| file | size |', '|---|---|') + $files
-        Write-Utf8 (Join-Path $d.FullName 'MODEL.md') ($md -join "`r`n") $false
+        $mdPath = Join-Path $d.FullName 'MODEL.md'
+        Write-Utf8 $mdPath ($md -join "`r`n") $false
+        $rec.modelMd += [ordered]@{ path = $mdPath; hash = (Get-FileHash -LiteralPath $mdPath).Hash }; & $save
     }
     "done: $(@($rec.moves).Count) moves, $(@($rec.files).Count) files rewritten; record $Record"
     exit 0
@@ -204,9 +213,16 @@ if ($Apply) {
 
 if ($Undo) {
     if (-not (Test-Path $Record)) { throw "No move record at $Record" }
+    Assert-EngineStopped
     $rec = Get-Content $Record -Raw | ConvertFrom-Json
+    # The MODEL.md files Apply wrote, unless someone changed them since (a record from before modelMd was kept: the
+    # ones that still read as written by this script).
+    $mds = if ($rec.PSObject.Properties['modelMd']) { @($rec.modelMd) } else {
+        @(Get-ChildItem -LiteralPath $rec.target -Directory -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName 'MODEL.md' } |
+          Where-Object { (Test-Path -LiteralPath $_) -and ((Get-Content -LiteralPath $_ -Raw) -match 'by stack\\models\.ps1 on \d{4}-\d\d-\d\d; undo with') } | ForEach-Object { [pscustomobject]@{ path = $_; hash = (Get-FileHash -LiteralPath $_).Hash } })
+    }
+    foreach ($md in $mds) { if ((Test-Path -LiteralPath $md.path) -and (Get-FileHash -LiteralPath $md.path).Hash -eq $md.hash) { Remove-Item -LiteralPath $md.path } elseif (Test-Path -LiteralPath $md.path) { "kept (changed since): $($md.path)" } }
     # In-tree rewrites first (their paths are in the new tree), then the moves back in reverse, then the outside files.
-    foreach ($d in Get-ChildItem -LiteralPath $rec.target -Directory -ErrorAction SilentlyContinue) { Remove-Item -LiteralPath (Join-Path $d.FullName 'MODEL.md') -ErrorAction SilentlyContinue }
     # A file as Apply left it gets its copy back; a file changed since (Strata rewrites launch files on each start, the
     # operator edits stack.json; a record without hashes counts as changed) keeps the change and gets its paths mapped back.
     function Restore-File($f) {

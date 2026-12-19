@@ -17,6 +17,7 @@ $StackPs1   = Join-Path $PSScriptRoot 'stack.ps1'
 $LogDir     = Join-Path (Get-PlodderData) 'logs'
 $ActionLog  = Join-Path $LogDir 'tray-last-action.log'
 $Icons      = Join-Path $Root 'dashboard\icons'
+. (Join-Path $Root 'dashboard\stack_default.ps1')   # Set-DefaultModel (Activate, and putting the default back)
 $Readme     = Join-Path $Root 'README.md'
 $Bench      = Join-Path $Root 'bench\run.ps1'
 $SerpPort   = 4098   # the web search server (task HarnessSerp); not in stack.json
@@ -137,17 +138,18 @@ function Update-Tray {
     $notify.Text = Get-Tip $key $script:state
 }
 # Runs a PowerShell script hidden; its whole output goes to tray-last-action.log; a balloon says how it ended.
-function Start-Action([string]$file, [string[]]$scriptArgs, [string]$label) {
+# $revert: the default model to put back if the action fails (Activate set a new one first).
+function Start-Action([string]$file, [string[]]$scriptArgs, [string]$label, [string]$revert = '') {
     if ($script:busy) { Show-Balloon 'Plodder' "Still busy: $($script:busy.Label)" 'Warning'; return }
     $cmd = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}" {1} > "{2}" 2>&1' -f $file, ($scriptArgs -join ' '), $ActionLog
     $p = Start-Process -FilePath 'cmd.exe' -ArgumentList ('/c "' + $cmd + '"') -WindowStyle Hidden -PassThru
-    $script:busy = @{ Process = $p; Label = $label }
+    $script:busy = @{ Process = $p; Label = $label; Revert = $revert }
     Show-Balloon 'Plodder' "$label..."
     Update-Tray
 }
 function Complete-Action {
     if (-not $script:busy -or -not $script:busy.Process.HasExited) { return }
-    $label = $script:busy.Label; $code = $script:busy.Process.ExitCode; $script:busy = $null
+    $label = $script:busy.Label; $code = $script:busy.Process.ExitCode; $revert = $script:busy.Revert; $script:busy = $null
     Update-Tray
     $lines = @(Get-Content $ActionLog -ErrorAction SilentlyContinue | Where-Object { $_.Trim() })
     if ($code -eq 0) {
@@ -155,7 +157,9 @@ function Complete-Action {
         Show-Balloon 'Plodder' "Done: $label`n$tail"
     } else {
         $last = $lines | Where-Object { $_ -match 'ERROR|failed|Timed out|did not|not up|problem' } | Select-Object -Last 1
-        Show-Balloon 'Plodder: failed' "$label failed. $last`nClick here for the log." 'Error'
+        $back = ''
+        if ($revert) { try { [void](Set-DefaultModel $StackFile $revert); $back = " The default is $revert again." } catch { } }
+        Show-Balloon 'Plodder: failed' "$label failed. $last$back`nClick here for the log." 'Error'
     }
 }
 function Open-Path([string]$path, [string]$app = $null) {
@@ -182,11 +186,11 @@ function Show-Question([string]$text) {
     return [System.Windows.Forms.MessageBox]::Show($text, 'Plodder', 'YesNo', 'Warning') -eq [System.Windows.Forms.DialogResult]::Yes
 }
 # Activate, Restart model and Stop stack take the model away from a running queue job: ask first (operator 2026-12-20).
-function Confirm-ModelChange([string]$action) {
+function Confirm-ModelChange([string]$action, [string]$effect = 'stops the model under it, and that step will likely fail') {
     $job = Get-QueueJob
     if (-not $job) { return $true }
     $what = [string]$job.text; if ($what.Length -gt 80) { $what = $what.Substring(0, 77) + '...' }
-    return [bool](Show-Question "A queue job is using the model now:`n`n$what`n`n$action now stops the model under it, and that step will likely fail. Go ahead?")
+    return [bool](Show-Question "A queue job is using the model now:`n`n$what`n`n$action now $effect. Go ahead?")
 }
 function Add-Sep { [void]$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator)) }
 
@@ -211,9 +215,10 @@ function Build-Menu {
                 param($sender, $e)
                 if (-not (Confirm-ModelChange "Activate $($sender.Tag.name)")) { return }
                 # stack.json's defaultModel becomes this model (a byte-preserving edit), then it loads; stack.ps1 commits stack.json.
-                try { . (Join-Path $Root 'dashboard\stack_default.ps1'); [void](Set-DefaultModel $StackFile ([string]$sender.Tag.id)) }
+                $prev = [string](Read-Stack).defaultModel
+                try { [void](Set-DefaultModel $StackFile ([string]$sender.Tag.id)) }
                 catch { Show-Balloon 'Plodder: failed' "Could not set the active model: $($_.Exception.Message)" 'Error'; return }
-                Start-Action $StackPs1 @('-Direct', '-Action', 'Restart', '-Model', [string]$sender.Tag.id) "Activating $($sender.Tag.name)"
+                Start-Action $StackPs1 @('-Direct', '-Action', 'Restart', '-Model', [string]$sender.Tag.id) "Activating $($sender.Tag.name)" $prev
             } (-not $busy) $m)
         }
     }
@@ -227,7 +232,7 @@ function Build-Menu {
     [void](Add-Item 'Edit settings (stack.json)' { Open-Path $StackFile 'notepad.exe' })
     [void](Add-Item 'Open README' { Open-Path $Readme } (Test-Path -LiteralPath $Readme))
     [void](Add-Item 'Open logs' { Start-Process explorer.exe -ArgumentList ('"{0}"' -f $LogDir) })
-    [void](Add-Item 'Speed check' { Start-Action $Bench @('-Suite', 'speed', '-Label', 'tray') 'Speed check' } (-not $busy -and $st.ModelUp -and (Test-Path -LiteralPath $Bench)))
+    [void](Add-Item 'Speed check' { if (Confirm-ModelChange 'Speed check' 'competes with it for the model: both run slower and the numbers mean little') { Start-Action $Bench @('-Suite', 'speed', '-Label', 'tray') 'Speed check' } } (-not $busy -and $st.ModelUp -and (Test-Path -LiteralPath $Bench)))
     Add-Sep
     [void](Add-Item 'Quit' { $notify.Visible = $false; [System.Windows.Forms.Application]::Exit() })
 }

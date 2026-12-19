@@ -62,4 +62,27 @@ $body = (Get-Content $Script -Raw)
 foreach ($l in 'Restart model', 'Stop stack') { Check "queue: '$l' asks first" ([bool]($body -match ("Add-Item '" + $l + "' \{ if \(Confirm-ModelChange"))) $true }
 Check 'queue: Activate asks first' ([bool]($body -match 'param\(\$sender, \$e\)\s+if \(-not \(Confirm-ModelChange')) $true
 
+# 5. Final review M3: Activate keeps the old default to put back; a failed restart puts it back and says so.
+$fns = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Complete-Action' }, $false))
+foreach ($f in $fns) { . ([scriptblock]::Create($f.Extent.Text)) }
+function Update-Tray { }
+function Show-Balloon([string]$title, [string]$text, [string]$kind = 'Info') { $script:balloon = "$title|$text" }
+function Set-DefaultModel([string]$Path, [string]$Id) { $script:reverted = $Id; 'changed' }
+function Get-StatusText($st) { 'status' }
+$ActionLog = Join-Path $env:TEMP 'plodder-test-action.log'; Set-Content $ActionLog 'ERROR: it broke'
+$script:reverted = ''
+$script:busy = @{ Process = [pscustomobject]@{ HasExited = $true; ExitCode = 1 }; Label = 'Activating Q6'; Revert = 'iq3' }
+Complete-Action
+Check 'activate failed: old default put back' $script:reverted 'iq3'
+Check 'activate failed: the balloon says so' ([bool]($script:balloon -match 'iq3')) $true
+$script:reverted = ''
+$script:busy = @{ Process = [pscustomobject]@{ HasExited = $true; ExitCode = 0 }; Label = 'Activating Q6'; Revert = 'iq3' }
+Complete-Action
+Check 'activate worked: nothing put back' $script:reverted ''
+Check 'activate passes the old default to Start-Action' ([bool]($body -match 'Start-Action \$StackPs1 @\(.*-Model.*\) "Activating \$\(\$sender\.Tag\.name\)" \$prev')) $true
+Remove-Item $ActionLog -ErrorAction SilentlyContinue
+
+# 6. Final review M13: the Speed check also asks first while a queue job runs.
+Check "queue: 'Speed check' asks first" ([bool]($body -match "Add-Item 'Speed check' \{ if \(Confirm-ModelChange 'Speed check' '")) $true
+
 if ($fails) { "$fails FAILED"; exit 1 } else { 'ALL OK'; exit 0 }

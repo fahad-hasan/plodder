@@ -7,7 +7,7 @@
 // The settings stack.json owns (the knob flags below) are written as the user's
 // flags (user_args, launch_set), as Strata's own app writes a hand-set flag, with drafting "manual" so Strata adds
 // no drafter of its own; args, args_written and args_derived get the merged list. Everything else in the file is
-// Strata's and is kept as it is. X.generated.sha256 holds the hash of what was written, so a hand edit made since
+// Strata's and is kept as it is. X.generated.sha256 holds the hash of the flags written, so a hand edit made since
 // is noticed (and replaced), and X.GENERATED.txt says where the file comes from.
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -60,9 +60,12 @@ export function strataLaunch(base: any, m: StackModel, drafters: Stack["drafters
 /** X.json for the profile "launch-X". */
 export const launchFile = (launchDir: string, m: StackModel) => join(launchDir, `${m.strataBase.replace(/^launch-/, "")}.json`);
 const sha = (s: string | Buffer) => createHash("sha256").update(s).digest("hex");
+/** The part of a launch file Plodder writes from stack.json. Strata rewrites the rest on each start (component paths,
+ *  versions, derived args), which is not an edit. */
+const knobs = (o: any) => sha(JSON.stringify([o?.user_args ?? null, o?.launch_set ?? null, o?.drafting ?? null, o?.effort ?? null]));
 
-/** Rewrites a model's launch file with stack.json's settings. overwroteEdit: the file changed since the last apply
- *  (by hand or by Strata); its knob flags are replaced, the rest is kept. */
+/** Rewrites a model's launch file with stack.json's settings. overwroteEdit: the flags Plodder writes were edited
+ *  since the last apply (by hand); they are replaced, the rest is kept. */
 export function applyStrata(m: StackModel, launchDir: string, drafters: Stack["drafters"]): { path: string; overwroteEdit: boolean } {
   const path = launchFile(launchDir, m), stem = path.replace(/\.json$/, "");
   const original = `${stem}.strata-original.json`, hashFile = `${stem}.generated.sha256`;
@@ -72,9 +75,9 @@ export function applyStrata(m: StackModel, launchDir: string, drafters: Stack["d
   }
   const raw = readFileSync(path, "utf8"), bom = raw.startsWith("\uFEFF");
   const text = (bom ? "\uFEFF" : "") + JSON.stringify(strataLaunch(JSON.parse(raw.replace(/^\uFEFF/, "")), m, drafters), null, 2) + "\n";
-  const overwroteEdit = existsSync(hashFile) && existsSync(path) && sha(readFileSync(path)) !== readFileSync(hashFile, "utf8").trim();
+  const overwroteEdit = existsSync(hashFile) && knobs(JSON.parse(raw.replace(/^\uFEFF/, ""))) !== readFileSync(hashFile, "utf8").trim();
   writeFileSync(path, text);
-  writeFileSync(hashFile, sha(text) + "\n");
+  writeFileSync(hashFile, knobs(JSON.parse(text.replace(/^\uFEFF/, ""))) + "\n");
   writeFileSync(`${stem}.GENERATED.txt`, `${path.split(/[\\/]/).pop()} is generated from Plodder's stack.json (model ${m.id}) each time the model starts.\n`
     + `Do not edit it: change stack.json instead. Strata's own file is kept as ${original.split(/[\\/]/).pop()}.\n`);
   return { path, overwroteEdit };

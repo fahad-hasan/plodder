@@ -1,4 +1,5 @@
-# bench/run.ps1: runs the bench on the PC against the active model (stack.json's defaultModel and its port).
+# bench/run.ps1: runs the bench on the PC against the model Strata is serving now (stack.ps1 -Action Status), which
+# names the results; not necessarily stack.json's defaultModel.
 # Plan 2026-12-19-plodder-takeover-plan, Task 8. The tray's Speed check runs it with -Suite speed.
 #   run.ps1 -Label <name> [-Suite speed|full] [-DryRun]
 # Raw results land in data\bench\runs\<label>-<time>\ as they are made (bench.py skips landed work on a rerun of the
@@ -10,8 +11,16 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '..\stack\Paths.ps1')
 if ($Label -notmatch '^[\w.-]+$') { throw "label '$Label': letters, digits, dot, dash and underscore only" }
 $stack = Get-Content (Join-Path (Get-PlodderRoot) 'stack.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-$model = $stack.models | Where-Object { $_.id -eq $stack.defaultModel } | Select-Object -First 1
-if (-not $model) { throw "stack.json: no defaultModel to bench" }
+# The stack.json entry whose name the status line shows as RUNNING, or $null.
+function Get-ServedModel($stack, [string[]]$statusLines) {
+    $line = @($statusLines | Where-Object { $_ -match '^Model\s+:\s+RUNNING\s+(.+?)\s+\(127\.0\.0\.1:\d+' }) | Select-Object -First 1
+    if (-not $line) { return $null }
+    $null = $line -match '^Model\s+:\s+RUNNING\s+(.+?)\s+\(127\.0\.0\.1:\d+'
+    return @($stack.models | Where-Object { $_.name -eq $Matches[1] }) | Select-Object -First 1
+}
+$status = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot '..\stack\stack.ps1') -Action Status *>&1 | ForEach-Object { "$_" })
+$model = Get-ServedModel $stack $status
+if (-not $model) { throw "no model is running (stack.ps1 -Action Status); start one first" }
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $outDir = Join-Path (Get-PlodderData) 'bench'
 $runDir = Join-Path $outDir "runs\$Label-$stamp"

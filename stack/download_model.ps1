@@ -31,12 +31,23 @@ $Hf       = Join-Path $env:USERPROFILE '.unsloth\studio\unsloth_studio\Scripts\h
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 
 if ($Status) { Get-Content $LogFile -Tail 15 -ErrorAction SilentlyContinue; exit 0 }
+$NoHf = "hf.exe not found at $Hf (it comes with Unsloth Studio): install Unsloth Studio, or download the files by hand into the model's folder"
+
+# A MODEL.md in a new model folder: where its files came from and what to do next. One that exists is kept.
+function Write-DownloadNote([string]$dir, [string]$repo, [string]$what) {
+    $md = Join-Path $dir 'MODEL.md'
+    if (Test-Path -LiteralPath $md) { return }
+    $text = @("# $(Split-Path $dir -Leaf)", '', "Source: https://huggingface.co/$repo ($what)", "Downloaded $(Get-Date -Format 'yyyy-MM-dd') by stack\download_model.ps1; rerun it to fetch missing files.", '',
+        "To run it in Plodder, see the README's ""Add a model"" section (Strata scan, launch, then a stack.json entry).") -join "`r`n"
+    [IO.File]::WriteAllText($md, $text + "`r`n", (New-Object Text.UTF8Encoding $false))
+}
 
 if ($Worker) {
     $req = Get-Content $ReqFile
     $Repo = $req[0]; $Variant = $req[1]; $LocalDir = $req[2]
     $Include = @(if ($req.Count -gt 3 -and $req[3]) { $req[3] -split ';' })
     "==== download start {0:yyyy-MM-dd HH:mm:ss}: {1} {2} -> {3}" -f (Get-Date), $Repo, $(if ($Include) { $Include -join ' ' } else { $Variant }), $LocalDir | Add-Content $LogFile
+    if (-not (Test-Path -LiteralPath $Hf)) { "ERROR: $NoHf" | Add-Content $LogFile; exit 1 }
     # Shards live in a folder named after the variant, or at the top level as <name>-<variant>*.gguf.
     $env:PYTHONIOENCODING = 'utf-8'
     $env:HF_HUB_DISABLE_PROGRESS_BARS = '1'
@@ -48,11 +59,13 @@ if ($Worker) {
     $incArgs = @(foreach ($pat in $patterns) { '--include'; $pat })
     & $Hf download $Repo @incArgs --local-dir $LocalDir *>> $LogFile
     $code = $LASTEXITCODE
+    if ($code -eq 0) { Write-DownloadNote $LocalDir $Repo $(if ($Include) { $Include -join ', ' } else { $Variant }) }
     "==== download end {0:yyyy-MM-dd HH:mm:ss}: exit {1}" -f (Get-Date), $code | Add-Content $LogFile
     exit $code
 }
 
 if (-not $Repo -or (-not $Variant -and -not $Include)) { throw 'Give -Repo and -Variant (or -Include)' }
+if (-not (Test-Path -LiteralPath $Hf)) { throw $NoHf }
 # A download already running would make the new one a silent no-op (IgnoreNew): refuse instead.
 if ((Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue).State -eq 'Running') { throw "A download is already running (task '$TaskName'); see -Status" }
 $LocalDir = Join-Path $ModelsDir ($Repo.Split('/')[-1])
