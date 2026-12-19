@@ -84,9 +84,22 @@ function Get-NewPath([string]$old) {
     if ($best) { return Join-Path $Target ($best[1] + $rel.Substring($best[0].Length)) }
     return Join-Path $Target ('_unused\' + $rel)
 }
-# Rewrites every D:\LLM Models path in a text, keeping how it was written (\, \\ in JSON, or /).
-function Convert-Text([string]$text) {
-    $re = [regex]::Escape($Source).Replace('\\', '(?:\\\\|\\|/)') + '(?:(?:\\\\|\\|/)[^"\r\n]*)?'
+# Where a path under the new tree came from (Undo of a file changed since the move): the root, a reverse alias, the
+# longest move rule, or _unused\<old name>; $null for a path no rule made (a model folder named later), left alone.
+function Get-OldPath([string]$new) {
+    $rel = $new.Substring($Target.Length).TrimStart('\')
+    if (-not $rel) { return $Source }
+    foreach ($k in $Aliases.Keys) { if ($Aliases[$k] -and $rel -ieq $Aliases[$k]) { return Join-Path $Source $k } }
+    $best = $null
+    foreach ($m in $Moves) { if (($rel -ieq $m[1] -or $rel.StartsWith($m[1] + '\', 'OrdinalIgnoreCase')) -and (-not $best -or $m[1].Length -gt $best[1].Length)) { $best = $m } }
+    if ($best) { return Join-Path $Source ($best[0] + $rel.Substring($best[1].Length)) }
+    if ($rel.StartsWith('_unused\', 'OrdinalIgnoreCase')) { return Join-Path $Source $rel.Substring(8) }
+    return $null
+}
+# Rewrites every path under $root in a text through $map, keeping how it was written (\, \\ in JSON, or /). The
+# root must end there or at a separator (D:\Models2 is another folder). $map returning $null leaves the path alone.
+function Convert-Text([string]$text, [string]$root = $Source, [scriptblock]$map = { param($p) Get-NewPath $p }) {
+    $re = [regex]::Escape($root).Replace('\\', '(?:\\\\|\\|/)') + '(?![\w.-])(?:(?:\\\\|\\|/)[^"\r\n]*)?'
     return [regex]::Replace($text, $re, [Text.RegularExpressions.MatchEvaluator] {
         param($m)
         $v = $m.Value; $sep = if ($v -match '\\\\') { '\\' } elseif ($v -match '/') { '/' } else { '\' }
@@ -94,7 +107,8 @@ function Convert-Text([string]$text) {
         if ($sep -eq '\\' -and $v -match '(\\+)$' -and $Matches[1].Length % 2 -eq 1) { $keep = '\'; $v = $v.Substring(0, $v.Length - 1) }   # the \ of an escaped quote
         $plain = ($v -replace '\\\\', '\' -replace '/', '\').TrimEnd('\')
         $trail = $v.Length -gt 0 -and ($v.EndsWith('\') -or $v.EndsWith('/'))
-        $new = (Get-NewPath $plain)
+        $new = & $map $plain
+        if ($null -eq $new) { return $m.Value }
         if ($trail) { $new += '\' }
         return $new.Replace('\', $sep) + $keep
     }, 'IgnoreCase')
@@ -140,7 +154,7 @@ if ($Apply) {
         if ($n -eq $t) { continue }
         $copy = Join-Path $copies ("{0:d3}-{1}" -f (++$i), (Split-Path $f -Leaf)); Copy-Item -LiteralPath $f $copy
         Write-Utf8 $f $n $bom
-        $rec.files += [ordered]@{ path = $f; copy = $copy }; & $save
+        $rec.files += [ordered]@{ path = $f; copy = $copy; hash = (Get-FileHash -LiteralPath $f).Hash }; & $save
         "rewrote $f"
     }
     # 2. The moves (renames on one drive), then what is left to _unused.
@@ -168,7 +182,7 @@ if ($Apply) {
         $bytes = [IO.File]::ReadAllBytes($f.FullName); $bom = $bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF
         $copy = Join-Path $copies ("{0:d3}-{1}" -f (++$i), $f.Name); Copy-Item -LiteralPath $f.FullName $copy
         Write-Utf8 $f.FullName $n $bom
-        $rec.files += [ordered]@{ path = $f.FullName; copy = $copy; inTree = $true }; & $save
+        $rec.files += [ordered]@{ path = $f.FullName; copy = $copy; inTree = $true; hash = (Get-FileHash -LiteralPath $f.FullName).Hash }; & $save
         "rewrote $($f.FullName)"
     }
     # 4. A Defender exclusion for the old folder follows the files (operator 2026-12-20: without it the Q6, which reads
@@ -193,15 +207,25 @@ if ($Undo) {
     $rec = Get-Content $Record -Raw | ConvertFrom-Json
     # In-tree rewrites first (their paths are in the new tree), then the moves back in reverse, then the outside files.
     foreach ($d in Get-ChildItem -LiteralPath $rec.target -Directory -ErrorAction SilentlyContinue) { Remove-Item -LiteralPath (Join-Path $d.FullName 'MODEL.md') -ErrorAction SilentlyContinue }
-    foreach ($f in @($rec.files) | Where-Object { $_.inTree }) { if (Test-Path -LiteralPath $f.copy) { Copy-Item -LiteralPath $f.copy $f.path -Force; "restored $($f.path)" } }
-    $moves = @($rec.moves); [array]::Reverse($moves)
-    foreach ($m in $moves) {
+    # A file as Apply left it gets its copy back; a file changed since (Strata rewrites launch files on each start, the
+    # operator edits stack.json; a record without hashes counts as changed) keeps the change and gets its paths mapped back.
+    function Restore-File($f) {
+        if (-not (Test-Path -LiteralPath $f.path)) { "missing, skipped: $($f.path)"; return }
+        if ($f.hash -and (Get-FileHash -LiteralPath $f.path).Hash -eq $f.hash -and (Test-Path -LiteralPath $f.copy)) { Copy-Item -LiteralPath $f.copy $f.path -Force; "restored $($f.path)"; return }
+        $bytes = [IO.File]::ReadAllBytes($f.path); $bom = $bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF
+        $t = [IO.File]::ReadAllText($f.path); $n = Convert-Text $t $rec.target { param($p) Get-OldPath $p }
+        if ($n -ne $t) { Write-Utf8 $f.path $n $bom }
+        "changed since the move, so its paths were put back and its other changes kept: $($f.path)"
+    }
+    foreach ($f in @($rec.files) | Where-Object { $_.inTree }) { Restore-File $f }
+    $back = @($rec.moves); [array]::Reverse($back)   # not $moves: names ignore case, and $Moves holds the rules
+    foreach ($m in $back) {
         if (-not (Test-Path -LiteralPath $m.to)) { "missing, skipped: $($m.to)"; continue }
         New-Item -ItemType Directory -Force -Path (Split-Path $m.from) | Out-Null
         Move-Item -LiteralPath $m.to $m.from
         "moved back $($m.to)"
     }
-    foreach ($f in @($rec.files) | Where-Object { -not $_.inTree }) { if (Test-Path -LiteralPath $f.copy) { Copy-Item -LiteralPath $f.copy $f.path -Force; "restored $($f.path)" } }
+    foreach ($f in @($rec.files) | Where-Object { -not $_.inTree }) { Restore-File $f }
     if ($rec.defender) { Add-MpPreference -ExclusionPath $rec.source; Remove-MpPreference -ExclusionPath $rec.target; "Defender: exclusion back on $($rec.source)" }
     Get-ChildItem -LiteralPath $rec.target -Recurse -Directory -Force -ErrorAction SilentlyContinue | Sort-Object { $_.FullName.Length } -Descending |
         Where-Object { -not (Get-ChildItem -LiteralPath $_.FullName -Force) } | ForEach-Object { Remove-Item -LiteralPath $_.FullName }

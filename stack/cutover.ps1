@@ -31,6 +31,17 @@ $Copies = @(
 )
 
 function Say([string]$s) { Write-Output $s }
+# Each child script is a step: a non-zero exit is said at once and listed at the end, and the cutover then ends with
+# exit 1 instead of saying it is done.
+$script:problems = @()
+function Invoke-Step([string]$what, [string]$file, [string[]]$more = @()) {
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $file @more
+    if ($LASTEXITCODE -ne 0) { $script:problems += "$what (exit $LASTEXITCODE)"; Say "PROBLEM: $what exited $LASTEXITCODE" }
+}
+function Complete-Cutover([string]$done) {
+    if ($script:problems) { Say "finished with problems: $($script:problems -join '; '). See the lines above; the model and services may not be as they should."; exit 1 }
+    Say $done; exit 0
+}
 function Get-Action([string]$name) {
     $t = Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
     if (-not $t) { return $null }
@@ -109,16 +120,15 @@ if ($To -eq 'repo') {
     }
     foreach ($c in $Copies) { Copy-Data (Join-Path $OldHarness $c[0]) (Join-Path $Data $c[1]) }
     foreach ($n in $Tasks) { if ($old.$n -and (Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue)) { Set-Action $n ([ordered]@{ execute = $old.$n.execute; arguments = (Convert-ToRepo $old.$n.arguments); workdir = (Convert-ToRepo $old.$n.workdir) }) } }
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$Root\opencode\apply-config.ps1"
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$Root\opencode\apply-cloud.ps1"
+    Invoke-Step 'apply-config' "$Root\opencode\apply-config.ps1"
+    Invoke-Step 'apply-cloud' "$Root\opencode\apply-cloud.ps1"
     if (Get-ScheduledTask -TaskName LocalLLMTray -ErrorAction SilentlyContinue) { Disable-ScheduledTask -TaskName LocalLLMTray | Out-Null }
     Stop-OldTray
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$Root\stack\install.ps1"
+    Invoke-Step 'install the tray app' "$Root\stack\install.ps1"
     Restart-Services
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$Root\stack\stack.ps1" -Action Restart
+    Invoke-Step 'restart the model' "$Root\stack\stack.ps1" @('-Action', 'Restart')
     Invoke-Desktop 'PlodderCutoverOc' 'opencode service restart' 60
-    Say "cutover to the repo done"
-    exit 0
+    Complete-Cutover 'cutover to the repo done'
 }
 
 # -To old: the saved actions back, the old tray back, the old opencode.json back.
@@ -137,11 +147,11 @@ foreach ($c in $Copies) { Copy-Data (Join-Path $Data $c[1]) (Join-Path $OldHarne
 foreach ($n in $Tasks) { if ($rec.tasks.$n -and (Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue)) { Set-Action $n $rec.tasks.$n } }
 $keptOc = Join-Path $RecordDir 'opencode.json'
 if (Test-Path $keptOc) { Copy-Item $OpencodeJson ("$OpencodeJson.repo-{0:yyyyMMdd-HHmmss}" -f (Get-Date)); Copy-Item $keptOc $OpencodeJson -Force }
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$Root\stack\install.ps1" -Uninstall
+Invoke-Step 'uninstall the tray app' "$Root\stack\install.ps1" @('-Uninstall')
 $keptLink = Join-Path $RecordDir 'desktop-Plodder.lnk'
 if (Test-Path $keptLink) { Copy-Item $keptLink $DesktopLink -Force }
 if (Get-ScheduledTask -TaskName LocalLLMTray -ErrorAction SilentlyContinue) { Enable-ScheduledTask -TaskName LocalLLMTray | Out-Null; Start-ScheduledTask -TaskName LocalLLMTray }
 Restart-Services
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$OldUtils\start_llm_remote.ps1" -Restart
+Invoke-Step 'restart the model with the old switch script' "$OldUtils\start_llm_remote.ps1" @('-Restart')
 Invoke-Desktop 'PlodderCutoverOc' 'opencode service restart' 60
-Say "back on the old folders"
+Complete-Cutover 'back on the old folders'

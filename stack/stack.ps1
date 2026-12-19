@@ -13,7 +13,7 @@
 # Usage:
 #   stack.ps1                              start the default model (or keep the running one)
 #   stack.ps1 -Action Start -Model <id>    start that model (swaps if another is loaded)
-#   stack.ps1 -Action Restart [-Model <id>]  reload even if it is loaded (after editing stack.json)
+#   stack.ps1 -Action Restart [-Model <id>]  reload even if it is loaded (after editing stack.json); no -Model: the default
 #   stack.ps1 -Action Stop                 stop the whole stack
 #   stack.ps1 -Action Status | List        print status / the models
 # A Start or Restart checks stack.json first (a problem stops it, with one line per problem) and afterwards commits
@@ -121,6 +121,9 @@ function Stop-Strata {
 function Start-Strata($entry, [bool]$force) {
     $running = Get-RunningModel
     if (-not $force -and $running -and $running.Id -eq $entry.id) { Write-Host "Strata: already running $($entry.name)" -ForegroundColor Green; return }
+    # Build the launch file first, writing nothing: a value apply cannot use (an unsupported drafter, a misspelt
+    # strataBase) refuses the start here, while the running model still runs.
+    [void](Invoke-StackCli @('apply', [string]$entry.id, '--dry'))
     Stop-Strata
     # The launch file from stack.json (context, VRAM reserve, drafter, vision; stack/strata.ts).
     Invoke-StackCli @('apply', [string]$entry.id) | ForEach-Object { Write-Host "  stack: $_" -ForegroundColor $(if ($_ -like 'note:*') { 'Yellow' } else { 'DarkGray' }) }
@@ -375,7 +378,8 @@ function Show-Status {
 
 # One action from the command line; returns the exit code. stack.json is checked first, so a bad file changes nothing.
 function Invoke-Action([string]$Action, [string]$Model) {
-    try { $script:Stack = Read-Stack } catch { Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red; return 1 }
+    # One ERROR: line per problem, so the tray's balloon (the last ERROR line) names a problem, not just the header.
+    try { $script:Stack = Read-Stack } catch { foreach ($l in ($_.Exception.Message -split "`r?`n" | Where-Object { $_.Trim() })) { Write-Host "ERROR: $l" -ForegroundColor Red }; return 1 }
     if ($Action -eq 'List') {
         $running = Get-RunningModel
         foreach ($m in $Stack.models) {
@@ -389,9 +393,10 @@ function Invoke-Action([string]$Action, [string]$Model) {
     try {
         if ($Action -eq 'Stop') { Stop-Stack; $ok = Test-StackDown }
         elseif ($Action -ne 'Status') {
-            # No -Model: keep whatever model is loaded, else start the default.
+            # No -Model: Restart loads stack.json's defaultModel (it applies the file); Start keeps whatever model is
+            # loaded, else starts the default.
             $running = Get-RunningModel
-            $entry = if ($Model) { Get-ModelEntry $Model } elseif ($running -and $running.Id) { Get-ModelEntry $running.Id } else { Get-ModelEntry '' }
+            $entry = if ($Model) { Get-ModelEntry $Model } elseif ($Action -eq 'Start' -and $running -and $running.Id) { Get-ModelEntry $running.Id } else { Get-ModelEntry '' }
             $force = $Action -eq 'Restart'
             if (-not $force -and (Test-StackUp $entry.id)) {
                 Write-Host "Everything is already running with $($entry.name)." -ForegroundColor Green

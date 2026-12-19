@@ -1,6 +1,7 @@
 // stack.json: Plodder's one settings file (plan 2026-12-19-plodder-takeover-plan, Task 3). readStack checks it and
 // returns one plain line per problem; any key starting with "_" is a note and is skipped everywhere.
 import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 export type Effort = "low" | "high" | "xhigh";
 export type Drafter = "dflash2" | "mtp" | "off";
@@ -84,6 +85,14 @@ export function readStack(file: string): { stack: Stack | null; errors: string[]
     const a = s.agents[id];
     if (!isObj(a)) { errors.push(`agents.${id}: must be a { ... } object`); continue; }
     checkKeys(a, { effort: { check: (v) => EFFORTS.includes(v), msg: "must be low, high or xhigh" }, thinking: { check: wholeAbove0, msg: "must be a whole number above 0" } }, `agents.${id}`, errors);
+  }
+  // Agent ids: the local agents opencode/agents.json makes (<key>-local) and its hidden harness agents. Checked when that
+  // file sits beside stack.json (the repo), so a misspelt id is refused instead of skipped on Restart.
+  const agentsFile = join(dirname(file), "opencode", "agents.json");
+  if (isObj(s.agents) && existsSync(agentsFile)) {
+    const a = JSON.parse(readFileSync(agentsFile, "utf8").replace(/^\uFEFF/, ""));
+    const known = [...(a.agents ?? []).filter((x: any) => isObj(x.models) && "local" in x.models).map((x: any) => `${x.key}-local`), ...(a.hidden ?? [])];
+    for (const id of keysOf(s.agents)) if (!known.includes(id)) errors.push(`agents.${id}: not an agent (agents: ${known.join(", ")})`);
   }
   if (errors.length) return { stack: null, errors };
   const clean = (o: any): any => Array.isArray(o) ? o.map(clean) : isObj(o) ? Object.fromEntries(keysOf(o).map((k) => [k, clean(o[k])])) : o;

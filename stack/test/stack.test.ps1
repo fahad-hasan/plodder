@@ -112,6 +112,37 @@ Check 'sync: an unlisted agent on an old copy goes to the plain model' ([bool]$o
 Check 'sync: a cloud agent kept' $oc.agents.'planner-opus'.model 'anthropic/claude-opus-5-5'
 Check 'sync: second run, no change' (Sync-OpencodeConfig) $false
 
+# 9. Final review I1: a launch file apply cannot build (an unsupported drafter, a misspelt strataBase) refuses the
+#    start before anything is stopped, so the running model keeps running.
+$script:state = @{ 'launch-q6' = 'ready'; 'launch-iq3' = 'stopped' }; $script:portOpen = $true; $script:calls = @(); $script:cli = @()
+function Get-RunningModel { return [pscustomobject]@{ Id = 'q6' } }
+function Invoke-StackCli([string[]]$Arguments) { $script:cli += ($Arguments -join ' '); if ($Arguments[0] -eq 'apply') { throw 'drafter mtp is not supported yet' }; return @() }
+try { Start-Strata $IQ $true; $err = '' } catch { $err = "$_" }
+Check 'apply fails: the start is refused' ([bool]($err -match 'not supported')) $true
+Check 'apply fails: the dry run came first' ($script:cli -join ' | ') 'apply iq3 --dry'
+Check 'apply fails: nothing stopped' ($script:calls -join ' | ') ''
+Check 'apply fails: Q6 still serving' $script:state['launch-q6'] 'ready'
+
+# 10. Final review I2: Restart with no -Model loads stack.json's defaultModel, even while another model runs; a plain
+#     Start keeps the loaded one.
+function Read-Stack { return $script:Stack }
+function Invoke-StackTask($entry, [bool]$force) { $script:started = "$($entry.id) $force" }
+function Test-StackUp([string]$id) { return $true }
+function Show-Status { }
+function Save-StackCommit { }
+$script:started = ''; [void](Invoke-Action -Action 'Restart' -Model '')
+Check 'restart, no model: the default (iq3) while q6 runs' $script:started 'iq3 True'
+$script:started = ''; function Test-StackUp([string]$id) { return $false }; [void](Invoke-Action -Action 'Start' -Model '')
+Check 'start, no model: the loaded one (q6)' $script:started 'q6 False'
+
+# 11. Final review I3: every problem line of a refused file starts with ERROR:, so the tray's balloon (the last line
+#     matching ERROR) shows a problem, not just the header.
+function Read-Stack { throw "stack.json has a problem; nothing was changed:`nmodels[0] (q6): unknown key ""effrot""`nagents.harness-workr: not an agent" }
+$script:said = @(); [void](Invoke-Action -Action 'Restart' -Model '')
+$errLines = @($script:said | ForEach-Object { $_ -split "`n" } | Where-Object { $_ -match '^ERROR' } | ForEach-Object { $_ -replace ' -ForegroundColor.*$', '' })   # the fake Write-Host keeps the switch words
+Check 'refused file: each line marked ERROR' $errLines.Count 3
+Check 'refused file: the last ERROR line is a problem' ($errLines[-1]) 'ERROR: agents.harness-workr: not an agent'
+
 # 8. Strata only.
 $text = Get-Content $Script -Raw
 foreach ($w in 'unsloth', 'llama', '8080') { Check "no '$w' in stack.ps1" ([bool]($text -match $w)) $false }

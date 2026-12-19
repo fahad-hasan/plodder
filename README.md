@@ -29,7 +29,7 @@ Double-click the icon to open the dashboard. Plodder also has a Start menu and a
 1. **Edit settings (stack.json)** in the tray. Every key is explained in the file's `_notes`. The usual ones are a
    model's `name` (the label shown everywhere), `effort` (`low`, `high`, `xhigh`), `context`, `drafter`, and the
    per-agent `agents` entries.
-2. Save, then **Restart model** in the tray. From a terminal:
+2. Save, then **Restart model** in the tray. Restart loads `defaultModel`, so a changed default goes live too. From a terminal:
    `powershell -File D:\Code\plodder\stack\stack.ps1 -Action Restart`
 
 A mistake (a misspelt key, a bad value) changes nothing. The tray and the dashboard show one line per problem
@@ -77,9 +77,9 @@ so they take their space once. Windows Defender skips `D:\Models` (a path exclus
 scanned.
 
 The move from `D:\LLM Models` (2026-12-20) is recorded in `data\models-moves.json`.
-`powershell -File D:\Code\plodder\stack\models.ps1 -Undo` puts every file, every rewritten setting and the
-Defender exclusion back, apart from the files no model used, which were deleted on 2026-12-20 (`_unused`).
-Stop the model first.
+`powershell -File D:\Code\plodder\stack\models.ps1 -Undo` puts every file and the Defender exclusion back, and puts
+the old paths back into every setting it rewrote; a setting changed since the move keeps that change. The files no
+model used were deleted on 2026-12-20 (`_unused`). Stop the model first.
 
 ## Add a model
 

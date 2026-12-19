@@ -36,5 +36,20 @@ Check 'old: no deletion' (@($out2 | Where-Object { $_ -match '\b(delete|purge|/M
 $same = $true; foreach ($n in $tasks) { $t = Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue; if ($(if ($t) { $t.Actions[0].Arguments } else { "" }) -ne $before[$n]) { $same = $false } }
 Check 'whatif changed no task' $same $true
 
+# 4. Final review I6: a step that fails is reported, and the cutover does not say it is done. The step runner is
+#    loaded from the script and run on two throwaway scripts.
+$ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $Script), [ref]$null, [ref]$null)
+$fns = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Say', 'Invoke-Step' }, $false))
+Check 'steps: Invoke-Step exists' ([bool]($fns | Where-Object { $_.Name -eq 'Invoke-Step' })) $true
+foreach ($f in $fns) { . ([scriptblock]::Create($f.Extent.Text)) }
+$okPs = Join-Path $tmp 'ok.ps1'; $badPs = Join-Path $tmp 'bad.ps1'; Set-Content $okPs 'exit 0'; Set-Content $badPs 'exit 3'
+$script:problems = @()
+if (Get-Command Invoke-Step -ErrorAction SilentlyContinue) { $o1 = @(Invoke-Step 'fine step' $okPs); $o2 = @(Invoke-Step 'broken step' $badPs) }
+Check 'steps: only the failing one recorded' ($script:problems -join ' | ') 'broken step (exit 3)'
+Check 'steps: the failure is said' ([bool]($o2 -match 'PROBLEM: broken step')) $true
+$text = Get-Content $Script -Raw
+Check 'steps: no child script runs outside Invoke-Step (its one call)' ([regex]::Matches($text, '(?m)^\s*& powershell\.exe').Count) 1
+Check 'steps: done is said only when nothing failed' ([regex]::Matches($text, 'Say "(cutover to the repo done|back on the old folders)"').Count) 0
+
 Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
 if ($fails) { "$fails FAILED"; exit 1 } else { 'ALL OK'; exit 0 }

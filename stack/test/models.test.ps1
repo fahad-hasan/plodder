@@ -70,8 +70,25 @@ Check 'rewrite: a file naming nothing untouched' ([IO.File]::ReadAllText($s4)) '
 Check 'rewrite: compat-bf16.json in the moved tree' ((Get-Content (Join-Path $dst '_strata\packs\p\compat-bf16.json') -Raw | ConvertFrom-Json).trunk) (Join-Path $dst '_strata\models\qwen4-35b-a3b\prepared\UD-Q6_K_XL\trunk40-UD-Q6_K_XL.gguf')
 Check 'apply: a second apply refuses' ([bool]((Run 'Apply') -match 'already exists')) $true
 
-# 3. Undo: every file back, every stored file byte-identical, no MODEL.md left behind.
+# Final review I5: a stored file changed after the move (Strata rewrites its launch files, the operator edits stack.json)
+# keeps that change on Undo; only its paths go back.
+$jj = Get-Content $s1 -Raw | ConvertFrom-Json; $jj | Add-Member later 'kept' -Force
+$jj | Add-Member newpath "$dst\Qwen4_Engram_Q8_0\Qwen4-35B-A3B-engram-Q8_0.gguf_file" -Force
+$jj | Add-Member other "$dst\Qwen4_ThinkingCap_Q6_K" -Force
+[IO.File]::WriteAllText($s1, ($jj | ConvertTo-Json -Depth 5))
+# 3. Undo: every file back, every unchanged stored file byte-identical, no MODEL.md left behind.
 $un = Run 'Undo'
+$u1 = Get-Content $s1 -Raw | ConvertFrom-Json
+Check 'undo, changed file: the later edit kept' $u1.later 'kept'
+Check 'undo, changed file: own_gguf_dir back' $u1.own_gguf_dir (Join-Path $src $q6)
+Check 'undo, changed file: data_dir back' $u1.data_dir (Join-Path $src 'tcap-data')
+Check 'undo, changed file: args path back' $u1.args[1] (Join-Path $src 'models\ThinkingCap-Qwen4-35B-A3B-RCO-GGUF\strata-names\Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf')
+Check 'undo, changed file: escaped quote kept' $u1.cmd "run `"$src\tcap-data\x\`""
+Check 'undo, changed file: the root back' $u1.root $src
+Check 'undo, changed file: a path written after the move goes back by the rules' $u1.newpath (Join-Path $src 'models\Qwen4-35B-A3B-GGUF\engram\Qwen4-35B-A3B-engram-Q8_0.gguf_file')
+Check 'undo, changed file: a path no rule covers is left alone' $u1.other "$dst\Qwen4_ThinkingCap_Q6_K"
+Check 'undo, changed file: said so' ([bool]($un -match 'changed since the move')) $true
+$before.Remove($s1)
 Check 'undo: says undone' ([bool]($un -match '^undone$')) $true
 Check 'undo: Q6 back' (Test-Path (Join-Path $src "$q6\ThinkingCap-Qwen4-35B-A3B-Q6_K-00001-of-00002.gguf")) $true
 Check 'undo: UD name back' (Test-Path (Join-Path $src "$q6\Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf")) $true

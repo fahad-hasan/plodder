@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readStack } from "../stack";
@@ -89,4 +89,16 @@ describe("drafters", () => {
     expect(errs({ ...ok, drafters: { dflash2: { pack: "p" }, eagle: {} } })).toEqual(["drafters.dflash2: vocab is missing", 'drafters: unknown drafter "eagle"']);
   });
   test("draftTap is one word", () => expect(errs(withModel({ draftTap: "block input" }))).toEqual([`models[0] (${Q6}): draftTap must be one word (e.g. block-input)`]));
+  // Final review I7: an agent id OpenCode does not have is refused (it would be skipped without a word on Restart).
+  test("agents: an id not in opencode/agents.json is refused", () => {
+    const repo = mkdtempSync(join(tmpdir(), "stack-agents-"));
+    mkdirSync(join(repo, "opencode"));
+    writeFileSync(join(repo, "opencode", "agents.json"), JSON.stringify({ agents: [{ key: "general", models: { local: {} } }, { key: "visual-review", models: { opus: {} } }], hidden: ["harness-worker"] }));
+    const f = join(repo, "stack.json");
+    writeFileSync(f, JSON.stringify({ ...ok, agents: { "harness-workr": { effort: "high" }, "general-local": { effort: "low" }, "harness-worker": { effort: "high" } } }));
+    expect(readStack(f).errors).toEqual(['agents.harness-workr: not an agent (agents: general-local, harness-worker)']);
+  });
+  test("agents: the repo's stack.json names only real agents", () => {
+    expect(readStack(REPO_STACK).errors).toEqual([]);
+  });
 });
