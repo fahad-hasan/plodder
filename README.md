@@ -70,7 +70,6 @@ D:\Models\
   Qwen4_MTP\                    MTP draft files from the Q5 era
   _strata\                      Strata's data folder: packs, prepared trunks, expert profiles, the DFlash2 drafter
   _cache\                       download caches; safe to empty
-  _unused\                      files no model uses; delete when you like
 ```
 
 Each folder has a `MODEL.md` that lists its files and what uses them. Several large files have two names (hard links),
@@ -79,7 +78,8 @@ scanned.
 
 The move from `D:\LLM Models` (2026-12-20) is recorded in `data\models-moves.json`.
 `powershell -File D:\Code\plodder\stack\models.ps1 -Undo` puts every file, every rewritten setting and the
-Defender exclusion back. Stop the model first.
+Defender exclusion back, apart from the files no model used, which were deleted on 2026-12-20 (`_unused`).
+Stop the model first.
 
 ## Add a model
 

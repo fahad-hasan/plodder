@@ -55,11 +55,11 @@
     "harness-judge": { "effort": "xhigh" }
   },
   "drafters": {
-    "_notes": "The DFlash2 draft model's files, for every model with drafter dflash2. D:\\Models\\_unused\\dflash2 holds the same two files (SHA-256 equal, 2026-12-19).",
+    "_notes": "The DFlash2 draft model's files, for every model with drafter dflash2.",
     "dflash2": {
       "pack": "D:\\Models\\_strata\\dflash2\\qwen4-35b-a3b-dflash2.q4_0-selq4.pack",
       "vocab": "D:\\Models\\_strata\\dflash2\\draft_vocab.bin"
     }
   },
-  "tools": { "cloudflared": "D:\\Code\\_utils\\cloudflared\\cloudflared.exe" }
+  "tools": { "cloudflared": "D:\\Tools\\cloudflared\\cloudflared.exe" }
 }

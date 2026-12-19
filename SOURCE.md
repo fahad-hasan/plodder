@@ -24,7 +24,6 @@ f10f8d3acdbcbc7a2a56cd527d2222cc276d1314f6a882761177c386d0d9f5ee  ./opencode/age
 d46a6064226b9bf7d05ab2fdbc6cc9f17436d08cb3ac1f08081c44e3f6ca5509  ./opencode/agents/reviewer.md
 7767553f7f604321558acca24ace25d146c1ff8a07861057daf46c06df3b9d12  ./opencode/agents/worker.md
 f5f8d637de55de7047a79315e6a3d1d76b69e54815046e2dc529e19e8ef74606  ./opencode/apply-cloud.ps1
-2dbdc950f57df828a7fd4e36a988d4ec09852533c278db966dea62d6a5b36258  ./opencode/apply-config.next.ps1
 b315b5bf225df0ba2a96b9b77ac425c02d7858d2ecf6967334f58ee4be88fc7f  ./opencode/apply-config.ps1
 4edbeaf2bb7c827f8529b181609066795f89844f95bb7c37c0bb52a2a3d43423  ./opencode/code-agent.md
 4edbeaf2bb7c827f8529b181609066795f89844f95bb7c37c0bb52a2a3d43423  ./opencode/code-agent.md.live-q5clean
