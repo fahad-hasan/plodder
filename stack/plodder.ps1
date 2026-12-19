@@ -173,6 +173,21 @@ function Add-Item([string]$text, [scriptblock]$onClick, [bool]$enabled = $true, 
     [void]$menu.Items.Add($it)
     return $it
 }
+# The queue job using the model now, from the dashboard (none when the dashboard does not answer).
+function Get-QueueJob {
+    try { $q = Invoke-RestMethod -Uri "http://127.0.0.1:$(Get-Port (Read-Stack) 'dashboard' 4097)/api/queue" -TimeoutSec 3 } catch { return $null }
+    return @($q.tasks) | Where-Object { $_.state -eq 'running' } | Select-Object -First 1
+}
+function Show-Question([string]$text) {
+    return [System.Windows.Forms.MessageBox]::Show($text, 'Plodder', 'YesNo', 'Warning') -eq [System.Windows.Forms.DialogResult]::Yes
+}
+# Activate, Restart model and Stop stack take the model away from a running queue job: ask first (operator 2026-12-20).
+function Confirm-ModelChange([string]$action) {
+    $job = Get-QueueJob
+    if (-not $job) { return $true }
+    $what = [string]$job.text; if ($what.Length -gt 80) { $what = $what.Substring(0, 77) + '...' }
+    return [bool](Show-Question "A queue job is using the model now:`n`n$what`n`n$action now stops the model under it, and that step will likely fail. Go ahead?")
+}
 function Add-Sep { [void]$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator)) }
 
 function Build-Menu {
@@ -194,6 +209,7 @@ function Build-Menu {
             if ($m.id -eq $st.Active.id) { $it = Add-Item "$($m.name)  (active)" $null $false; $it.Checked = $st.ModelUp; continue }
             [void](Add-Item "Activate $($m.name)" {
                 param($sender, $e)
+                if (-not (Confirm-ModelChange "Activate $($sender.Tag.name)")) { return }
                 # stack.json's defaultModel becomes this model (a byte-preserving edit), then it loads; stack.ps1 commits stack.json.
                 try { . (Join-Path $Root 'dashboard\stack_default.ps1'); [void](Set-DefaultModel $StackFile ([string]$sender.Tag.id)) }
                 catch { Show-Balloon 'Plodder: failed' "Could not set the active model: $($_.Exception.Message)" 'Error'; return }
@@ -202,8 +218,8 @@ function Build-Menu {
         }
     }
     Add-Sep
-    [void](Add-Item 'Restart model' { Start-Action $StackPs1 @('-Direct', '-Action', 'Restart') 'Restarting the model' } (-not $busy -and [bool]$st.Active))
-    [void](Add-Item 'Stop stack' { Start-Action $StackPs1 @('-Action', 'Stop') 'Stopping the stack' } (-not $busy -and ($st.ModelUp -or $st.OpencodeUp)))
+    [void](Add-Item 'Restart model' { if (Confirm-ModelChange 'Restart model') { Start-Action $StackPs1 @('-Direct', '-Action', 'Restart') 'Restarting the model' } } (-not $busy -and [bool]$st.Active))
+    [void](Add-Item 'Stop stack' { if (Confirm-ModelChange 'Stop stack') { Start-Action $StackPs1 @('-Action', 'Stop') 'Stopping the stack' } } (-not $busy -and ($st.ModelUp -or $st.OpencodeUp)))
     [void](Add-Item 'Start everything' { Start-Action $PSCommandPath @('-StartAll') 'Starting everything' } (-not $busy))
     Add-Sep
     $dash = Get-Port $st.Stack 'dashboard' 4097

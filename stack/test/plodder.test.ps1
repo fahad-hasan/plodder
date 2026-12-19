@@ -36,4 +36,30 @@ $text = (Get-Content $Script -Raw) + (Get-Content (Join-Path $PSScriptRoot '..\P
 foreach ($w in 'LLM', 'Unsloth', 'llama') { Check "no '$w' in the app" ([bool]($text -cmatch $w)) $false }
 
 Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+# 4. Final review I4 (operator 2026-12-20: "Ask first"): while a queue job runs, Activate, Restart model and Stop stack
+#    ask before taking the model away; with no job, or no dashboard, they go ahead without asking.
+$ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $Script), [ref]$null, [ref]$null)
+$fns = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Get-QueueJob', 'Confirm-ModelChange' }, $false))
+Check 'queue: the check exists' $fns.Count 2
+foreach ($f in $fns) { . ([scriptblock]::Create($f.Extent.Text)) }
+function Read-Stack { [pscustomobject]@{ ports = [pscustomobject]@{ dashboard = 4097 } } }
+function Get-Port($s, [string]$k, [int]$def) { 4097 }
+function Show-Question([string]$text) { $script:asked = $text; return $script:answer }
+function Invoke-RestMethod { param($Uri, $TimeoutSec) $script:url = $Uri; if ($script:down) { throw 'refused' }; [pscustomobject]@{ tasks = $script:tasks } }
+$script:down = $false; $script:asked = ''
+$script:tasks = @([pscustomobject]@{ state = 'done'; text = 'old' }, [pscustomobject]@{ state = 'running'; text = 'Build the racer track editor' })
+if ($fns.Count -eq 2) {
+    $script:answer = $false; $r1 = Confirm-ModelChange 'Restart model'
+    Check 'queue: job running, No: not done' $r1 $false
+    Check 'queue: the question names the job and the action' ([bool]($script:asked -match 'Build the racer track editor' -and $script:asked -match 'Restart model')) $true
+    Check 'queue: asked the dashboard' $script:url 'http://127.0.0.1:4097/api/queue'
+    $script:answer = $true; Check 'queue: job running, Yes: done' (Confirm-ModelChange 'Stop stack') $true
+    $script:asked = ''; $script:tasks = @([pscustomobject]@{ state = 'queued'; text = 'later' })
+    Check 'queue: no running job: done without asking' "$(Confirm-ModelChange 'Restart model') [$script:asked]" 'True []'
+    $script:down = $true; Check 'queue: dashboard down: done without asking' "$(Confirm-ModelChange 'Restart model') [$script:asked]" 'True []'
+}
+$body = (Get-Content $Script -Raw)
+foreach ($l in 'Restart model', 'Stop stack') { Check "queue: '$l' asks first" ([bool]($body -match ("Add-Item '" + $l + "' \{ if \(Confirm-ModelChange"))) $true }
+Check 'queue: Activate asks first' ([bool]($body -match 'param\(\$sender, \$e\)\s+if \(-not \(Confirm-ModelChange')) $true
+
 if ($fails) { "$fails FAILED"; exit 1 } else { 'ALL OK'; exit 0 }
