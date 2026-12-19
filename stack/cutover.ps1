@@ -65,9 +65,17 @@ function Invoke-Desktop([string]$name, [string]$command, [int]$waitSec = 120) {
     $d = (Get-Date).AddSeconds($waitSec); do { Start-Sleep 3 } while ((Get-ScheduledTask $name).State -eq 'Running' -and (Get-Date) -lt $d)
     Unregister-ScheduledTask $name -Confirm:$false
 }
-function Restart-Task([string]$name) {
-    if (-not (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue)) { return }
-    Stop-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue; Start-Sleep 2; Start-ScheduledTask -TaskName $name
+# Stopping a task ends only its top process; the servers under it (bun, node) keep their ports, so a restarted task
+# could not bind and the old code kept serving (cutover 2026-12-19). End every process running from the services'
+# folders, old and new, then start the tasks.
+function Restart-Services {
+    $dirs = @("$OldHarness\dashboard", "$OldHarness\serp", "$Root\dashboard", "$Root\serp") | ForEach-Object { [regex]::Escape($_) }
+    foreach ($n in $Running) { if (Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue) { Stop-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue } }
+    Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+        Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine -match ($dirs -join '|') -and $_.CommandLine -notmatch 'queue_job\.ps1|cutover\.ps1' } |
+        ForEach-Object { & taskkill.exe /PID $_.ProcessId /T /F 2>&1 | Out-Null }
+    Start-Sleep 2
+    foreach ($n in $Running) { if (Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue) { Start-ScheduledTask -TaskName $n } }
 }
 function Stop-OldTray {
     Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'powershell.exe' -and $_.CommandLine -match 'llm_tray\.ps1' } |
@@ -106,7 +114,7 @@ if ($To -eq 'repo') {
     if (Get-ScheduledTask -TaskName LocalLLMTray -ErrorAction SilentlyContinue) { Disable-ScheduledTask -TaskName LocalLLMTray | Out-Null }
     Stop-OldTray
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$Root\stack\install.ps1"
-    foreach ($n in $Running) { Restart-Task $n }
+    Restart-Services
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$Root\stack\stack.ps1" -Action Restart
     Invoke-Desktop 'PlodderCutoverOc' 'opencode service restart' 60
     Say "cutover to the repo done"
@@ -133,7 +141,7 @@ if (Test-Path $keptOc) { Copy-Item $OpencodeJson ("$OpencodeJson.repo-{0:yyyyMMd
 $keptLink = Join-Path $RecordDir 'desktop-Plodder.lnk'
 if (Test-Path $keptLink) { Copy-Item $keptLink $DesktopLink -Force }
 if (Get-ScheduledTask -TaskName LocalLLMTray -ErrorAction SilentlyContinue) { Enable-ScheduledTask -TaskName LocalLLMTray | Out-Null; Start-ScheduledTask -TaskName LocalLLMTray }
-foreach ($n in $Running) { Restart-Task $n }
+Restart-Services
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$OldUtils\start_llm_remote.ps1" -Restart
 Invoke-Desktop 'PlodderCutoverOc' 'opencode service restart' 60
 Say "back on the old folders"
