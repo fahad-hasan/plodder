@@ -27,12 +27,18 @@ function engine(n: string): Map<string, string> {
   for (const f of ["--serve", "--conversation-cache-min-free-mib", "--expert-profile-save", "--expert-profile-save-every"]) out.delete(f);
   return out;
 }
+/** The fixtures predate the model move (Task 10, 2026-12-20); the drafter's files moved with Strata's data folder. */
+const DRAFT_DIR = "D:\\Models\\_strata\\dflash2\\";
+function movedDrafter(m: Map<string, string>) {
+  for (const f of ["--draft-model", "--mtp-draft-vocab"]) if (m.has(f)) m.set(f, m.get(f)!.replace(/^D:\\LLM Models\\(tcap-data\\)?dflash2\\/, DRAFT_DIR));
+  return m;
+}
 const sorted = (m: Map<string, string>) => [...m.entries()].sort(([a], [b]) => a.localeCompare(b));
 
 describe("strataLaunch", () => {
   test("IQ3: today's stack.json gives the args its engine ran", () => {
     const got = strataLaunch(base("gsq-rco-iq3_xxs-256k"), model("iq3"), stack.drafters);
-    expect(sorted(pairs(got.args))).toEqual(sorted(engine("gsq-rco-iq3_xxs-256k")));
+    expect(sorted(pairs(got.args))).toEqual(sorted(movedDrafter(engine("gsq-rco-iq3_xxs-256k"))));
     expect(got.drafting).toBe("manual");
     expect(got.effort).toBe("high");
   });
@@ -41,9 +47,9 @@ describe("strataLaunch", () => {
     const want = engine("tcap-q6-256k");
     // The engine reads the learned profile Strata saves (expert_profile_save), not the one in the launch args.
     want.set("--expert-profile", pairs(base("tcap-q6-256k").args).get("--expert-profile")!);
-    // One drafter folder for both models: D:\LLM Models\dflash2 and tcap-data\dflash2 hold the same pack and vocab
-    // (SHA-256 equal, checked on the PC 2026-12-19).
-    for (const f of ["--draft-model", "--mtp-draft-vocab"]) want.set(f, want.get(f)!.replace("D:\\LLM Models\\dflash2\\", "D:\\LLM Models\\tcap-data\\dflash2\\"));
+    // One drafter folder for both models: D:\LLM Models\dflash2 and tcap-data\dflash2 held the same pack and vocab
+    // (SHA-256 equal, checked on the PC 2026-12-19); both map to the moved folder.
+    movedDrafter(want);
     expect(sorted(pairs(got.args))).toEqual(sorted(want));
     expect(got.effort).toBe("xhigh");
     expect(got.env).toEqual({ STRATA_PLE_AUTO_RAM: "0", STRATA_RESIDENT_HEADROOM_GIB: "4" });
