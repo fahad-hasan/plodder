@@ -227,14 +227,38 @@ function startEnv() {
     fs.mkdirSync(path.join(env.code, 'ui2', 'shots', 'deep'), { recursive: true });
     fs.writeFileSync(path.join(env.code, 'ui2', 'shots', 'before.png'), PNG1); fs.utimesSync(path.join(env.code, 'ui2', 'shots', 'before.png'), 1000, 1000);
     fs.writeFileSync(path.join(env.code, 'ui2', 'shots', 'deep', 'after.png'), PNG1);
+    fs.writeFileSync(path.join(env.code, 'ui2', 'shots', 'newest.png'), PNG1); fs.utimesSync(path.join(env.code, 'ui2', 'shots', 'newest.png'), new Date(Date.now() + 5000), new Date(Date.now() + 5000));
     await p.locator(`#q-${t2.id} details[data-shots] summary`).click();
     await waitUntil('ui2 gallery loads', async () => (await p.locator(`#q-${t2.id} .shotgrid .shot`).count()) > 0);
-    expect('ui2 gallery: only the picture saved during the chain', String(await p.locator(`#q-${t2.id} .shotgrid .shot`).count()), '1');
+    expect('ui2 gallery: only the pictures saved during the chain', String(await p.locator(`#q-${t2.id} .shotgrid .shot`).count()), '2');
     expect('ui2 gallery: grouped under the step that was running', String((await p.locator(`#q-${t2.id} .shotgroup`).first().innerText()).includes('Step 5')), 'true');
-    expect('ui2 gallery: summary counts it', String((await p.locator(`#q-${t2.id} details[data-shots] summary`).innerText()).includes('1')), 'true');
+    expect('ui2 gallery: summary counts them', String((await p.locator(`#q-${t2.id} details[data-shots] summary`).innerText()).includes('2')), 'true');
     await p.locator(`#q-${t2.id} .shotgrid .shot`).first().click(); await p.waitForTimeout(300);
-    expect('gallery viewer opens the picture', String((await p.locator('#shotview img').getAttribute('src')).includes('after.png')), 'true');
-    expect('gallery viewer names it', String((await p.locator('#shotview').innerText()).includes('shots/deep/after.png')), 'true');
+    const big = async () => await p.locator('#shotview > img').getAttribute('src');
+    expect('gallery viewer opens the newest picture', String((await big()).includes('newest.png')), 'true');
+    // Low-res copies in the grid and the strip; the viewer shows the original and a tap zooms it to real size and back.
+    expect('gallery grid uses small copies', String((await p.locator(`#q-${t2.id} .shotgrid img`).first().getAttribute('src')).startsWith('/api/files/thumb?')), 'true');
+    expect('gallery viewer shows the original', String((await big()).startsWith('/api/files/raw?')), 'true');
+    expect('gallery thumbnail route answers with a picture', String((await p.evaluate(async (u) => (await fetch(u)).headers.get('content-type'), await p.locator(`#q-${t2.id} .shotgrid img`).first().getAttribute('src')))), 'image/png');
+    await p.locator('#shotview > img').click(); await p.waitForTimeout(200);
+    expect('gallery viewer: a tap zooms to real size', String(await p.locator('#shotview.zoomed').count()), '1');
+    await p.locator('#shotview > img').click(); await p.waitForTimeout(200);
+    expect('gallery viewer: another tap fits it again', String(await p.locator('#shotview.zoomed').count()), '0');
+    expect('gallery viewer names it', String((await p.locator('#shotview').innerText()).includes('shots/newest.png')), 'true');
+    // Swipe left for the next (older) picture, right to come back; a strip of thumbnails along the bottom, the open one marked.
+    expect('gallery viewer: a thumbnail per picture', String(await p.locator('#shotview .shotstrip img').count()), '2');
+    expect('gallery viewer: the open thumbnail is marked', String(await p.locator('#shotview .shotstrip .on').count()), '1');
+    const swipe = (dx) => p.evaluate((dx) => {
+      const el = document.querySelector('#shotview'), t = (x) => new Touch({ identifier: 1, target: el, clientX: x, clientY: 300 });
+      el.dispatchEvent(new TouchEvent('touchstart', { touches: [t(200)], changedTouches: [t(200)], bubbles: true }));
+      el.dispatchEvent(new TouchEvent('touchend', { touches: [], changedTouches: [t(200 + dx)], bubbles: true }));
+    }, dx);
+    await swipe(-120); await p.waitForTimeout(200);
+    expect('gallery viewer: swipe left shows the older picture', String((await big()).includes('after.png')), 'true');
+    await swipe(120); await p.waitForTimeout(200);
+    expect('gallery viewer: swipe right goes back', String((await big()).includes('newest.png')), 'true');
+    await p.locator('#shotview .shotstrip button').nth(1).click(); await p.waitForTimeout(200);
+    expect('gallery viewer: a tap on a thumbnail opens it', String((await big()).includes('after.png')), 'true');
     await p.keyboard.press('Escape'); await p.waitForTimeout(200);
     expect('gallery viewer closes on Escape', String(await p.locator('#shotview').isVisible()), 'false');
     await shot('ui2-gallery', p.locator(`#q-${t2.id}`));
@@ -242,7 +266,7 @@ function startEnv() {
     await p.goto(p.url().split('#')[0] + '#projects/sess%3A' + gst2.steps[4].sessions[0]); await p.waitForTimeout(2500);
     await p.locator('#main details[data-shots] summary').click();
     await waitUntil('session gallery loads', async () => (await p.locator('#main .shotgrid .shot').count()) > 0);
-    expect('session page gallery: the picture saved since the session started', String(await p.locator('#main .shotgrid .shot').count()), '1');
+    expect('session page gallery: the pictures saved since the session started', String(await p.locator('#main .shotgrid .shot').count()), '2');
     await p.goto(p.url().split('#')[0] + '#queue'); await p.waitForTimeout(800);
     expect('ui8 rows after retry', await rows(t8.id), 'Coder:done');
     for (const [id, name] of [[t2.id, 'ui2'], [t5.id, 'ui5'], [t6.id, 'ui6'], [t8.id, 'ui8']]) await shot(`${name}-done`, p.locator(`#q-${id}`));

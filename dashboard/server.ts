@@ -14,6 +14,7 @@ import { createResolver, strataSlot, strataTimings } from "./modelserver";
 import { chainCost, chainSessionIds, transpileTs } from "./chaincost";
 import { createProject } from "./newproject";
 import { listDir, parseRef, projectDir, rawImage, readText, recentImages } from "./files";
+import { thumbPng } from "./thumbs";
 import { parseServers, realOps, Runner } from "./servers";
 import { sshUserFor } from "./sshlink";
 import { DownWatch, taskNotes, type Note, type TaskSnap } from "./notify";
@@ -90,6 +91,7 @@ function authHeader(): string {
 }
 
 const cache = new Map<string, { at: number; data: any[] }>();
+const thumbCache = new Map<string, Buffer>();   // gallery thumbnails (plan 2026-12-19-screenshot-gallery-and-tool), oldest dropped past 400
 let ocUp = false;
 /** A session is working while its last busy mark is newer than its last idle mark. A session still in its first
  *  turn has no idle mark yet (OpenCode only sets it when the turn ends), so a missing idle counts as 0. */
@@ -987,6 +989,18 @@ Bun.serve({
       if (proj && route === "read") { const r = readText(proj, rel); if (r) return json(r); }
       // The screenshot gallery (plan 2026-12-19-screenshot-gallery-and-tool): pictures saved since `since` (ms).
       if (proj && route === "recent") return json(recentImages(proj, Number(url.searchParams.get("since")) || 0));
+      // A small copy for the gallery's grid and strip (plan 2026-12-19-screenshot-gallery-and-tool), kept in memory by
+      // file and time; anything it cannot shrink is served as it is.
+      if (proj && route === "thumb") {
+        const r = rawImage(proj, rel);
+        if (r) {
+          const w = Math.min(640, Math.max(64, Number(url.searchParams.get("w")) || 320)), st = statSync(r.file), k = `${r.file}|${st.mtimeMs}|${w}`;
+          let t = thumbCache.get(k);
+          if (!t && r.type === "image/png" && st.size < 40_000_000) { t = thumbPng(readFileSync(r.file), w) ?? undefined; if (t) { thumbCache.set(k, t); if (thumbCache.size > 400) thumbCache.delete(thumbCache.keys().next().value!); } }
+          const headers = { "cache-control": "private, max-age=86400", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'" };
+          return t ? new Response(t, { headers: { ...headers, "content-type": "image/png" } }) : new Response(Bun.file(r.file), { headers: { ...headers, "content-type": r.type } });
+        }
+      }
       if (proj && route === "raw") {
         const r = rawImage(proj, rel);
         if (r) return new Response(Bun.file(r.file), { headers: { "content-type": r.type, "cache-control": "no-cache", "x-content-type-options": "nosniff",

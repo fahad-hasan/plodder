@@ -585,7 +585,14 @@
   .shot span { display: block; padding: 3px 6px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #shotview { position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,.88); display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 12px; gap: 8px; }
   #shotview[hidden] { display: none; }
-  #shotview img { max-width: 100%; max-height: calc(100vh - 90px); object-fit: contain; border-radius: 6px; }
+  #shotview > img { max-width: 100%; max-height: calc(100vh - 170px); object-fit: contain; border-radius: 6px; cursor: zoom-in; touch-action: pan-y pinch-zoom; }
+  #shotview.zoomed { justify-content: flex-start; align-items: flex-start; overflow: auto; }
+  #shotview.zoomed > img { max-width: none; max-height: none; cursor: zoom-out; }
+  #shotview.zoomed .bar, #shotview.zoomed .shotstrip { position: sticky; left: 0; }
+  .shotstrip { display: flex; gap: 6px; overflow-x: auto; max-width: 100%; padding: 2px; scrollbar-width: thin; }
+  .shotstrip button { flex: none; padding: 0; border: 2px solid transparent; border-radius: 5px; background: none; cursor: pointer; }
+  .shotstrip button.on { border-color: #f5c84c; }
+  .shotstrip img { display: block; height: 52px; width: auto; border-radius: 3px; }
   #shotview .bar { display: flex; gap: 8px; align-items: center; color: #eee; font-size: 13px; max-width: 100%; overflow-wrap: anywhere; }
   .cmsgs li { border-top: 1px solid var(--line); padding: 6px 0; overflow-wrap: anywhere; }
   .cmsgs li .small { white-space: pre-wrap; }
@@ -2276,6 +2283,7 @@ const chainCache = {}, costCache = {}, noteDraft = {}, outCache = {}, msgDraft =
 const shotCache = {}, shotGroupsOf = {};
 let shotView = null;
 const shotSrc = (dir, x) => `/api/files/raw?${fq(dir, x.path)}&v=${x.mtime}`;
+const shotThumb = (dir, x) => `/api/files/thumb?${fq(dir, x.path)}&w=320&v=${x.mtime}`;   // low-res copy for grids and the strip
 /** A "Screenshots" section that loads when opened. groups(images) gives [label, images][]; live sections reload. */
 function shotsSection(key, dir, since, live, groups) {
   const c = shotCache[key];
@@ -2285,7 +2293,7 @@ function shotsSection(key, dir, since, live, groups) {
   if (c) {
     const gs = groups ? groups(c.images) : [["", c.images]];
     let idx = 0;
-    inner = c.images.length ? gs.filter(([, xs]) => xs.length).map(([label, xs]) => `<div class="shotgroup">${label ? `<div class="small"><b>${esc(label)}</b> · ${xs.length}</div>` : ""}<div class="shotgrid">${xs.map((x) => `<button type="button" class="shot" data-shot="${esc(key)}" data-i="${c.images.indexOf(x)}"><img loading="lazy" alt="${esc(x.path)}" src="${shotSrc(dir, x)}"><span>${clock(x.mtime)} · ${esc(fileName(x.path))}</span></button>`).join("")}</div></div>`).join("")
+    inner = c.images.length ? gs.filter(([, xs]) => xs.length).map(([label, xs]) => `<div class="shotgroup">${label ? `<div class="small"><b>${esc(label)}</b> · ${xs.length}</div>` : ""}<div class="shotgrid">${xs.map((x) => `<button type="button" class="shot" data-shot="${esc(key)}" data-i="${c.images.indexOf(x)}"><img loading="lazy" alt="${esc(x.path)}" src="${shotThumb(dir, x)}"><span>${clock(x.mtime)} · ${esc(fileName(x.path))}</span></button>`).join("")}</div></div>`).join("")
       : '<div class="small muted">No pictures saved in the project yet.</div>';
     if (c.more) inner += `<div class="small muted" style="margin-top:6px">${c.more} older not shown.</div>`;
   }
@@ -2306,27 +2314,44 @@ async function loadShots(d) {
 async function refreshShots() { await Promise.all([...document.querySelectorAll("details[data-shots][open]")].map(loadShots)); }
 function drawShotView() {
   const v = $("#shotview");
-  if (!shotView) { v.hidden = true; v.innerHTML = ""; return; }
+  if (!shotView) { v.hidden = true; v.innerHTML = ""; v.classList.remove("zoomed"); return; }
   const c = shotCache[shotView.key], g = shotGroupsOf[shotView.key], x = c?.images[shotView.i];
   if (!x) { shotView = null; return drawShotView(); }
-  v.innerHTML = `<img alt="${esc(x.path)}" src="${shotSrc(g.dir, x)}"><div class="bar"><button type="button" class="btn" data-shotnav="-1" ${shotView.i <= 0 ? "disabled" : ""}>\u2039 Newer</button><span>${esc(x.path)} · ${clock(x.mtime)} · ${shotView.i + 1} of ${c.images.length}</span><button type="button" class="btn" data-shotnav="1" ${shotView.i >= c.images.length - 1 ? "disabled" : ""}>Older \u203a</button><button type="button" class="btn" data-shotclose>Close</button></div>`;
+  // The original at full resolution; a tap zooms to its real size and back. Swipe or the strip to move.
+  v.classList.toggle("zoomed", !!shotView.zoom);
+  v.innerHTML = `<img alt="${esc(x.path)}" src="${shotSrc(g.dir, x)}" data-shotzoom title="${shotView.zoom ? "Fit to screen" : "Real size"}">`
+    + `<div class="bar"><button type="button" class="btn" data-shotnav="-1" ${shotView.i <= 0 ? "disabled" : ""}>\u2039 Newer</button><span>${esc(x.path)} · ${clock(x.mtime)} · ${shotView.i + 1} of ${c.images.length}</span><button type="button" class="btn" data-shotnav="1" ${shotView.i >= c.images.length - 1 ? "disabled" : ""}>Older \u203a</button><button type="button" class="btn" data-shotclose>Close</button></div>`
+    + `<div class="shotstrip">${c.images.map((y, i) => `<button type="button" data-shotgo="${i}" class="${i === shotView.i ? "on" : ""}" aria-label="${esc(y.path)}"><img loading="lazy" alt="" src="${shotThumb(g.dir, y)}"></button>`).join("")}</div>`;
   v.hidden = false;
+  v.querySelector(".shotstrip .on")?.scrollIntoView({ block: "nearest", inline: "center" });
 }
+const shotGo = (i) => { const n = shotCache[shotView.key]?.images.length ?? 0; if (i >= 0 && i < n) { shotView = { ...shotView, i, zoom: false }; drawShotView(); } };
 document.addEventListener("click", (e) => {
   const b = e.target.closest?.("[data-shot]");
-  if (b) { shotView = { key: b.dataset.shot, i: Number(b.dataset.i) }; return drawShotView(); }
+  if (b) { shotView = { key: b.dataset.shot, i: Number(b.dataset.i), zoom: false }; return drawShotView(); }
   if (!shotView) return;
   const nav = e.target.closest?.("[data-shotnav]");
-  if (nav) { shotView.i += Number(nav.dataset.shotnav); return drawShotView(); }
+  if (nav) return shotGo(shotView.i + Number(nav.dataset.shotnav));
+  const go = e.target.closest?.("[data-shotgo]");
+  if (go) return shotGo(Number(go.dataset.shotgo));
+  if (e.target.closest?.("[data-shotzoom]")) { if (!swiped) { shotView.zoom = !shotView.zoom; drawShotView(); } return; }
   if (e.target.closest?.("[data-shotclose]") || e.target.id === "shotview") { shotView = null; drawShotView(); }
 });
 document.addEventListener("keydown", (e) => {
   if (!shotView) return;
-  const n = shotCache[shotView.key]?.images.length ?? 0;
   if (e.key === "Escape") { shotView = null; drawShotView(); e.preventDefault(); }
-  else if (e.key === "ArrowRight" && shotView.i < n - 1) { shotView.i++; drawShotView(); }
-  else if (e.key === "ArrowLeft" && shotView.i > 0) { shotView.i--; drawShotView(); }
+  else if (e.key === "ArrowRight") shotGo(shotView.i + 1);
+  else if (e.key === "ArrowLeft") shotGo(shotView.i - 1);
 });
+// Swipe left for the next (older) picture, right for the newer one; not while zoomed in, where a drag pans.
+let swipeAt = null, swiped = false;
+$("#shotview").addEventListener("touchstart", (e) => { swipeAt = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null; swiped = false; }, { passive: true });
+$("#shotview").addEventListener("touchend", (e) => {
+  if (!swipeAt || !shotView || shotView.zoom || e.target.closest?.(".shotstrip")) return;
+  const t = e.changedTouches[0], dx = t.clientX - swipeAt.x, dy = t.clientY - swipeAt.y;
+  swipeAt = null;
+  if (Math.abs(dx) > 50 && Math.abs(dx) > 1.5 * Math.abs(dy)) { swiped = true; setTimeout(() => { swiped = false; }, 400); shotGo(shotView.i + (dx < 0 ? 1 : -1)); }
+}, { passive: true });
 /** A chain's pictures under the step that was running when each was saved. */
 function chainShotGroups(t) {
   const steps = chainSteps(t), st = chainCache[t.id]?.state?.steps ?? [];
