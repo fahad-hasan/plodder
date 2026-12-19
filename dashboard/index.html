@@ -583,9 +583,9 @@
   .shot { display: block; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--card, #111); cursor: pointer; overflow: hidden; text-align: left; color: inherit; font: inherit; }
   .shot img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; }
   .shot span { display: block; padding: 3px 6px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #shotview { position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,.88); display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 12px; gap: 8px; }
+  #shotview { position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,.95); display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 12px; gap: 8px; }
   #shotview[hidden] { display: none; }
-  #shotview > img { max-width: 100%; max-height: calc(100vh - 170px); object-fit: contain; border-radius: 6px; cursor: zoom-in; touch-action: pan-y pinch-zoom; }
+  #shotview > img { flex: 0 1 auto; min-height: 0; max-width: 100%; max-height: calc(100vh - 170px); object-fit: contain; border-radius: 6px; cursor: zoom-in; touch-action: pan-y pinch-zoom; }
   #shotview.zoomed { justify-content: flex-start; align-items: flex-start; overflow: auto; }
   #shotview.zoomed > img { max-width: none; max-height: none; cursor: zoom-out; }
   #shotview.zoomed .bar, #shotview.zoomed .shotstrip { position: sticky; left: 0; }
@@ -593,7 +593,8 @@
   .shotstrip button { flex: none; padding: 0; border: 2px solid transparent; border-radius: 5px; background: none; cursor: pointer; }
   .shotstrip button.on { border-color: #f5c84c; }
   .shotstrip img { display: block; height: 52px; width: auto; border-radius: 3px; }
-  #shotview .bar { display: flex; gap: 8px; align-items: center; color: #eee; font-size: 13px; max-width: 100%; overflow-wrap: anywhere; }
+  #shotview > .bar, #shotview > .shotstrip { flex: none; }   /* on a short screen the picture gives way, not these */
+  #shotview .bar { display: flex; flex-wrap: wrap; justify-content: center; min-height: 32px; gap: 8px; align-items: center; color: #eee; font-size: 13px; max-width: 100%; overflow-wrap: anywhere; }
   .cmsgs li { border-top: 1px solid var(--line); padding: 6px 0; overflow-wrap: anywhere; }
   .cmsgs li .small { white-space: pre-wrap; }
   .cmsgbox { margin-top: 8px; }

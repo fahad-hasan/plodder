@@ -240,6 +240,13 @@ function startEnv() {
     expect('gallery grid uses small copies', String((await p.locator(`#q-${t2.id} .shotgrid img`).first().getAttribute('src')).startsWith('/api/files/thumb?')), 'true');
     expect('gallery viewer shows the original', String((await big()).startsWith('/api/files/raw?')), 'true');
     expect('gallery thumbnail route answers with a picture', String((await p.evaluate(async (u) => (await fetch(u)).headers.get('content-type'), await p.locator(`#q-${t2.id} .shotgrid img`).first().getAttribute('src')))), 'image/png');
+    // On a phone the picture gives way, not the buttons: the bar keeps its height and sits below the picture.
+    const vp = p.viewportSize(); await p.setViewportSize({ width: 430, height: 760 }); await p.waitForTimeout(200);
+    const box = async (s) => await p.locator(s).boundingBox();
+    const [ib, bb, sb] = [await box('#shotview > img'), await box('#shotview .bar'), await box('#shotview .shotstrip')];
+    expect('gallery viewer on a phone: the bar keeps its height', String(bb.height >= 28), 'true');
+    expect('gallery viewer on a phone: picture, bar and strip do not overlap', String(ib.y + ib.height <= bb.y + 1 && bb.y + bb.height <= sb.y + 1 && sb.y + sb.height <= 760), 'true');
+    await p.setViewportSize(vp); await p.waitForTimeout(200);
     await p.locator('#shotview > img').click(); await p.waitForTimeout(200);
     expect('gallery viewer: a tap zooms to real size', String(await p.locator('#shotview.zoomed').count()), '1');
     await p.locator('#shotview > img').click(); await p.waitForTimeout(200);
