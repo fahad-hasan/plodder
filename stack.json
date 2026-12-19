@@ -15,7 +15,7 @@
   "tailscaleServe": true,
   "models": [
     {
-      "id": "qwen4-35b-a3b-strata-thinkingcap-iq3",
+      "id": "qwen4-35b-a3b-strata-thinkingcap-iq3", "folder": "D:\\Models\\Qwen4_ThinkingCap_IQ3_XXS",
       "name": "Qwen4 TC IQ3_XXS",
       "strataBase": "launch-gsq-rco-iq3_xxs-256k",
       "port": 8890,
@@ -31,7 +31,7 @@
       "_notes": "BottleCap ThinkingCap RCO-IQ3_XXS, live since 2026-12-19 (plan 2026-12-19-thinkingcap-iq3xxs). Values are what the engine ran on 2026-12-19 with Strata choosing the drafter."
     },
     {
-      "id": "qwen4-35b-a3b-strata-thinkingcap-q6",
+      "id": "qwen4-35b-a3b-strata-thinkingcap-q6", "folder": "D:\\Models\\Qwen4_ThinkingCap_Q6_K",
       "name": "Qwen4 TC Q6_K",
       "strataBase": "launch-tcap-q6-256k",
       "port": 8890,

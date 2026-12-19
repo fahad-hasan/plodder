@@ -1,8 +1,6 @@
 # download_model.ps1
-# Downloads a GGUF quant as plain files into the models folder:
-#   D:\LLM Models\models\<repo name>\<variant>\*.gguf
-# Point a model entry's "path" in llm-stack.json at the first .gguf file to run it.
-# (Models fetched earlier through Unsloth live in its Hugging Face cache, D:\LLM Models\hub.)
+# Downloads a GGUF quant as plain files into a model folder under D:\Models (one folder per model, see MODEL.md
+# in each): with -Model, the folder that model's entry in stack.json names ("folder"); without, D:\Models\<repo name>.
 # Resumable and idempotent: rerun it and finished files are skipped.
 #
 # Over SSH it runs itself as a non-elevated scheduled task (SSH is elevated, which breaks
@@ -11,19 +9,22 @@
 #   download_model.ps1 -Repo unsloth/Qwen4-35B-A3B-GGUF -Variant UD-Q3_K_XL
 #   download_model.ps1 -Repo unsloth/Qwen4-35B-A3B-GGUF -Include 'engram/*Q8_0*','UD-Q5_K_XL/*-00001-of-*.gguf'
 #       (-Include: only these files, as hf --include patterns; -Variant is then optional)
+#   download_model.ps1 -Repo unsloth/Qwen4-35B-A3B-GGUF -Variant Q6_K -Model qwen4-35b-a3b-strata-thinkingcap-q6
 #   download_model.ps1 -Status            show the last download log
 
 param(
     [string]$Repo,
     [string]$Variant,
-    [string]$ModelsDir = 'D:\LLM Models\models',
+    [string]$ModelsDir = 'D:\Models',
+    [string]$Model,
     [string[]]$Include,
     [switch]$Worker,
     [switch]$Status
 )
 
 $TaskName = 'LocalLLMDownload'
-$LogDir   = Join-Path $PSScriptRoot 'logs'
+. (Join-Path $PSScriptRoot 'Paths.ps1')
+$LogDir   = Join-Path (Get-PlodderData) 'logs'
 $LogFile  = Join-Path $LogDir 'download.log'
 $ReqFile  = Join-Path $LogDir 'download-request.txt'
 $Hf       = Join-Path $env:USERPROFILE '.unsloth\studio\unsloth_studio\Scripts\hf.exe'
@@ -33,9 +34,8 @@ if ($Status) { Get-Content $LogFile -Tail 15 -ErrorAction SilentlyContinue; exit
 
 if ($Worker) {
     $req = Get-Content $ReqFile
-    $Repo = $req[0]; $Variant = $req[1]; $ModelsDir = $req[2]
+    $Repo = $req[0]; $Variant = $req[1]; $LocalDir = $req[2]
     $Include = @(if ($req.Count -gt 3 -and $req[3]) { $req[3] -split ';' })
-    $LocalDir = Join-Path $ModelsDir ($Repo.Split('/')[-1])
     "==== download start {0:yyyy-MM-dd HH:mm:ss}: {1} {2} -> {3}" -f (Get-Date), $Repo, $(if ($Include) { $Include -join ' ' } else { $Variant }), $LocalDir | Add-Content $LogFile
     # Shards live in a folder named after the variant, or at the top level as <name>-<variant>*.gguf.
     $env:PYTHONIOENCODING = 'utf-8'
@@ -43,7 +43,7 @@ if ($Worker) {
     # One pattern per --include: extra bare arguments would be read as filenames.
     $env:HF_HUB_DISABLE_SYMLINKS_WARNING = '1'
     # Xet's chunk cache defaults to ~\.cache\huggingface\xet on C:, which is nearly full. Keep it on D:.
-    $env:HF_XET_CACHE = Join-Path (Split-Path $ModelsDir) 'xet-cache'
+    $env:HF_XET_CACHE = Join-Path (Split-Path $LocalDir) '_cache\xet-cache'
     $patterns = if ($Include) { $Include } else { @("$Variant/*", "*-$Variant.gguf", "*-$Variant-*.gguf") }
     $incArgs = @(foreach ($pat in $patterns) { '--include'; $pat })
     & $Hf download $Repo @incArgs --local-dir $LocalDir *>> $LogFile
@@ -55,7 +55,14 @@ if ($Worker) {
 if (-not $Repo -or (-not $Variant -and -not $Include)) { throw 'Give -Repo and -Variant (or -Include)' }
 # A download already running would make the new one a silent no-op (IgnoreNew): refuse instead.
 if ((Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue).State -eq 'Running') { throw "A download is already running (task '$TaskName'); see -Status" }
-Set-Content -Path $ReqFile -Value @($Repo, [string]$Variant, $ModelsDir, ($Include -join ';')) -Encoding ASCII
+$LocalDir = Join-Path $ModelsDir ($Repo.Split('/')[-1])
+if ($Model) {
+    $entry = @((Get-PlodderStackRaw).models | Where-Object { $_.id -eq $Model })
+    if (-not $entry) { throw "No model '$Model' in stack.json" }
+    if (-not $entry[0].folder) { throw "Model '$Model' has no ""folder"" in stack.json" }
+    $LocalDir = $entry[0].folder
+}
+Set-Content -Path $ReqFile -Value @($Repo, [string]$Variant, $LocalDir, ($Include -join ';')) -Encoding UTF8
 
 $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
 # conhost --headless: no console window. Windows Terminal (the default terminal) otherwise opens one that -WindowStyle Hidden cannot hide, and closing it kills the job.
