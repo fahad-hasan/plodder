@@ -1,0 +1,23 @@
+Build a 3D racing game that runs in the browser with Three.js and is playable with the keyboard. It is single player: the player races alone against the clock, with no AI opponents. The game has power-ups and time-based scoring, with the best times saved in the browser. The project folder holds only reference/style.jpg: set up everything else it needs, and make it easy to start (one command to run it locally).
+
+One track: a closed loop raced over 3 laps. It is not flat and cannot be driven flat out: it climbs and drops with hills, crests and dips, and several corners need braking at top speed, including tight and closely linked ones (a chicane, a hairpin).
+
+Controls: W/Up accelerates, S/Down brakes and then reverses, A/Left steers left and D/Right steers right, as seen on screen from behind the car.
+
+The look is stylised low-poly, like reference/style.jpg: faceted, flat-shaded shapes in a small palette like the reference (greens, teal water, warm browns, cream), not realistic and not a plain prototype. Build every model from Three.js geometry in code (no downloaded models, textures or audio; npm packages such as three are fine):
+- Terrain: rolling hills shaped from noise, flat-shaded, coloured by height and slope (grass low, rock on steep faces, snow on the high peaks), with mountains in the distance.
+- Scenery: pine trees made of stacked cones, rocks, a river or lake, chunky low-poly clouds, plus trackside barriers and a small grandstand at the start.
+- A recognisable low-poly race car in the same faceted style, with wheels that spin with speed and turn when steering.
+- Light: a warm low sun with soft shadows, a hemisphere light (sky colour above, warm ground below), and fog in the sky colour so distant hills fade into haze.
+- Power-ups: a few types placed around the track, each with a clear, timed effect shown in the HUD.
+- Effects: a trail or particles while boosting, a smooth chase camera that pulls back slightly at speed, and power-ups that glow or spin.
+- A clean, readable HUD and start/results screens that match the style.
+It must stay smooth (around 60 frames per second) on a normal desktop browser.
+
+How to build it well:
+- Flat shading (`flatShading: true`) and vertex colours carry the look; keep polygon counts modest.
+- The track's hills are designed: the road is a ribbon mesh along a 3D centreline with chosen heights, and the terrain is shaped around it so the road never sinks into the ground or floats above it. The car follows the road's height and pitch, and the camera keeps the car in view over crests and into dips.
+- Place trees and rocks with InstancedMesh so hundreds stay cheap; keep them off the road.
+- Lighting: one directional sun with shadows fitted around the track (shadow map 2048), sRGB output and ACES filmic tone mapping.
+- Driving: a top speed, steering that gets gentler at high speed, and every physics step scaled by the frame time so the game behaves the same at 60 and 144 frames per second.
+- Performance: reuse geometries and materials, never create objects inside the game loop, keep draw calls low.

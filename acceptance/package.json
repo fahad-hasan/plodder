@@ -1,0 +1,8 @@
+{
+  "name": "harness-acceptance",
+  "private": true,
+  "description": "Headless-browser acceptance checks for harness runs (browsers in .\\browsers via PLAYWRIGHT_BROWSERS_PATH)",
+  "devDependencies": {
+    "playwright": "^1.65.2"
+  }
+}

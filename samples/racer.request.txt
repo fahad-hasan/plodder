@@ -1,0 +1,1 @@
+Build a simple 3D racing game that runs in the browser and is playable with the keyboard. The game should have power-ups, and time-based scoring with the scores saved in the browser. The project folder is empty: set up everything it needs, and make it easy to start (one command to run it locally).

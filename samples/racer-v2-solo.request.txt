@@ -1,0 +1,19 @@
+Build a 3D racing game that runs in the browser with Three.js and is playable with the keyboard. The game should have power-ups, and time-based scoring with the scores saved in the browser. It is single player: the player races alone against the clock, with no AI opponents. The project folder is empty: set up everything it needs, and make it easy to start (one command to run it locally).
+
+It should look good, not like a prototype. Build every model from Three.js geometry in code (no downloaded assets):
+- A daytime scene: sky, sun light with soft shadows, light fog in the distance.
+- A track that reads as a race track: asphalt with lane markings, red and white kerbs on the bends, a checkered start/finish line.
+- Scenery around it: grass, trees, barriers or tyre walls, and a small grandstand.
+- A recognisable low-poly race car with wheels that spin with speed and turn when steering.
+- Effects: a visible trail or particles while boosting, a smooth chase camera that pulls back slightly at speed, and power-ups that glow or spin.
+- A clean, readable HUD and start/game-over screens that match the style.
+It must stay smooth (around 60 frames per second) on a normal desktop browser.
+
+How to build it well:
+- Lighting: a hemisphere light for sky and ground colour plus one directional sun light with shadows (PCFSoftShadowMap, a shadow camera fitted around the track, shadow map 2048). Only the car and scenery cast shadows; the ground and track receive them. Use sRGB output and ACES filmic tone mapping.
+- Track: build the road as one ribbon mesh along the centreline; draw lane markings and the checkered line with a CanvasTexture; kerbs are short alternating red and white segments along the inside and outside of the bends.
+- Scenery: place trees and barriers with InstancedMesh so hundreds of them stay cheap; keep them off the track.
+- Car: a group of simple shapes (body, cabin, spoiler, four wheel cylinders); rotate the wheels by distance travelled and turn the front wheels with steering.
+- Effects: boost particles from a small pool of reused meshes or Points; the camera follows with smoothing (lerp) and widens its field of view a little at high speed.
+- Driving: give the car a top speed, make steering get gentler (not sharper) at high speed, and scale every physics step by the frame time so the game behaves the same at 60 and 144 frames per second.
+- Performance: reuse geometries and materials, never create objects inside the game loop, and keep draw calls low.
