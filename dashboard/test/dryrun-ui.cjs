@@ -343,6 +343,14 @@ function startEnv() {
       const spend = await mp.locator('.card.chart table td.mono').evaluateAll((ts) => ts.filter((x) => { const r = document.createRange(); r.selectNodeContents(x); return new Set([...r.getClientRects()].map((q) => Math.round(q.top))).size > 1; }).map((x) => x.textContent));
       expect('stats: spend amounts on one line', spend.join(' | '), '');
       await mp.screenshot({ path: path.join(OUT, 'stats-phone.png'), fullPage: true }).catch(() => {});
+      // Desktop (operator 2026-12-19): the Model card and the tiles share one row, the card a third, the tiles two thirds.
+      await mp.setViewportSize({ width: 1600, height: 1000 }); await mp.waitForTimeout(300);
+      const row = await mp.evaluate(() => { const c = document.querySelector('.toprow > .mcard')?.getBoundingClientRect(), s = document.querySelector('.toprow > .strip, .toprow > .strip-empty')?.getBoundingClientRect();
+        return c && s ? `${Math.abs(c.top - s.top) < 2 ? 'one row' : 'stacked'} ${(c.width / s.width).toFixed(1)}` : 'no row'; });
+      expect('stats desktop: Model card and tiles in one row, 1/3 and 2/3', row, 'one row 0.5');
+      await mp.screenshot({ path: path.join(OUT, 'stats-desktop.png'), fullPage: true }).catch(() => {});
+      await mp.setViewportSize({ width: 430, height: 900 }); await mp.waitForTimeout(300);
+      expect('stats phone: Model card above the tiles', await mp.evaluate(() => { const c = document.querySelector('.mcard')?.getBoundingClientRect(), s = document.querySelector('.strip, .strip-empty')?.getBoundingClientRect(); return c && s && c.bottom <= s.top ? 'above' : 'not above'; }), 'above');
       expect('model card: one row per shown model', (await mp.locator('.mcard .mdl-row b').allInnerTexts()).join(','), 'Dry Q5,Dry Q6');
       expect('model card: the active model is marked', String((await mp.locator('.mcard .mdl-row', { hasText: 'Dry Q6' }).innerText()).includes('active')), 'true');
       expect('model card: the other model offers Activate', await mp.locator('.mcard .mdl-row', { hasText: 'Dry Q5' }).locator('[data-stack="start"]').innerText(), 'Activate');
