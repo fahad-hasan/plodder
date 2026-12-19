@@ -15,6 +15,7 @@ import { OpencodeClient, type Backend, type Session } from "./opencode";
 import { judgePrompt } from "./orchestrator";
 import { GUIDES_DIR, declareKind, guidePart, projectKind } from "./guides";
 import { VIEWS_EXAMPLE, VIEWS_FILE } from "./shots";
+import { isWebProject } from "./acceptance";
 
 export interface ChainFile { task: string; dir: string; request: string; images: string[]; input?: string; steps: Step[] }
 export interface StepState {
@@ -241,20 +242,29 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
       ...approvals.map((n) => `Note from the operator: ${n}`), ...msgs.map((m) => `Message from the operator: ${m.text.trim()}`)].join("\n\n");
   };
   const blocksText = (b: Block[]) => b.map((x) => `Input (${x.label}): ${x.path}\n${x.text.trim()}`).join("\n\n");
-  /** A Coder whose next step is a Visual Review must leave it fresh screenshots to compare. */
+  /** A Coder whose next step is a Visual Review must leave it fresh screenshots to compare. Every other Coder on a web
+   *  project is told how to see its work too (plan 2026-12-19-screenshot-gallery-and-tool): Coders wrote a new browser
+   *  script for each look, and only the one before a Visual Review heard of the shots command. */
   const shotsText = (i: number) => {
+    if (!["coder", "task-coder"].includes(chain.steps[i].agent)) return "";
     const next = chain.steps.slice(i + 1).find((x) => x.agent !== "approval");
-    if (chain.steps[i].agent !== "coder" || next?.agent !== "visual-review") return "";
+    const review = next?.agent === "visual-review";
+    const hasViews = existsSync(join(dir, VIEWS_FILE));
+    if (!review && !hasViews && !isWebProject(dir)) return "";
     // The views live in the project and the harness takes them (plan 2026-12-16-shots-runner): Coders used to write a
     // new screenshot script every round.
-    const cmd = `bun "${CLI}" shots "${dir}" --out "${join(cdir, `${i + 1}-shots`)}"`;
+    const out = join(cdir, `${i + 1}-shots`), check = join(cdir, `${i + 1}-check`);
+    const cmd = `bun "${CLI}" shots "${dir}" --out "${out}"`;
     const what = "It serves the project, runs each view on the GPU and saves <view>.png plus sheet.png (every view on one image: read that first). Add view names at the end to take only those.";
-    return [
+    const oneOff = `For a look the views file lacks, write one-off views to a JSON file (a list of views in the same format: name, setup, wait) and add --extra <that file>: they run with the file's prepare, several per page load, and ${VIEWS_FILE} is left as it is.${review ? ` Take those with --out "${check}" so they do not replace the review's pictures.` : ""}`;
+    const fileLine = hasViews
+      ? `${what} When a view no longer frames what it should, or one you will need again is missing, change ${VIEWS_FILE} and run it again; keep the views that still work.`
+      : `${what} Write ${VIEWS_FILE} first, in this format:\n${VIEWS_EXAMPLE}\nThe file stays in the project, so later rounds and chains reuse it.`;
+    if (review) return [
       "A Visual Review follows this step and compares screenshots with the reference images. Before you finish, take fresh screenshots of the same kind of views as the references, and list their paths in your report.",
-      existsSync(join(dir, VIEWS_FILE))
-        ? `Take them with: ${cmd}\n${what} When a reference shows a view ${VIEWS_FILE} lacks, or a view no longer frames what it should, change that view in ${VIEWS_FILE} and run it again; keep the views that still work.`
-        : `Write ${VIEWS_FILE} with views like the references, in this format:\n${VIEWS_EXAMPLE}\nThen take them with: ${cmd}\n${what} The file stays in the project, so later rounds and chains reuse it.`,
+      `Take them with: ${cmd}`, fileLine, oneOff,
     ].join("\n");
+    return [`To see your work while you build, take screenshots with: ${cmd}`, fileLine, oneOff].join("\n");
   };
   // ---- operator requests newer than the plan of record (plan 2026-12-15-judge-carried-request) ----
   // A plan this chain did not make (borrowed from the project, or carried forward) can be older than later requests:

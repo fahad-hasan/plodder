@@ -191,10 +191,11 @@ async function main() {
   const root = resolve(dir);
   const opt = (name: string) => { const i = rest.indexOf(name); return i >= 0 ? rest.splice(i, 2)[1] : undefined; };
   const flag = (name: string) => { const i = rest.indexOf(name); if (i >= 0) rest.splice(i, 1); return i >= 0; };
-  // Screenshots from the project's views file (plan 2026-12-16-shots-runner): shots <dir> [--out <dir>] [view names...]
+  // Screenshots from the project's views file (plan 2026-12-16-shots-runner): shots <dir> [--out <dir>] [--extra <views.json>] [view names...]
   if (cmd === "shots") {
     const out = resolve(opt("--out") ?? join(root, ".harness", "shots"));
-    const r = await takeShots({ root, outDir: out, names: rest });
+    const extra = opt("--extra");   // one-off views in a JSON file (plan 2026-12-19-screenshot-gallery-and-tool)
+    const r = await takeShots({ root, outDir: out, names: rest, extra: extra ? resolve(extra) : undefined });
     console.log(shotsReport(r));
     process.exit(r.problems?.length ? 1 : r.ok ? 0 : 2);
   }

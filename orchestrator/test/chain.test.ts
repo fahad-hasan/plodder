@@ -528,6 +528,28 @@ describe("runChain", () => {
     expect(first).not.toContain("Write .harness/shots.json");
   });
 
+  // plan 2026-12-19-screenshot-gallery-and-tool: every Coder can see its work, not only the one before a Visual Review.
+  test("a Coder with no Visual Review after it is told the shots command too, with one-off views and its own folder", async () => {
+    put(root, ".harness/shots.json", JSON.stringify({ views: [{ name: "top" }] }));
+    const judge: Step = { agent: "judge", model: "opus" };
+    const b = new FakeBackend(root, ({ agent }) => agent.startsWith("judge") ? "FINDINGS\nnone" : "Done.");
+    await runChain(chainFile([coder, judge]), deps(b));
+    const first = b.prompts("coder-local")[0].text!;
+    expect(first).toContain(`shots "${root}" --out "${join(root, ".harness", "chains", "t1", "1-shots")}"`);
+    expect(first).toContain("--extra");
+    expect(first).toContain("sheet.png");
+    expect(first).not.toContain("Visual Review follows");
+  });
+
+  test("the Coder before a Visual Review also hears about one-off views, in a separate folder from the review's pictures", async () => {
+    put(root, ".harness/shots.json", JSON.stringify({ views: [{ name: "top" }] }));
+    const b = new FakeBackend(root, ({ agent }) => agent === "visual-review-opus" ? "NOTES\nnone" : "Done.");
+    await runChain(chainFile([coder, vr]), deps(b));
+    const first = b.prompts("coder-local")[0].text!;
+    expect(first).toContain("--extra");
+    expect(first).toContain(join(root, ".harness", "chains", "t1", "1-check"));
+  });
+
   test("without a views file, that Coder is told to write one (with the format) and then run the command", async () => {
     const b = new FakeBackend(root, ({ agent }) => agent === "visual-review-opus" ? "NOTES\nnone" : "Done.");
     await runChain(chainFile([coder, vr]), deps(b));

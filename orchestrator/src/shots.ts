@@ -2,7 +2,7 @@
 // (JavaScript run in its page); the harness serves the project, opens it in the browser the end checks use (on the GPU)
 // and saves one picture per view plus one sheet of them all. No game knowledge here, and no agent tool: the Coder runs
 // `cli.ts shots` from its shell.
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildForServe, isWebProject, serveStatic } from "./acceptance";
 import { killTree } from "./gate";
@@ -53,24 +53,44 @@ export function validateViews(x: any): string[] {
 
 const refused = (problems: string[]): ShotsResult => ({ ok: false, shots: [], failed: [], errors: [], problems });
 
-/** Serves the project (built the way it declares, if it does) and takes the views named, or all of them. */
-export async function takeShots(o: { root: string; outDir: string; names?: string[]; runner?: ShotsRunner; signal?: AbortSignal }): Promise<ShotsResult> {
+/** Serves the project (built the way it declares, if it does) and takes the views named, or all of them.
+ *  extra: a JSON file of one-off views (an array, or { "views": [...] }) taken with the project's prepare and viewport
+ *  without changing its views file; then only those run, plus any named (plan 2026-12-19-screenshot-gallery-and-tool). */
+export async function takeShots(o: { root: string; outDir: string; names?: string[]; extra?: string; runner?: ShotsRunner; signal?: AbortSignal }): Promise<ShotsResult> {
   const file = join(o.root, VIEWS_FILE);
-  if (!existsSync(file)) return refused([`no ${VIEWS_FILE} in ${o.root}. Write one in this format:\n${VIEWS_EXAMPLE}`]);
-  let views: any;
-  try { views = JSON.parse(readFileSync(file, "utf8").replace(/^﻿/, "")); } catch (err: any) { return refused([`${VIEWS_FILE} is not valid JSON: ${err.message}`]); }
-  const bad = validateViews(views);
-  if (bad.length) return refused(bad.map((p) => `${VIEWS_FILE}: ${p}`));
-  const names = o.names ?? [];
+  if (!existsSync(file) && !o.extra) return refused([`no ${VIEWS_FILE} in ${o.root}. Write one in this format:\n${VIEWS_EXAMPLE}`]);
+  let views: any = { views: [] };
+  if (existsSync(file)) {
+    try { views = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, "")); } catch (err: any) { return refused([`${VIEWS_FILE} is not valid JSON: ${err.message}`]); }
+    const bad = validateViews(views);
+    if (bad.length) return refused(bad.map((p) => `${VIEWS_FILE}: ${p}`));
+  }
+  let names = o.names ?? [];
   const known = new Set(views.views.map((v: any) => v.name));
   const unknown = names.filter((n) => !known.has(n));
   if (unknown.length) return refused(unknown.map((n) => `no view named "${n}" in ${VIEWS_FILE} (it has ${[...known].join(", ")})`));
+  let viewsFile = file;
+  if (o.extra) {
+    let x: any;
+    try { x = JSON.parse(readFileSync(o.extra, "utf8").replace(/^\uFEFF/, "")); } catch (err: any) { return refused([`${o.extra} is not valid JSON: ${err.message}`]); }
+    const extra = Array.isArray(x) ? x : x?.views;
+    if (!Array.isArray(extra) || !extra.length) return refused([`${o.extra}: give a list of views, or { "views": [...] }`]);
+    const clash = extra.filter((v: any) => known.has(v?.name)).map((v: any) => v.name);
+    if (clash.length) return refused(clash.map((n: string) => `${o.extra}: "${n}" is already a view in ${VIEWS_FILE}; give the one-off view another name`));
+    const merged = { ...views, views: [...views.views, ...extra] };
+    const bad = validateViews(merged);
+    if (bad.length) return refused(bad.map((p) => `${o.extra}: ${p}`));
+    names = [...names, ...extra.map((v: any) => v.name)];
+    mkdirSync(o.outDir, { recursive: true });
+    viewsFile = join(o.outDir, "views-used.json");
+    writeFileSync(viewsFile, JSON.stringify(merged, null, 2));
+  }
   if (!isWebProject(o.root)) return refused(["this is not a web project the harness can serve: no index.html and no build script in package.json"]);
   const b = await buildForServe(o.root, o.signal);
   if (!b.dir) return refused([b.problem ?? "nothing to serve"]);
   mkdirSync(o.outDir, { recursive: true });
   const srv = serveStatic(b.dir);
-  try { return await (o.runner ?? nodeShots)(srv.url, file, o.outDir, names, o.signal); }
+  try { return await (o.runner ?? nodeShots)(srv.url, viewsFile, o.outDir, names, o.signal); }
   finally { srv.stop(); }
 }
 
