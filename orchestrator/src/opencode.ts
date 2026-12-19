@@ -3,6 +3,7 @@
 // wait until the session is idle, and read back the assistant's final text and token use.
 
 import { readFileSync } from "node:fs";
+import { parseModelRef } from "../../stack/opencode";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { checkReport, type Finding } from "./chainlogic";
@@ -117,7 +118,7 @@ export class OpencodeClient implements Backend {
 
   async createSession(directory: string, agent: string, title: string, model?: string): Promise<Session> {
     await this.mcpReady(directory);
-    const ref = model ? { providerID: model.slice(0, model.indexOf("/")), id: model.slice(model.indexOf("/") + 1) } : undefined;
+    const ref = model ? parseModelRef(model) : undefined;   // "strata/local#low": the variant goes as model.variant
     const r = await this.call("POST", "/api/session", { title, agent, location: { directory }, ...(ref ? { model: ref } : {}) });
     return { id: r.data.id };
   }

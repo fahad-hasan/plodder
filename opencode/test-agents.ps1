@@ -1,5 +1,5 @@
 # test-agents.ps1
-# Checks the agents apply-config.ps1 generates from agents.json and roles.json, without touching the live config:
+# Checks the agents apply-config.ps1 generates from agents.json and stack.json, without touching the live config:
 # it copies the live opencode.json to a temp file, runs apply-config.ps1 -InFile <copy> -OutFile <temp>, asserts on
 # the parsed output, and checks the live file's SHA-256 is the same before and after. It never prints the config
 # (it holds API keys): only agent ids, model ids and PASS/FAIL lines. The temp folder (copies with keys) is removed on
@@ -53,18 +53,13 @@ try {
 
     if ($code -eq 0 -and (Test-Path $outFile)) {
         $out = Get-Content $outFile -Raw | ConvertFrom-Json
-        # Plan 2026-12-15-coder-effort-dropdown: the live model's three effort entries, and the map beside -OutFile.
-        if ([string]$out.model -match '^([^/]+)/(.+)$') {
-            $eprov, $ekey = $Matches[1], $Matches[2]
-            $ms = $out.provider.$eprov.models
-            $apiId = if ($ms.$ekey.id) { $ms.$ekey.id } else { $ekey }
-            foreach ($lvl in 'low', 'high', 'xhigh') {
-                $e = $ms."$ekey-effort-$lvl"
-                Check "effort entry $ekey-effort-$lvl`: same API model, reasoning_effort $lvl, no thinking cap" ([bool]$e -and $e.id -eq $apiId -and $e.options.reasoning_effort -eq $lvl -and -not $e.options.PSObject.Properties['thinking_budget_tokens'])
-            }
-            $emap = Get-Content "$outFile.effort.json" -Raw | ConvertFrom-Json
-            Check 'effort map beside -OutFile names the three entries' (($emap.low -eq "$eprov/$ekey-effort-low") -and ($emap.high -eq "$eprov/$ekey-effort-high") -and ($emap.xhigh -eq "$eprov/$ekey-effort-xhigh"))
-        } else { Check 'default model is provider/model' $false }
+        # Plan 2026-12-19-plodder-takeover-plan, Task 5: one strata/local model with a variant per level (no copies),
+        # and the map beside -OutFile.
+        $sm = $out.provider.strata.models
+        Check "strata has one model, local (got: $(@($sm.PSObject.Properties.Name) -join ', '))" ((@($sm.PSObject.Properties.Name) -join ',') -eq 'local')
+        foreach ($lvl in 'low', 'high', 'xhigh') { Check "variant $lvl`: reasoning_effort $lvl" ($sm.local.variants.$lvl.reasoning_effort -eq $lvl) }
+        $emap = Get-Content "$outFile.effort.json" -Raw | ConvertFrom-Json
+        Check 'effort map beside -OutFile names the three variants' (($emap.low -eq 'strata/local#low') -and ($emap.high -eq 'strata/local#high') -and ($emap.xhigh -eq 'strata/local#xhigh'))
         $agents = $out.agents
         $ids = @($agents.PSObject.Properties.Name)
 
@@ -101,7 +96,9 @@ try {
         Check "default_agent -eq coder-local (got: $($out.default_agent))" ($out.default_agent -eq 'coder-local')
         # The coders run on the plain default model, as the old code agent did: no model key, so no effort or thinking.
         foreach ($id in 'coder-local', 'task-coder-local') { Check "$id has no model key (default model, no effort/thinking)" (-not $agents.$id.PSObject.Properties['model']) }
-        Check "judge-local runs on the effort-xhigh variant (got: $($agents.'judge-local'.model))" ([string]$agents.'judge-local'.model -match '-effort-xhigh$')
+        Check "judge-local runs on the xhigh variant (got: $($agents.'judge-local'.model))" ([string]$agents.'judge-local'.model -eq 'strata/local#xhigh')
+        Check "harness-worker runs on high with a 6144 cap (got: $($agents.'harness-worker'.model))" ([string]$agents.'harness-worker'.model -eq 'strata/local#high-think6144')
+        Check 'that variant caps thinking at 6144' ($out.provider.strata.models.local.variants.'high-think6144'.thinking_budget_tokens -eq 6144)
 
         # Every system file exists; only the local planner and research prompts carry the web part; every generated
         # agent, and no hidden one, carries the batch part (plan 2026-12-16-investigate-batch-reads).

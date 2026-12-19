@@ -23,6 +23,7 @@ import { newVapidKeys, sendPush, validSub, type PushSub, type VapidKeys } from "
 
 import { dataPath, repoRoot, secretsDir } from "../stack/paths";
 import { readStack } from "../stack/stack";
+import { splitModelId } from "../stack/opencode";
 
 const here = import.meta.dir;
 const startedAt = Date.now();
@@ -307,9 +308,9 @@ function modelTags(ids: string[]): { id: string; label: string; name: string }[]
     if (live) map.set("local", live.name);
     stackNames = { at: Date.now(), map };
   }
-  // Harness roles run apply-config's variants of the served model: "<served>-effort-<level>[-think<N>]" or "<served>-think<N>".
+  // Harness roles run variants of the served model: "local#<level>[-think<N>]" (older sessions: "local-effort-<level>...").
   return ids.map((id) => {
-    const v = /^(.*?)(?:-effort-([a-z]+))?(?:-think(\d+))?$/.exec(id)!, base = v[1], extra = [v[2], v[3] ? `think ${v[3]}` : ""].filter(Boolean).join(", ");
+    const { base, extra } = splitModelId(id);
     const stack = stackNames!.map.get(base), short = stack ? /\(([^,)]+)/.exec(stack)?.[1]?.trim() ?? stack : base;   // a name without brackets is its own label
     if (stack) return { id, name: stack + (extra ? ` (${extra})` : ""), label: short + (extra ? ` ${extra}` : "") };
     const oc = ocModel("", id);   // a cloud model: its opencode.json name, brackets dropped for the chip

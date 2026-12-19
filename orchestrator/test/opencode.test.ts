@@ -43,8 +43,12 @@ describe("createSession", () => {
       const c = new OpencodeClient(`http://127.0.0.1:${srv.port}`);
       expect((await c.createSession("D:\\p", "coder-local", "t", "strata/qwen4-35b-a3b-ud-q5_k_xl-effort-low")).id).toBe("s1");
       await c.createSession("D:\\p", "judge-local", "t2");
+      // Plan 2026-12-19-plodder-takeover-plan, Task 5: a "#variant" goes as the model's variant (OpenCode 2.5.1 sends
+      // it; a "#" left in the id does not reach the request).
+      await c.createSession("D:\\p", "coder-local", "t3", "strata/local#low");
       expect(bodies[0]).toEqual({ title: "t", agent: "coder-local", location: { directory: "D:\\p" }, model: { providerID: "strata", id: "qwen4-35b-a3b-ud-q5_k_xl-effort-low" } });
       expect("model" in bodies[1]).toBe(false);
+      expect(bodies[2].model).toEqual({ providerID: "strata", id: "local", variant: "low" });
     } finally { srv.stop(true); }
   });
 });

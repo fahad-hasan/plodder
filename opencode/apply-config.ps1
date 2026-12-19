@@ -5,11 +5,9 @@
 #     model (no cloud model gets web or shell). Plus the harness's own hidden agents (harness-worker, harness-reviewer,
 #     harness-reviewer-quick, harness-judge), today's worker, reviewer, reviewer-quick and judge under new ids, until the
 #     orchestrator moves to the chain agents. The default agent is coder-local.
-#   - per local agent, from ..\roles.json: how hard it thinks. "thinking": N makes a capped copy of OpenCode's model
-#     ("<model>-think<N>": same API model, a thinking_budget_tokens limit on every request; OpenCode passes model
-#     options into the request body). "effort": low|high|xhigh makes "<model>-effort-<level>" with reasoning_effort
-#     (Strata's Qwen4 levels; high is its default). An agent with both gets one entry "<model>-effort-<level>-think<N>"
-#     with both options (operator 2026-12-09, plan 2026-12-09-xl-post-settings). Cloud models come from agents.json.
+#   - per local agent, from stack.json "agents": how hard it thinks, as a variant of OpenCode's strata/local model
+#     ("strata/local#xhigh", "strata/local#high-think6144"; stack/opencode.ts). The strata provider is written whole
+#     from stack.json too, so no per-level model copies remain (plan 2026-12-19-plodder-takeover-plan, Task 5).
 #   - tool_output caps and a smaller compaction tail, to keep the local model's context small
 #   - harness v3: the "harness" MCP server (orchestrator\src\toolserver.ts, run by the Bun inside opencode.exe) with
 #     codemode off, so its tools are offered as harness_<tool>; the planner may call harness_verify_plan and the worker
@@ -25,7 +23,6 @@
 # opencode\generated changes. -InFile without -OutFile is refused, so a copy can never be written over the live file.
 
 param([string]$OpencodeJson = (Join-Path $env:USERPROFILE '.config\opencode\opencode.json'),
-      [string]$Roles = (Join-Path (Split-Path $PSScriptRoot -Parent) 'roles.json'),
       [string]$Registry = (Join-Path $PSScriptRoot 'agents.json'),
       [string]$OpencodeExe = (Join-Path $env:USERPROFILE '.local\bin\opencode.exe'),
       [string]$PointerFile,
@@ -101,7 +98,7 @@ $hiddenAgents = [ordered]@{
         permissions = Perms @('read', 'glob', 'grep', 'list')
     }
     # A second reviewer for the quick look after each milestone (plan 2026-12-10-milestone-review): the same prompt,
-    # its own id so roles.json can cap it apart from the final review.
+    # its own id so stack.json can cap it apart from the final review.
     'harness-reviewer-quick' = [ordered]@{
         description = 'Harness: a quick review of one milestone while the build goes on (read-only)'
         mode        = 'all'
@@ -193,77 +190,19 @@ $hiddenIds = @($reg.hidden)
 if (Compare-Object $hiddenIds @($hiddenAgents.Keys)) { throw "agents.json: hidden lists $($hiddenIds -join ', '); apply-config.ps1 defines $($hiddenAgents.Keys -join ', ')" }
 foreach ($k in $hiddenAgents.Keys) { if ($agents.Contains($k)) { throw "agents.json: $k is both generated and hidden" }; $agents[$k] = $hiddenAgents[$k] }
 
-# Per local agent from roles.json: { "thinking": N, "effort": "low|high|xhigh" }. Unknown agents and fields, agents on
-# a cloud model and model names are refused, so a typo cannot silently drop a setting.
-$ThinkingCaps = @{}; $Effort = @{}
-if (Test-Path $Roles) {
-    $map = Read-Text $Roles | ConvertFrom-Json
-    $localIds = @($agents.Keys | Where-Object { -not $agents[$_].Contains('model') })
-    foreach ($p in $map.PSObject.Properties) {
-        if ($p.Name.StartsWith('_')) { continue }
-        if (-not $agents.Contains($p.Name)) { throw "roles.json: unknown agent '$($p.Name)' (known: $($localIds -join ', '))" }
-        if ($agents[$p.Name].Contains('model')) { throw "roles.json: '$($p.Name)' runs on a cloud model; effort and thinking are for local agents" }
-        if ($p.Value -is [string]) { throw "roles.json: '$($p.Name)': models come from agents.json; give { ""effort"": ..., ""thinking"": ... }" }
-        foreach ($f in $p.Value.PSObject.Properties) {
-            switch ($f.Name) {
-                'thinking' { $n = [int]$f.Value; if ($n -lt 1) { throw "roles.json: '$($p.Name)': thinking must be a positive number of tokens" }; $ThinkingCaps[$p.Name] = $n }
-                'effort'   { $l = [string]$f.Value; if ($l -notin 'low', 'high', 'xhigh') { throw "roles.json: '$($p.Name)': effort '$l' is not low, high or xhigh" }; $Effort[$p.Name] = $l }
-                default    { if (-not $f.Name.StartsWith('_')) { throw "roles.json: '$($p.Name)': unknown field '$($f.Name)' (thinking, effort)" } }
-            }
-        }
-    }
+# Per local agent from stack.json: its variant of strata/local. Unknown agents and agents on a cloud model are refused,
+# so a typo cannot silently drop a setting. The strata provider (the default model as "local", with its variants) and
+# the effort map for chain steps come from the same place (stack/cli.ts opencode).
+$frag = (Invoke-StackCli @('opencode')) -join "`n" | ConvertFrom-Json
+$localIds = @($agents.Keys | Where-Object { -not $agents[$_].Contains('model') })
+foreach ($p in $frag.agents.PSObject.Properties) {
+    if (-not $agents.Contains($p.Name)) { throw "stack.json agents: unknown agent '$($p.Name)' (known: $($localIds -join ', '))" }
+    if ($agents[$p.Name].Contains('model')) { throw "stack.json agents: '$($p.Name)' runs on a cloud model; effort and thinking are for local agents" }
+    $agents[$p.Name]['model'] = [string]$p.Value
 }
-# Thinking caps and effort (roles.json): OpenCode 2.4.3 sends a model's "options" in the request body but not an
-# agent's, so a per-agent setting is a second entry for the same API model ("id") with those options, and the agent
-# uses it. Verified on the PC with a capture server: the capped entry sent model "m1" with thinking_budget_tokens 3000,
-# the plain one sent neither. Only for local agents; start_llm_remote.ps1 rewrites the provider when the model changes,
-# so run this script again after a model switch.
-$defaultModel = [string]$oc.model
-$EffortMap = [ordered]@{}
-if ($defaultModel -match '^([^/]+)/(.+)$') {
-    $prov, $key = $Matches[1], $Matches[2]
-    $models = $oc.provider.$prov.models
-    $base = if ($models) { $models.$key } else { $null }
-    if ($base) {
-        foreach ($role in $ThinkingCaps.Keys) {
-            if (-not $agents.Contains($role) -or $agents[$role].Contains('model') -or $Effort.Contains($role)) { continue }
-            $n = [int]$ThinkingCaps[$role]
-            $capKey = "$key-think$n"
-            $cap = $base | ConvertTo-Json -Depth 20 | ConvertFrom-Json
-            Set-Prop $cap 'id' $(if ($base.id) { $base.id } else { $key })
-            Set-Prop $cap 'name' "$(if ($base.name) { $base.name } else { $key }) (thinking <= $n)"
-            if (-not $cap.PSObject.Properties['options']) { Set-Prop $cap 'options' ([pscustomobject]@{}) }
-            Set-Prop $cap.options 'thinking_budget_tokens' $n
-            Set-Prop $models $capKey $cap
-            $agents[$role]['model'] = "$prov/$capKey"
-        }
-        foreach ($role in $Effort.Keys) {
-            if (-not $agents.Contains($role) -or $agents[$role].Contains('model')) { continue }
-            $lvl = [string]$Effort[$role]
-            $effKey = "$key-effort-$lvl"; $label = "effort $lvl"; $opts = [ordered]@{ reasoning_effort = $lvl }
-            if ($ThinkingCaps.Contains($role)) { $n = [int]$ThinkingCaps[$role]; $effKey += "-think$n"; $label += ", thinking <= $n"; $opts['thinking_budget_tokens'] = $n }
-            $eff = $base | ConvertTo-Json -Depth 20 | ConvertFrom-Json
-            Set-Prop $eff 'id' $(if ($base.id) { $base.id } else { $key })
-            Set-Prop $eff 'name' "$(if ($base.name) { $base.name } else { $key }) ($label)"
-            Set-Prop $eff 'options' ([pscustomobject]$opts)
-            Set-Prop $models $effKey $eff
-            $agents[$role]['model'] = "$prov/$effKey"
-        }
-        # Every level, no thinking cap, for a chain's Coder steps (plan 2026-12-15-coder-effort-dropdown); one a role
-        # above already made is the same entry and is kept.
-        foreach ($lvl in 'low', 'high', 'xhigh') {
-            $effKey = "$key-effort-$lvl"
-            if (-not $models.PSObject.Properties[$effKey]) {
-                $eff = $base | ConvertTo-Json -Depth 20 | ConvertFrom-Json
-                Set-Prop $eff 'id' $(if ($base.id) { $base.id } else { $key })
-                Set-Prop $eff 'name' "$(if ($base.name) { $base.name } else { $key }) (effort $lvl)"
-                Set-Prop $eff 'options' ([pscustomobject]@{ reasoning_effort = $lvl })
-                Set-Prop $models $effKey $eff
-            }
-            $EffortMap[$lvl] = "$prov/$effKey"
-        }
-    } else { Write-Host "thinking caps and effort skipped: OpenCode's model $defaultModel is not in its provider list" }
-}
+if (-not $oc.PSObject.Properties['provider']) { Set-Prop $oc 'provider' ([pscustomobject]@{}) }
+Set-Prop $oc.provider 'strata' $frag.provider.strata
+$EffortMap = $frag.effort
 # The 1.x "agent" block is replaced by the 2.x "agents" block.
 if ($oc.PSObject.Properties['agent']) { $oc.PSObject.Properties.Remove('agent') }
 Set-Prop $oc 'agents' ([pscustomobject]$agents)
@@ -301,7 +240,7 @@ if ($prompts.Count) {
         if (-not (Test-Path $f) -or (Read-Text $f) -ne $prompts[$k]) { [IO.File]::WriteAllText($f, $prompts[$k], $utf8) }
     }
 }
-$effortJson = [pscustomobject]$EffortMap | ConvertTo-Json
+$effortJson = $EffortMap | ConvertTo-Json
 if (-not (Test-Path $effortFile) -or (Read-Text $effortFile) -ne $effortJson) { [IO.File]::WriteAllText($effortFile, $effortJson, $utf8) }
 $after = $oc | ConvertTo-Json -Depth 20
 if ($OutFile) { [IO.File]::WriteAllText($OutFile, $after, $utf8); Write-Host "written to $OutFile (no backup, live config untouched)"; exit 0 }

@@ -2,13 +2,16 @@
 // scripts call it through Invoke-StackCli (stack/Paths.ps1).
 //   check   prints "ok", or one problem per line and exits 1
 //   names   prints "<id>\t<name>\t<port>" per model, the default first (for the tray)
-//   apply <id> [--dry]   writes the model's Strata launch file (strata.ts); --dry prints it and writes nothing
+//   apply <id> [--dry]   writes the model's Strata launch file (strata.ts) and data/generated/opencode-stack.json
+//                        (what opencode.json gets from stack.json); --dry prints the launch file and writes nothing
+//   opencode             prints that OpenCode fragment (stack/opencode.ts): provider, model, agent models, effort map
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { repoRoot } from "./paths";
+import { dataPath, repoRoot } from "./paths";
+import { opencodeFragment } from "./opencode";
 import { readStack } from "./stack";
 import { applyStrata, launchFile, strataLaunch } from "./strata";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 export const stackFile = () => process.env.PLODDER_STACK || join(repoRoot(), "stack.json");
 /** Strata's launch folder (PLODDER_STRATA_LAUNCH for tests). */
@@ -39,10 +42,15 @@ function main(argv: string[]): number {
       const r = applyStrata(m, strataLaunchDir(), stack.drafters);
       if (r.overwroteEdit) console.log(`note: ${r.path} was edited since the last apply; replaced from stack.json`);
       console.log(`wrote ${r.path}`);
+      const frag = dataPath("generated", "opencode-stack.json");
+      mkdirSync(dataPath("generated"), { recursive: true });
+      writeFileSync(frag, JSON.stringify({ _generated: "from stack.json by stack/cli.ts apply; do not edit", ...opencodeFragment(stack) }, null, 2) + "\n");
+      console.log(`wrote ${frag}`);
       return 0;
     } catch (e: any) { console.log(String(e?.message ?? e)); return 1; }
   }
-  console.log(`usage: cli.ts check | names | apply <id> [--dry]`);
+  if (cmd === "opencode") { console.log(JSON.stringify(opencodeFragment(stack), null, 2)); return 0; }
+  console.log(`usage: cli.ts check | names | apply <id> [--dry] | opencode`);
   return 2;
 }
 

@@ -140,16 +140,18 @@ describe("applyStrata", () => {
 
 describe("cli.ts apply", () => {
   const cli = (args: string[], launch: string) => {
-    const p = Bun.spawnSync([process.execPath, "run", join(repoRoot(), "stack", "cli.ts"), ...args], { env: { ...process.env, PLODDER_STACK: join(repoRoot(), "stack.json"), PLODDER_STRATA_LAUNCH: launch } });
+    const p = Bun.spawnSync([process.execPath, "run", join(repoRoot(), "stack", "cli.ts"), ...args], { env: { ...process.env, PLODDER_STACK: join(repoRoot(), "stack.json"), PLODDER_STRATA_LAUNCH: launch, PLODDER_DATA: join(launch, "data") } });
     return { code: p.exitCode, out: p.stdout.toString().trim() };
   };
   test("writes, then notes a hand edit", () => {
     const dir = mkdtempSync(join(tmpdir(), "strata-cli-")), f = join(dir, "tcap-q6-256k.json");
     copyFileSync(join(FIX, "strata-tcap-q6-256k.json"), f);
     const q6 = model("q6").id;
-    expect(cli(["apply", q6], dir)).toEqual({ code: 0, out: `wrote ${f}` });
+    const frag = join(dir, "data", "generated", "opencode-stack.json");
+    expect(cli(["apply", q6], dir)).toEqual({ code: 0, out: `wrote ${f}\nwrote ${frag}` });
+    expect(JSON.parse(readFileSync(frag, "utf8")).model).toBe("strata/local");
     writeFileSync(f, readFileSync(f, "utf8").replace('"xhigh"', '"low"'));
-    expect(cli(["apply", q6], dir)).toEqual({ code: 0, out: `note: ${f} was edited since the last apply; replaced from stack.json\nwrote ${f}` });
+    expect(cli(["apply", q6], dir)).toEqual({ code: 0, out: `note: ${f} was edited since the last apply; replaced from stack.json\nwrote ${f}\nwrote ${frag}` });
   });
   test("--dry writes nothing", () => {
     const dir = mkdtempSync(join(tmpdir(), "strata-cli-")), f = join(dir, "tcap-q6-256k.json");
@@ -161,4 +163,9 @@ describe("cli.ts apply", () => {
     expect(existsSync(join(dir, "tcap-q6-256k.strata-original.json"))).toBe(false);
   });
   test("an unknown model", () => expect(cli(["apply", "nope"], tmpdir()).out).toStartWith('no model "nope" in stack.json'));
+});
+
+test("cli.ts opencode prints the fragment", () => {
+  const p = Bun.spawnSync([process.execPath, "run", join(repoRoot(), "stack", "cli.ts"), "opencode"], { env: { ...process.env, PLODDER_STACK: join(repoRoot(), "stack.json") } });
+  expect(JSON.parse(p.stdout.toString()).agents["harness-worker"]).toBe("strata/local#high-think6144");
 });
