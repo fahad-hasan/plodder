@@ -1,4 +1,4 @@
-# Sets llm-stack.json's defaultModel (the live coder) to a model the file lists, keeping the rest of the file byte for
+# Sets stack.json's defaultModel (the live coder) to a model the file lists, keeping the rest of the file byte for
 # byte: a regex edit, not ConvertTo-Json, which would reflow the whole file. A copy is kept first. UTF-8 without BOM
 # (the dashboard parses the file with plain JSON.parse). Plan 2026-12-19-plodder-model-controls.
 function Set-DefaultModel([string]$Path, [string]$Id) {

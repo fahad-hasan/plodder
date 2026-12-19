@@ -2230,7 +2230,7 @@ const ordinal = (n) => n + (["th", "st", "nd", "rd"][(n % 100 > 10 && n % 100 < 
 
 // ---------------- Live state for every page: /api/now (top bar, Now page, queue) ----------------
 let nowd = null;
-let stackd = null;   // llm-stack.json's models for the Model card (plan 2026-12-19-plodder-model-controls)
+let stackd = null;   // stack.json's models for the Model card (plan 2026-12-19-plodder-model-controls)
 /** A model job the queue is running (Start, Restart, Stop, or a queue model load): the model and OpenCode restart for
  *  about a minute, which is not an outage (operator 2026-12-19, plan 2026-12-19-switch-progress). Null when none. */
 function switching(d) {
@@ -2243,8 +2243,10 @@ const switchBar = () => `<div class="meter indet" role="progressbar" aria-label=
 /** The tray's model actions on the Stats page: activate a model (it becomes the active one), restart it, stop the stack.
  *  The queue runs them as model jobs and refuses while work is going on; its status line says what is happening. */
 function modelCardHtml(d) {
-  const ms = stackd?.models ?? [];
-  if (!ms.length) return "";
+  const ms = stackd?.models ?? [], errs = stackd?.errors ?? [];
+  if (!ms.length && !errs.length) return "";
+  // A bad stack.json (plan 2026-12-19-plodder-takeover-plan, Task 3): its problems, one line each, instead of the models.
+  if (!ms.length) return `<div class="card chart mcard"><div class="ct"><b>Model</b></div><div class="small" style="color:var(--fail)">stack.json has ${errs.length === 1 ? "a problem" : `${errs.length} problems`}; nothing is applied until it is fixed:</div>${errs.slice(0, 6).map((e) => `<div class="small mono" style="color:var(--fail);overflow-wrap:anywhere">${esc(e)}</div>`).join("")}</div>`;
   const qv = d?.queue ?? {}, edit = !!(qv.canEdit && stackd?.canEdit), busy = qv.stackAction || qv.loading;
   // The active model offers Start only when it is not running (stopped from here, or not answering): operator 2026-12-19.
   // Labels "active" and "Activate" (operator 2026-12-19: "just label them active and the button activate").

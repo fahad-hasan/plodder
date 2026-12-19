@@ -1,38 +1,26 @@
-// The model server the stack runs now, for the dashboard and the queue service. Either llama.cpp (or Unsloth) on
-// cfg.modelServer with Unsloth's API key, or a Strata model from llm-stack.json on its own port with no key
-// (2026-12-08: with Strata loaded the dashboard said "Model server is down" and the queue read the slot as idle).
-// Both answer /slots and /props in llama.cpp's shape; Strata's /slots has no token counts (its /metrics has them).
-import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+// The model server the stack runs now, for the dashboard and the queue service: a Strata model from stack.json on its
+// own port, no key (Strata only since plan 2026-12-19-plodder-takeover-plan). It answers /slots and /props in
+// llama.cpp's shape; its /slots has no token counts (its /metrics has them).
+import { readStack } from "../stack/stack";
 
-export interface ModelServer { base: string; kind: "llama" | "strata"; headers: Record<string, string> }
+export interface ModelServer { base: string; kind: "strata"; headers: Record<string, string> }
 
-/** Ports of the Strata models in llm-stack.json (hidden ones too: a model left running is still the one serving). */
+/** Ports of the models in stack.json (a model left running is still the one serving). */
 export function strataPorts(stackJson: string): number[] {
   try {
-    const c = JSON.parse(readFileSync(stackJson, "utf8").replace(/^﻿/, ""));
-    return [...new Set<number>((c.models ?? []).filter((m: any) => m?.backend === "strata" && m.port).map((m: any) => Number(m.port)))];
+    return [...new Set<number>((readStack(stackJson).stack?.models ?? []).map((m) => m.port))];
   } catch { return []; }
 }
 
-export function createResolver(o: { modelServer: string; keyDir: string; stackJson: string }) {
-  let key = "", current: ModelServer | null = null;
-  const readKey = (): string => {
-    try {
-      const f = readdirSync(o.keyDir).filter((n) => n.startsWith(".cli_api_key_cli")).map((n) => join(o.keyDir, n));
-      f.sort((a, b) => Bun.file(b).lastModified - Bun.file(a).lastModified);
-      return f.length ? readFileSync(f[0], "utf8").trim() : "";
-    } catch { return ""; }
-  };
-  const llama = (): ModelServer => ({ base: o.modelServer, kind: "llama", headers: { Authorization: `Bearer ${key || (key = readKey())}` } });
+export function createResolver(o: { stackJson: string }) {
+  let current: ModelServer | null = null;
   /** The server that answers /slots now (the last one that answered is asked first), or null when none does. */
   async function slots(): Promise<{ server: ModelServer; slots: any[] } | null> {
-    const all = [llama(), ...strataPorts(o.stackJson).map((p): ModelServer => ({ base: `http://127.0.0.1:${p}`, kind: "strata", headers: {} }))];
+    const all = strataPorts(o.stackJson).map((p): ModelServer => ({ base: `http://127.0.0.1:${p}`, kind: "strata", headers: {} }));
     const order = current ? [...all.filter((s) => s.base === current!.base), ...all.filter((s) => s.base !== current!.base)] : all;
     for (const s of order) {
       try {
         const r = await fetch(`${s.base}/slots`, { headers: s.headers, signal: AbortSignal.timeout(2000) });
-        if (r.status === 401 && s.kind === "llama") { key = ""; continue; }
         if (!r.ok) continue;
         current = s;
         return { server: s, slots: (await r.json()) as any[] };

@@ -1,6 +1,6 @@
 // Plodder queue service: the task queue (queue.ts) in its own process, so a dashboard restart never touches the queue
 // and a queue change restarts only the queue (operator 2026-12-07: "The queue should be separate process not the
-// dashboard web process"). It owns queue\queue.json, watches OpenCode and the llama-server slots itself, starts jobs
+// dashboard web process"). It owns queue\queue.json, watches OpenCode and the model's slots itself, starts jobs
 // through the scheduled task PlodderQueueJob as before, and listens on 127.0.0.1 only. The dashboard checks who may
 // change the queue (the PC's Tailscale owner or this PC) and forwards to it.
 // Run: bun run dashboard\queued.ts from the Plodder repo   (task PlodderQueue starts it at logon, start-queue.ps1)
@@ -12,11 +12,13 @@ import { join } from "node:path";
 import { createResolver } from "./modelserver";
 import { createQueue } from "./queue";
 import { dataDir, repoRoot } from "../stack/paths";
+import { readStack } from "../stack/stack";
 
 const here = import.meta.dir;
 const cfgFile = join(here, "dashboard.json");
-const cfg = { roots: ["D:/Code"], opencode: "http://127.0.0.1:4096", modelServer: "http://127.0.0.1:8888", queuePort: 4099,
-  keyDir: join(homedir(), ".unsloth", "studio", "auth"), stackJson: join(repoRoot(), "stack", "llm-stack.json"), ...(existsSync(cfgFile) ? JSON.parse(readFileSync(cfgFile, "utf8")) : {}) };
+const stackPorts = readStack(join(repoRoot(), "stack.json")).stack?.ports;
+const cfg = { roots: ["D:/Code"], opencode: `http://127.0.0.1:${stackPorts?.opencode ?? 4096}`, queuePort: 4099,
+  stackJson: join(repoRoot(), "stack.json"), ...(existsSync(cfgFile) ? JSON.parse(readFileSync(cfgFile, "utf8")) : {}) };
 
 let auth = "";
 function authHeader(): string {
@@ -43,7 +45,7 @@ async function sessions(): Promise<any[]> {
   return data;
 }
 
-// The model slot, sampled every 2 s: llama.cpp on cfg.modelServer or a Strata model from llm-stack.json (modelserver.ts),
+// The model slot, sampled every 2 s: the Strata model from stack.json (modelserver.ts),
 // so a Strata model at work is busy, not idle (the API key stays on this machine).
 let slotBusy = false;
 const server = createResolver(cfg);

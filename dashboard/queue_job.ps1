@@ -23,7 +23,7 @@ try {
         switch ([string]$spec.stack) {
             'start' {
                 . (Join-Path $PSScriptRoot 'stack_default.ps1')
-                Add-Content $log ("defaultModel: " + (Set-DefaultModel (Join-Path $Harness 'stack\llm-stack.json') ([string]$spec.model)))
+                Add-Content $log ("defaultModel: " + (Set-DefaultModel (Join-Path $Harness 'stack.json') ([string]$spec.model)))
                 $a += @('-Restart', '-Model', [string]$spec.model)
             }
             'restart' { $a += '-Restart' }

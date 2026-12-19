@@ -396,6 +396,17 @@ function startEnv() {
       await mp.screenshot({ path: path.join(OUT, 'switch-stats.png') }).catch(() => {});
       await mp.close();
     }
+    // A bad stack.json (plan 2026-12-19-plodder-takeover-plan, Task 3): the Model card lists its problems, one line each,
+    // and the page keeps working.
+    {
+      const bp = await browser.newPage({ viewport: { width: 430, height: 900 } });
+      await bp.route('**/api/stack', (r) => r.fulfill({ json: { models: [], live: null, canEdit: true, errors: ['models[0] (dry-q6): unknown key "effrot"', 'defaultModel "nope" is not a model id'] } }));
+      await bp.goto(`${DASH}/#stats`); await bp.waitForSelector('.mcard', { timeout: 20_000 }).catch(() => {});
+      expect('bad stack.json: the card lists each problem', (await bp.locator('.mcard .mono').allInnerTexts()).join(' | '), 'models[0] (dry-q6): unknown key "effrot" | defaultModel "nope" is not a model id');
+      expect('bad stack.json: says nothing is applied', String((await bp.locator('.mcard').innerText()).includes('nothing is applied')), 'true');
+      expect('bad stack.json: the rest of Stats still shows', String(await bp.locator('.shead').count()), '1');
+      await bp.close();
+    }
 
     // What the fake saw: the agent id of every step, the note at step 3 of config 2, both findings in config 6's Coder.
     const fake = await (await fetch(`${env.fake}/_fake/state`)).json();

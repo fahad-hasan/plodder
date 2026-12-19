@@ -1,4 +1,57 @@
 {
-  "_comment": "Plodder's settings. Edit, then Restart from the tray or the dashboard. README.md says what each key does.",
+  "_notes": [
+    "Plodder's settings, one file. Edit, then Restart from the tray (or the dashboard). Keys starting with _ are notes.",
+    "A mistake (a misspelt key, a bad value) is shown in the tray and the dashboard and nothing is applied.",
+    "defaultModel: the model Plodder starts. ports: OpenCode and the dashboard. tailscaleServe: serve OpenCode on the tailnet.",
+    "models: one entry per model, all served to OpenCode as 'local' (one runs at a time, so they share a port).",
+    "  name: shown everywhere. strataBase: the Strata launch file (in %LOCALAPPDATA%\\Strata\\launch) the settings apply to.",
+    "  context, outputLimit: tokens. effort: low, high or xhigh (how hard it thinks by default).",
+    "  drafter: dflash2, mtp or off; draftWindow (--spec) and draftConf (--draft-conf) tune it.",
+    "  vision: images in. vramReserveMiB: VRAM left free (Strata raises 512 to 1280 when it picks the drafter itself).",
+    "agents: per-agent thinking: effort (low, high, xhigh) and thinking (a cap on thinking tokens). Unlisted agents use the model's effort."
+  ],
+  "defaultModel": "qwen4-35b-a3b-strata-thinkingcap-iq3",
+  "ports": { "opencode": 4096, "dashboard": 4097 },
+  "tailscaleServe": true,
+  "models": [
+    {
+      "id": "qwen4-35b-a3b-strata-thinkingcap-iq3",
+      "name": "Qwen4 TC IQ3_XXS",
+      "strataBase": "launch-gsq-rco-iq3_xxs-256k",
+      "port": 8890,
+      "context": 262144,
+      "outputLimit": 40960,
+      "effort": "high",
+      "drafter": "dflash2",
+      "draftWindow": 5,
+      "draftConf": 0.35,
+      "vision": true,
+      "vramReserveMiB": 1280,
+      "_notes": "BottleCap ThinkingCap RCO-IQ3_XXS, live since 2026-12-19 (plan 2026-12-19-thinkingcap-iq3xxs). Values are what the engine ran on 2026-12-19 with Strata choosing the drafter."
+    },
+    {
+      "id": "qwen4-35b-a3b-strata-thinkingcap-q6",
+      "name": "Qwen4 TC Q6_K",
+      "strataBase": "launch-tcap-q6-256k",
+      "port": 8890,
+      "context": 262144,
+      "outputLimit": 40960,
+      "effort": "xhigh",
+      "drafter": "dflash2",
+      "draftWindow": 5,
+      "draftConf": 0.65,
+      "vision": true,
+      "vramReserveMiB": 1536,
+      "_notes": "BottleCap ThinkingCap Q6_K (plan 2026-12-14-thinkingcap-trial)."
+    }
+  ],
+  "agents": {
+    "_notes": "Keys: a generated local agent id from opencode\\agents.json (<key>-local) or a hidden harness agent. History: roles.json in git before 2026-12-19.",
+    "judge-local": { "effort": "xhigh" },
+    "harness-worker": { "effort": "high", "thinking": 6144 },
+    "harness-reviewer": { "effort": "xhigh" },
+    "harness-reviewer-quick": { "effort": "low", "thinking": 6144 },
+    "harness-judge": { "effort": "xhigh" }
+  },
   "tools": { "cloudflared": "D:\\Code\\_utils\\cloudflared\\cloudflared.exe" }
 }

@@ -7,3 +7,4 @@ secrets/
 data/
 acceptance/browsers/
 dashboard/names.json
+stack.json.bak-*

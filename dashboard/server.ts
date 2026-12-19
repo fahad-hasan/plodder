@@ -22,12 +22,14 @@ import { DownWatch, taskNotes, type Note, type TaskSnap } from "./notify";
 import { newVapidKeys, sendPush, validSub, type PushSub, type VapidKeys } from "./webpush";
 
 import { dataPath, repoRoot, secretsDir } from "../stack/paths";
+import { readStack } from "../stack/stack";
 
 const here = import.meta.dir;
 const startedAt = Date.now();
 const cfgFile = join(here, "dashboard.json");
-const cfg = { port: 4097, roots: ["D:/Code"], opencode: "http://127.0.0.1:4096", modelServer: "http://127.0.0.1:8888",
-  keyDir: join(homedir(), ".unsloth", "studio", "auth"), serverLog: dataPath("logs", "llamacpp.err.log"), stackJson: join(repoRoot(), "stack", "llm-stack.json"),
+const stackPorts = readStack(join(repoRoot(), "stack.json")).stack?.ports;
+const cfg = { port: stackPorts?.dashboard ?? 4097, roots: ["D:/Code"], opencode: `http://127.0.0.1:${stackPorts?.opencode ?? 4096}`,
+  stackJson: join(repoRoot(), "stack.json"),
   opencodeJson: join(homedir(), ".config", "opencode", "opencode.json"), openrouterKey: join(secretsDir(), "openrouter.key"),
   vramTotal: 16 * 1024 ** 3, historyHours: 6, queuePort: 4099, ...(existsSync(cfgFile) ? JSON.parse(readFileSync(cfgFile, "utf8")) : {}) };
 
@@ -295,17 +297,14 @@ function parseSteps(messages: any[]): SessionSteps {
   steps.sort((a, b) => a.at - b.at);
   return { steps, live, models, cloud };
 }
-/** A served model id as a short label from llm-stack.json: the first part of the entry name's brackets
- *  ("Qwen4 35B-A3B MoE (UD-IQ4_XS, 262k, Strata)" -> "UD-IQ4_XS"); unknown ids show as they are. */
+/** A served model id as a label from stack.json: every model is served as "local", so "local" is the default model's
+ *  name (a name with brackets shows the first part of them as its short label); unknown ids show as they are. */
 let stackNames: { at: number; map: Map<string, string> } | null = null;
 function modelTags(ids: string[]): { id: string; label: string; name: string }[] {
   if (!stackNames || Date.now() - stackNames.at > 60_000) {
     const map = new Map<string, string>();
-    // Two entries may serve under one name (a trial model under the live one's): the stack's default wins.
-    try {
-      const st = JSON.parse(readFileSync(cfg.stackJson, "utf8"));
-      for (const e of st.models ?? []) if (e.servedModel && e.name && !(map.has(e.servedModel) && e.id !== st.defaultModel)) map.set(e.servedModel, e.name);
-    } catch {}
+    const st = readStack(cfg.stackJson).stack, live = st?.models.find((m) => m.id === st.defaultModel);
+    if (live) map.set("local", live.name);
     stackNames = { at: Date.now(), map };
   }
   // Harness roles run apply-config's variants of the served model: "<served>-effort-<level>[-think<N>]" or "<served>-think<N>".
@@ -385,7 +384,7 @@ function nDecoded(s: any): number {
   return nt?.n_decoded ?? 0;
 }
 let modelUp = false;
-// llama.cpp on cfg.modelServer, or a Strata model from llm-stack.json on its own port (modelserver.ts).
+// The Strata model from stack.json on its own port (modelserver.ts).
 const server = createResolver(cfg);
 
 // ---- Strata's own memory figures (plan 2026-12-11-dashboard-model-label) ----
@@ -518,46 +517,10 @@ function slotsNow() {
   });
 }
 
-// ---- server-side speeds from llama-server's print_timing lines (exact, unaffected by queueing in opencode) ----
-// Lines look like "184.30.832.946 I slot print_timing: id 0 | task 200066 | prompt eval time = 1036.37 ms / 333 tokens (...)".
-// The stamp is minutes.seconds.milliseconds since the server started; the newest line read is pinned to the file's
-// modified time to turn stamps into wall-clock times.
+// ---- server-side speeds: finished requests from Strata's /metrics (sampled with the slots), exact and unaffected by
+// queueing in OpenCode ----
 const HISTORY_MS = cfg.historyHours * 3600_000;
 const timings: { t: number; kind: "prompt" | "eval"; ms: number; tokens: number }[] = [];
-let logOffset = 0;
-function readServerLog() {
-  try {
-    const f = Bun.file(cfg.serverLog);
-    const size = f.size;
-    if (size < logOffset) logOffset = 0;                       // server restarted, log truncated
-    const start = logOffset === 0 ? Math.max(0, size - 24_000_000) : logOffset;
-    if (size === start) return;
-    const fd = require("node:fs").openSync(cfg.serverLog, "r");
-    const buf = Buffer.alloc(size - start);
-    require("node:fs").readSync(fd, buf, 0, buf.length, start);
-    require("node:fs").closeSync(fd);
-    logOffset = size;
-    const found: { stamp: number; kind: "prompt" | "eval"; ms: number; tokens: number }[] = [];
-    for (const line of buf.toString("utf8").split(/\r?\n/)) {
-      const m = /^(\d+)\.(\d+)\.(\d+)\.(\d+) .*print_timing:.*\| +(prompt eval|eval) time = +([\d.]+) ms \/ +(\d+) tokens/.exec(line);
-      if (!m) continue;
-      found.push({ stamp: +m[1] * 60000 + +m[2] * 1000 + +m[3] + +m[4] / 1000, kind: m[5] === "eval" ? "eval" : "prompt", ms: +m[6], tokens: +m[7] });
-    }
-    if (!found.length) return;
-    const last = found.at(-1)!.stamp, mtime = f.lastModified;
-    // llama-server prints both lines when a request ends: the prompt was read before the generation, so its end is
-    // the generation's start, not the request's end.
-    for (let i = 0; i < found.length; i++) {
-      const x = found[i], nx = found[i + 1];
-      const shift = x.kind === "prompt" && nx?.kind === "eval" && Math.abs(nx.stamp - x.stamp) < 1000 ? nx.ms : 0;
-      timings.push({ t: mtime - (last - x.stamp) - shift, kind: x.kind, ms: x.ms, tokens: x.tokens });
-    }
-    while (timings.length && timings[0].t < Date.now() - HISTORY_MS) timings.shift();
-    if (found.some((x) => x.kind === "eval")) live = null;     // that request is in the log now: do not count it twice
-  } catch { /* no log yet */ }
-}
-setInterval(readServerLog, 2000);
-readServerLog();
 function serverSpeeds(from: number) {
   const pick = (k: string) => timings.filter((x) => x.kind === k && x.t >= from);
   const rate = (xs: typeof timings) => { const ms = xs.reduce((a, x) => a + x.ms, 0); return ms > 0 ? xs.reduce((a, x) => a + x.tokens, 0) / (ms / 1000) : 0; };
@@ -864,15 +827,11 @@ function modelLine(served: string): string {
   const n = props?.nCtx ?? slotsNow()[0]?.nCtx, d = server.current()?.kind === "strata" ? strataMemory()?.drafter : null;
   return [modelTags([served])[0].name, n ? `${Math.round(n / 1024)}K` : "", d ?? ""].filter(Boolean).join(" · ");
 }
-/** llm-stack.json's models as the tray lists them: hidden ones left out unless they are the live coder. */
-function stackModels(): { models: { id: string; name: string; live: boolean }[]; live: string | null } {
-  try {
-    const j = JSON.parse(readFileSync(cfg.stackJson, "utf8").replace(/^\uFEFF/, ""));
-    const live = typeof j.defaultModel === "string" ? j.defaultModel : null;
-    const models = (Array.isArray(j.models) ? j.models : []).filter((m: any) => typeof m?.id === "string" && (!m.hidden || m.id === live))
-      .map((m: any) => ({ id: m.id, name: String(m.name ?? m.id), live: m.id === live }));
-    return { models, live };
-  } catch { return { models: [], live: null }; }
+/** stack.json's models as the tray lists them, or its problems (one line each) when the file is bad. */
+function stackModels(): { models: { id: string; name: string; live: boolean }[]; live: string | null; errors: string[] } {
+  const { stack, errors } = readStack(cfg.stackJson);
+  if (!stack) return { models: [], live: null, errors };
+  return { models: stack.models.map((m) => ({ id: m.id, name: m.name, live: m.id === stack.defaultModel })), live: stack.defaultModel, errors: [] };
 }
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
 
@@ -997,17 +956,17 @@ async function handle(req: Request, bunServer: any): Promise<Response | undefine
     try { body = await req.json(); } catch { return json({ error: "bad body" }, 400); }
     const action = url.pathname.slice("/api/queue/".length);
     if (!["add", "edit", "cancel", "answer", "approve", "pause", "retry", "message", "stack"].includes(action)) return json({ error: "unknown action" }, 404);
-    // Model controls (plan 2026-12-19-plodder-model-controls): only a model llm-stack.json lists can be started.
+    // Model controls (plan 2026-12-19-plodder-model-controls): only a model stack.json lists can be started.
     if (action === "stack" && body?.action === "start") {
       const m = stackModels().models.find((x) => x.id === body?.model);
-      if (!m) return json({ error: "no such model in llm-stack.json" }, 400);
+      if (!m) return json({ error: "no such model in stack.json" }, 400);
       body = { action: "start", model: m.id, name: m.name };
     }
     const r = await queueCall(`/${action}`, action === "add" ? { task: body, by: w.login } : action === "edit" ? { id: body?.id, task: body?.task, by: w.login } : body);
     await pollQueue();
     return json(r.data, r.status);
   }
-  // The models the tray offers, from llm-stack.json (plan 2026-12-19-plodder-model-controls).
+  // The models the tray offers, from stack.json (plan 2026-12-19-plodder-model-controls).
   if (url.pathname === "/api/stack") return json({ ...stackModels(), canEdit: who(req).canEdit });
   if (url.pathname === "/api/now") {
     // The top bar and the phone's Now page: what is working this second, the model slot, and the queue.

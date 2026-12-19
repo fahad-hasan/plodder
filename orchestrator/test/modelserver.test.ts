@@ -42,11 +42,14 @@ describe("strata on the dashboard", () => {
     expect(t[0]).toEqual({ t: endA - 22976.6, kind: "prompt", ms: 3576.0, tokens: 4647 });
     expect(strataTimings(metrics.requests, seen)).toEqual([]);
   });
-  test("Strata ports come from llm-stack.json, BOM and hidden entries included", () => {
+  test("Strata ports come from stack.json, a BOM allowed, each port once; a bad file gives none", () => {
     const d = mkdtempSync(join(tmpdir(), "ms-"));
-    const f = join(d, "llm-stack.json");
-    writeFileSync(f, "﻿" + JSON.stringify({ models: [{ id: "x", backend: "llamacpp" }, { id: "s", backend: "strata", port: 8890 }, { id: "h", backend: "strata", port: 8080, hidden: true }, { id: "d", backend: "strata", port: 8890 }] }));
+    const f = join(d, "stack.json");
+    const m = (id: string, port: number) => ({ id, name: id, strataBase: `launch-${id}`, port, context: 65536, outputLimit: 8192, effort: "high", drafter: "off", vision: false, vramReserveMiB: 1536 });
+    writeFileSync(f, "\uFEFF" + JSON.stringify({ defaultModel: "s", ports: { opencode: 4096, dashboard: 4097 }, models: [m("s", 8890), m("t", 8890), m("u", 8080)] }));
     expect(strataPorts(f)).toEqual([8890, 8080]);
+    writeFileSync(f, JSON.stringify({ defaultModel: "s", ports: { opencode: 4096, dashboard: 4097 }, models: [{ ...m("s", 8890), effrot: 1 }] }));
+    expect(strataPorts(f)).toEqual([]);
     expect(strataPorts(join(d, "missing.json"))).toEqual([]);
   });
 });
