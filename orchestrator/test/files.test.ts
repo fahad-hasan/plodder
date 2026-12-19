@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isHidden, listDir, parseRef, projectDir, rawImage, readText, resolveIn } from "../../dashboard/files";
+import { isHidden, listDir, parseRef, projectDir, rawImage, readText, recentImages, resolveIn } from "../../dashboard/files";
 
 // A project folder with the things the Files tab must show, hide and refuse (plan 2026-12-16-plodder-files-tab, Task 1).
 let root = "", proj = "", outside = "";
@@ -112,4 +112,32 @@ describe("rawImage", () => {
   test("an image gives its file and type", () => expect(rawImage(proj, "img/p.png")).toEqual({ file: join(proj, "img", "p.png"), type: "image/png" }));
   test("a text file gives null", () => expect(rawImage(proj, "src/a.js")).toBeNull());
   test("a hidden image gives null", () => { writeFileSync(join(proj, "secrets", "s.png"), PNG); expect(rawImage(proj, "secrets/s.png")).toBeNull(); });
+});
+
+// The screenshot gallery (plan 2026-12-19-screenshot-gallery-and-tool): pictures saved in the project since a time.
+describe("recentImages", () => {
+  const at = (rel: string, sec: number) => { mkdirSync(join(proj, rel, ".."), { recursive: true }); writeFileSync(join(proj, rel), PNG); utimesSync(join(proj, rel), sec, sec); };
+  beforeAll(() => {
+    utimesSync(join(proj, "img/p.png"), 500, 500);   // the shared fixture picture is older than every cut-off here
+    at("shots/old.png", 1000); at("shots/new.png", 3000); at("shots/deep/a/b/mid.jpg", 2000); at(".harness/chains/c1/2-shots/v.png", 2500);
+    at("node_modules/pkg/x.png", 4000); at(".git/y.png", 4000); at("._z.png", 4000); writeFileSync(join(outside, "out.png"), PNG); utimesSync(join(outside, "out.png"), 4000, 4000);
+  });
+  test("pictures saved since the time, newest first, with their time", () => {
+    const r = recentImages(proj, 1500_000);
+    expect(r.images.map((x) => x.path)).toEqual(["shots/new.png", ".harness/chains/c1/2-shots/v.png", "shots/deep/a/b/mid.jpg"]);
+    expect(r.images[0].mtime).toBe(3000_000);
+    expect(r.more).toBe(0);
+  });
+  test("hidden folders and links out of the project are never searched", () => {
+    const paths = recentImages(proj, 0).images.map((x) => x.path);
+    expect(paths.some((p) => /node_modules|\.git\/|\._z|out\.png/.test(p))).toBe(false);
+  });
+  test("capped, with the rest counted", () => {
+    const r = recentImages(proj, 1500_000, 2);
+    expect(r.images.map((x) => x.path)).toEqual(["shots/new.png", ".harness/chains/c1/2-shots/v.png"]);
+    expect(r.more).toBe(1);
+  });
+  test("every path it gives opens as an image", () => {
+    for (const x of recentImages(proj, 0).images) expect(rawImage(proj, x.path)).not.toBeNull();
+  });
 });

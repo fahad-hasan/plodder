@@ -221,6 +221,29 @@ function startEnv() {
     expect('ui2 approval note', (await p.locator(`#q-${t2.id} .cstep`).nth(1).locator('.sout').allTextContents()).join(' | '), 'Your note: Keep the reset button small.');
     expect('ui2 message delivered', String((await p.locator(`#q-${t2.id} .cmsgs li`).first().innerText()).includes('delivered')), 'true');
     expect('ui2 finished chain has no message box', String(await p.locator(`#q-${t2.id} [data-cmsg]`).count()), '0');
+    // Screenshot gallery (plan 2026-12-19-screenshot-gallery-and-tool): pictures saved in the project while the chain
+    // ran, however they were taken, on the chain card and the session page; one saved before the chain is left out.
+    const PNG1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64');
+    fs.mkdirSync(path.join(env.code, 'ui2', 'shots', 'deep'), { recursive: true });
+    fs.writeFileSync(path.join(env.code, 'ui2', 'shots', 'before.png'), PNG1); fs.utimesSync(path.join(env.code, 'ui2', 'shots', 'before.png'), 1000, 1000);
+    fs.writeFileSync(path.join(env.code, 'ui2', 'shots', 'deep', 'after.png'), PNG1);
+    await p.locator(`#q-${t2.id} details[data-shots] summary`).click();
+    await waitUntil('ui2 gallery loads', async () => (await p.locator(`#q-${t2.id} .shotgrid .shot`).count()) > 0);
+    expect('ui2 gallery: only the picture saved during the chain', String(await p.locator(`#q-${t2.id} .shotgrid .shot`).count()), '1');
+    expect('ui2 gallery: grouped under the step that was running', String((await p.locator(`#q-${t2.id} .shotgroup`).first().innerText()).includes('Step 5')), 'true');
+    expect('ui2 gallery: summary counts it', String((await p.locator(`#q-${t2.id} details[data-shots] summary`).innerText()).includes('1')), 'true');
+    await p.locator(`#q-${t2.id} .shotgrid .shot`).first().click(); await p.waitForTimeout(300);
+    expect('gallery viewer opens the picture', String((await p.locator('#shotview img').getAttribute('src')).includes('after.png')), 'true');
+    expect('gallery viewer names it', String((await p.locator('#shotview').innerText()).includes('shots/deep/after.png')), 'true');
+    await p.keyboard.press('Escape'); await p.waitForTimeout(200);
+    expect('gallery viewer closes on Escape', String(await p.locator('#shotview').isVisible()), 'false');
+    await shot('ui2-gallery', p.locator(`#q-${t2.id}`));
+    const gst2 = (await (await fetch(`${DASH}/api/queue/chain?id=${t2.id}`)).json()).state;
+    await p.goto(p.url().split('#')[0] + '#projects/sess%3A' + gst2.steps[4].sessions[0]); await p.waitForTimeout(2500);
+    await p.locator('#main details[data-shots] summary').click();
+    await waitUntil('session gallery loads', async () => (await p.locator('#main .shotgrid .shot').count()) > 0);
+    expect('session page gallery: the picture saved since the session started', String(await p.locator('#main .shotgrid .shot').count()), '1');
+    await p.goto(p.url().split('#')[0] + '#queue'); await p.waitForTimeout(800);
     expect('ui8 rows after retry', await rows(t8.id), 'Coder:done');
     for (const [id, name] of [[t2.id, 'ui2'], [t5.id, 'ui5'], [t6.id, 'ui6'], [t8.id, 'ui8']]) await shot(`${name}-done`, p.locator(`#q-${id}`));
     await shot('queue-final');

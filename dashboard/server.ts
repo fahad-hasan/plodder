@@ -13,7 +13,7 @@ import { basename, dirname, join } from "node:path";
 import { createResolver, strataSlot, strataTimings } from "./modelserver";
 import { chainCost, chainSessionIds, transpileTs } from "./chaincost";
 import { createProject } from "./newproject";
-import { listDir, parseRef, projectDir, rawImage, readText } from "./files";
+import { listDir, parseRef, projectDir, rawImage, readText, recentImages } from "./files";
 import { parseServers, realOps, Runner } from "./servers";
 import { sshUserFor } from "./sshlink";
 import { DownWatch, taskNotes, type Note, type TaskSnap } from "./notify";
@@ -985,6 +985,8 @@ Bun.serve({
       const route = url.pathname.slice("/api/files/".length);
       if (proj && route === "list") { const r = listDir(proj, rel); if (r) return json(r); }
       if (proj && route === "read") { const r = readText(proj, rel); if (r) return json(r); }
+      // The screenshot gallery (plan 2026-12-19-screenshot-gallery-and-tool): pictures saved since `since` (ms).
+      if (proj && route === "recent") return json(recentImages(proj, Number(url.searchParams.get("since")) || 0));
       if (proj && route === "raw") {
         const r = rawImage(proj, rel);
         if (r) return new Response(Bun.file(r.file), { headers: { "content-type": r.type, "cache-control": "no-cache", "x-content-type-options": "nosniff",

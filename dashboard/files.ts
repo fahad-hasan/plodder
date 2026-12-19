@@ -102,3 +102,31 @@ export function rawImage(project: string, rel: string): { file: string; type: st
   const abs = resolveIn(project, rel), type = abs ? IMAGE_TYPES[extname(abs).toLowerCase()] : undefined;
   return abs && type && statSync(abs).isFile() ? { file: abs, type } : null;
 }
+
+export const RECENT_CAP = 200;
+const RECENT_DIRS = 5000, RECENT_DEPTH = 12;
+/** Pictures saved in the project at or after `since` (ms), newest first, at most `cap` (the screenshot gallery, plan
+ *  2026-12-19-screenshot-gallery-and-tool). The same hidden rules as the Files tab; links that leave the project are
+ *  not followed. Paths use /, relative to the project, so rawImage serves each one. */
+export function recentImages(project: string, since: number, cap = RECENT_CAP): { images: { path: string; mtime: number; size: number }[]; more: number } {
+  const found: { path: string; mtime: number; size: number }[] = [];
+  const queue: [string, string[]][] = [[project, []]];
+  let dirs = 0;
+  while (queue.length && dirs++ < RECENT_DIRS) {
+    const [abs, segs] = queue.shift()!;
+    let ents;
+    try { ents = readdirSync(abs, { withFileTypes: true }); } catch { continue; }
+    for (const d of ents) {
+      if (isHidden(d.name)) continue;
+      const p = real(join(abs, d.name));
+      if (!p || !inside(project, p)) continue;
+      try {
+        const st = statSync(p);
+        if (st.isDirectory()) { if (segs.length < RECENT_DEPTH) queue.push([p, [...segs, d.name]]); }
+        else if (IMAGE_TYPES[extname(d.name).toLowerCase()] && st.mtimeMs >= since) found.push({ path: [...segs, d.name].join("/"), mtime: Math.round(st.mtimeMs), size: st.size });
+      } catch { /* gone between the listing and the stat */ }
+    }
+  }
+  found.sort((a, b) => b.mtime - a.mtime || (a.path < b.path ? -1 : 1));
+  return { images: found.slice(0, cap), more: Math.max(0, found.length - cap) };
+}
