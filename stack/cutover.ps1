@@ -73,7 +73,7 @@ function Restart-Services {
     foreach ($n in $Running) { if (Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue) { Stop-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue } }
     Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
         Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine -match ($dirs -join '|') -and $_.CommandLine -notmatch 'queue_job\.ps1|cutover\.ps1' } |
-        ForEach-Object { & taskkill.exe /PID $_.ProcessId /T /F 2>&1 | Out-Null }
+        ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }   # every match is ended, so no tree kill (a child gone with its parent made taskkill fail)
     Start-Sleep 2
     foreach ($n in $Running) { if (Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue) { Start-ScheduledTask -TaskName $n } }
 }
