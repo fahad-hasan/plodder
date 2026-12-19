@@ -305,21 +305,45 @@ function startEnv() {
     // checks after this one use p on the Queue view.
     {
       const mp = await browser.newPage({ viewport: { width: 430, height: 900 } });
-      await mp.goto(`${DASH}/#now`); await mp.waitForSelector('.nowpage .mrow', { timeout: 20_000 }).catch(() => {});
-      expect('model card: one row per shown model', (await mp.locator('.nowpage .mrow b').allInnerTexts()).join(','), 'Dry Q5,Dry Q6');
-      expect('model card: the live coder is marked', String((await mp.locator('.nowpage .mrow', { hasText: 'Dry Q6' }).innerText()).includes('live coder')), 'true');
-      expect('model card: restart and stop are offered', String(await mp.locator('.nowpage [data-stack="restart"], .nowpage [data-stack="stop"]').count()), '2');
+      // Operator 2026-12-19: the Model card lives on Stats, not Now (plan 2026-12-19-stats-empty-states).
+      await mp.goto(`${DASH}/#now`); await mp.waitForSelector('.nowpage', { timeout: 20_000 }).catch(() => {}); await mp.waitForTimeout(1500);
+      expect('model card: not on Now', String(await mp.locator('.nowpage .mcard').count()), '0');
+      await mp.goto(`${DASH}/#stats`); await mp.waitForSelector('.mcard .mdl-row', { timeout: 20_000 }).catch(() => {});
+      // Stats at phone width (plan 2026-12-19-stats-empty-states): Machine labels on one line with a real bar;
+      // charts with nothing to show say so; no tile shows 0 or "-" for a range with no requests; distinct axis
+      // ticks; spend amounts on one line.
+      await mp.waitForSelector('.charts .card.chart svg', { timeout: 60_000 }).catch(() => {});
+      const mach = await mp.locator('.machine .mgrid > .mrow').evaluateAll((rs) => rs.map((r) => ({ k: r.querySelector('.grow')?.textContent, lh: r.querySelector('.grow')?.getBoundingClientRect().height, bw: (r.querySelector('.meter, .segbar')?.getBoundingClientRect().width) ?? 0 })));
+      expect('stats: machine labels on one line, bars full width', mach.filter((m) => !(m.lh < 24 && m.bw > 120)).map((m) => `${m.k} ${Math.round(m.lh)}px ${Math.round(m.bw)}px`).join('; ') || `ok ${mach.length}`, `ok ${mach.length}`);
+      expect('stats: machine rows found', String(mach.length >= 2), 'true');
+      const empties = await mp.locator('.charts .card.chart').evaluateAll((cs) => cs.filter((c) => c.querySelector('.cempty')).map((c) => c.querySelector('.ct b').textContent));
+      expect('stats: charts with nothing measured say so', ['Generation speed', 'Prompt reading speed'].filter((x) => !empties.includes(x)).join(', '), '');
+      expect('stats: an empty chart draws no axes', String(await mp.locator('.charts .card.chart:has(.cempty) svg').count()), '0');
+      const ticks = await mp.locator('.charts svg').evaluateAll((ss) => ss.map((s) => [...s.querySelectorAll('text.yt')].map((x) => x.textContent)).filter((l) => new Set(l).size !== l.length));
+      expect('stats: axis ticks distinct', JSON.stringify(ticks), '[]');
+      // A tile with nothing measured shows "-" and says why; it never shows a made-up 0 % or 0 s.
+      const tiles = await mp.locator('.strip .sc').evaluateAll((cs) => cs.map((c) => [c.querySelector('.sk').textContent, c.querySelector('.sv').textContent, c.querySelector('.ss').textContent]));
+      const badTiles = tiles.filter(([k, v, sub]) => (v === '-' && !/^(nothing|no )/i.test(sub)) || /^0 reused, 0 read$/.test(sub) || (k === 'First token' && v === '0 s'));
+      expect('stats: empty tiles say why, no made-up zeros', JSON.stringify(badTiles), '[]');
+      expect('stats: tiles or the no-requests line shown', String(tiles.length === 5 || (await mp.locator('.strip-empty').count()) === 1), 'true');
+      // One text line per amount (a two-line label makes the whole row tall, so count the text's own lines).
+      const spend = await mp.locator('.card.chart table td.mono').evaluateAll((ts) => ts.filter((x) => { const r = document.createRange(); r.selectNodeContents(x); return new Set([...r.getClientRects()].map((q) => Math.round(q.top))).size > 1; }).map((x) => x.textContent));
+      expect('stats: spend amounts on one line', spend.join(' | '), '');
+      await mp.screenshot({ path: path.join(OUT, 'stats-phone.png'), fullPage: true }).catch(() => {});
+      expect('model card: one row per shown model', (await mp.locator('.mcard .mdl-row b').allInnerTexts()).join(','), 'Dry Q5,Dry Q6');
+      expect('model card: the live coder is marked', String((await mp.locator('.mcard .mdl-row', { hasText: 'Dry Q6' }).innerText()).includes('live coder')), 'true');
+      expect('model card: restart and stop are offered', String(await mp.locator('.mcard [data-stack="restart"], .mcard [data-stack="stop"]').count()), '2');
       // Operator 2026-12-19: the running live coder offers no Start; the actions sit apart (no accidental taps).
-      expect('model card: no Start on the running live coder', String(await mp.locator('.nowpage .mrow', { hasText: 'Dry Q6' }).locator('[data-stack]').count()), '0');
+      expect('model card: no Start on the running live coder', String(await mp.locator('.mcard .mdl-row', { hasText: 'Dry Q6' }).locator('[data-stack]').count()), '0');
       const bx = async (s) => mp.locator(s).boundingBox();
-      const make = await bx('.nowpage .mrow [data-stack="start"]'), rs = await bx('.nowpage [data-stack="restart"]'), sp = await bx('.nowpage [data-stack="stop"]');
+      const make = await bx('.mcard .mdl-row [data-stack="start"]'), rs = await bx('.mcard [data-stack="restart"]'), sp = await bx('.mcard [data-stack="stop"]');
       expect('model card: actions at least 24 px below the model buttons', String(rs.y - (make.y + make.height) >= 24), 'true');
       expect('model card: Restart and Stop at least 24 px apart', String(sp.x - (rs.x + rs.width) >= 24 || sp.y - (rs.y + rs.height) >= 24), 'true');
-      expect('model card: Stop marked as dangerous', String(await mp.locator('.nowpage [data-stack="stop"]').evaluate((b) => b.classList.contains('danger'))), 'true');
-      await mp.locator('.nowpage [data-stack="restart"]').click(); await mp.waitForTimeout(300);
+      expect('model card: Stop marked as dangerous', String(await mp.locator('.mcard [data-stack="stop"]').evaluate((b) => b.classList.contains('danger'))), 'true');
+      await mp.locator('.mcard [data-stack="restart"]').click(); await mp.waitForTimeout(300);
       expect('model card: Restart asks in a modal', String(await mp.locator('#ask').evaluate((d) => d.open && d.matches(':modal'))), 'true');
       await mp.locator('#ask-no').click(); await mp.waitForTimeout(300);
-      await mp.locator('.nowpage .mrow', { hasText: 'Dry Q5' }).locator('[data-stack="start"]').click(); await mp.waitForTimeout(300);
+      await mp.locator('.mcard .mdl-row', { hasText: 'Dry Q5' }).locator('[data-stack="start"]').click(); await mp.waitForTimeout(300);
       expect('model card: asks before switching', String((await mp.locator('#ask').innerText()).includes('Dry Q5')), 'true');
       // The dry run's model job ends at once, so the queue's "Starting" status may already be gone: check the answer's
       // status and the job the queue wrote (Playwright's response.text() hung here on a POST nobody read).

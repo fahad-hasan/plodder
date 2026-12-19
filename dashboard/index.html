@@ -461,6 +461,9 @@
   .mrow { margin: 12px 0; font-size: 13px; }
   /* Machine: a full-width row above the charts, its parts side by side (operator 2026-12-11). */
   .card.machine { margin-bottom: 16px; }
+  .card.chart td.mono { white-space: nowrap; padding-left: 8px; }
+  .cempty { padding: 28px 8px; text-align: center; color: var(--muted); font-size: 13px; }
+  .strip-empty { padding: 14px 2px 4px; font-size: 13px; }
   .mgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 0 32px; align-items: start; }
   .mgrid > .mrow { margin: 6px 0 4px; }
   .mrow .meter { height: 5px; margin-top: 6px; }
@@ -615,9 +618,9 @@
   .nowcard.rest { border-color: var(--line); background: var(--card); cursor: default; }
   .nc-title { font-family: var(--f-display); font-size: 22px; font-weight: 700; letter-spacing: -.01em; margin: 8px 0; }
   .mcard { margin-top: 12px; }
-  .mrow { display: flex; align-items: center; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line); min-height: 48px; }
-  .mrow:first-of-type { border-top: 0; }
-  .mrow b { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mdl-row { display: flex; align-items: center; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line); min-height: 48px; }
+  .mdl-row:first-child { border-top: 0; padding-top: 0; }
+  .mdl-row b { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .mcard .mact { display: flex; justify-content: space-between; gap: 32px; flex-wrap: wrap; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
   .btn2.danger { color: var(--fail); border-color: color-mix(in srgb, var(--fail) 45%, transparent); }
   .nc-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 14px; }
@@ -740,7 +743,7 @@ const pct = (n) => `${Math.round(n * 100)} %`;
 /** The models a session used, as small chips (label like "UD-IQ4_XS", full name on hover). Plan 2026-12-11-dashboard-model-label. */
 const modelChips = (ms) => (ms ?? []).map((m) => `<span class="kchip" title="${esc(m.name || m.id)}">${esc(m.label || m.id)}</span>`).join("");
 // Cloud spend (plan 2026-12-11-cloud-planner-openrouter): dollars with enough digits to see a cent's fractions.
-const usd = (v) => v == null ? "-" : `$${v >= 1 ? v.toFixed(2) : v >= 0.01 ? v.toFixed(3) : v.toFixed(4)}`;
+const usd = (v) => v == null ? "-" : !v ? "$0" : `$${v >= 1 ? v.toFixed(2) : v >= 0.01 ? v.toFixed(3) : v.toFixed(4)}`;
 const cloudTip = (c) => `${kt(c.input + c.cached)} in (${kt(c.cached)} cached), ${kt(c.output + c.reasoning)} out (${kt(c.reasoning)} reasoning), ${c.calls} call${c.calls === 1 ? "" : "s"}. Tokens times the model's price; within about 1 % of the bill`;
 const PROV = { openrouter: "OpenRouter", anthropic: "Anthropic API" };
 const cloudParts = (c) => (c?.byModel ?? []).map((p) => `${PROV[p.provider] ?? p.provider} ${p.model}: ${usd(p.cost)}, ${kt(p.input + p.cached)} in (${kt(p.cached)} cached), ${kt(p.output + p.reasoning)} out (${kt(p.reasoning)} reasoning), ${p.calls} call${p.calls === 1 ? "" : "s"}`);
@@ -2077,20 +2080,25 @@ const charts = {};
 
 // Line chart: 2px lines, gaps where there is no data, recessive grid, one y axis, dashed reference line, hover crosshair.
 /** Stats: prompt reading speed per time slice (plan 2026-12-14-prompt-chart-honest). */
-function promptChart(hist) {
-  return lineChart("prompt", "Prompt reading speed", hist, [{ key: "prompt", name: "tok/s", color: "--brand-ink" }], { head: "avg", fmt: (v) => `${Math.round(v)} tok/s`, tick: (v) => kt(v), note: "Fresh prompt tokens per second in each time slice; slices that read under 200 tokens are left out, and gaps are steps served from the cache. avg is the mean of the points shown." });
+function promptChart(hist, empty) {
+  return lineChart("prompt", "Prompt reading speed", hist, [{ key: "prompt", name: "tok/s", color: "--brand-ink" }], { head: "avg", fmt: (v) => `${Math.round(v)} tok/s`, tick: (v) => kt(v), int: true, empty, note: "Fresh prompt tokens per second in each time slice; slices that read under 200 tokens are left out, and gaps are steps served from the cache. avg is the mean of the points shown." });
 }
 
 function lineChart(id, title, hist, series, o = {}) {
   const c = o.compact, pts = hist.points, bucket = hist.bucketMs, W = c ? 320 : 380, H = c ? 54 : 150, L = c ? 2 : 40, R = c ? 2 : 8, T = c ? 4 : 10, B = c ? 3 : 20;
   const vals = pts.flatMap((p) => series.map((s) => p[s.key])).filter((v) => v != null);
+  // Nothing measured in the range (plan 2026-12-19-stats-empty-states): say so instead of drawing bare axes.
+  if (!c && o.empty && !vals.some((v) => v > 0)) {
+    return `<div class="card chart"><div class="ct"><b>${esc(title)}</b></div><div class="cempty">${esc(o.empty)}</div>${o.note ? `<div class="note">${esc(o.note)}</div>` : ""}</div>`;
+  }
   const top = Math.max(o.ref?.v ?? 0, ...vals, o.floor ?? 0) || 1;
-  const step = niceStep(top / 3), max = o.max ?? Math.ceil((top * 1.05) / step) * step;
+  // Ticks are round numbers in the axis's own unit (GiB for memory) and whole numbers for counts, so no two read alike.
+  const unit = o.unit ?? 1, step = Math.max(o.int ? 1 : 0, niceStep(top / unit / 3)) * unit, max = o.max ?? Math.ceil((top * 1.05) / step) * step;
   const t0 = pts[0].t, t1 = pts.at(-1).t + bucket;
   const x = (t) => L + ((t - t0) / (t1 - t0)) * (W - L - R), y = (v) => T + (1 - v / max) * (H - T - B);
   let g = "";
   if (c) g += `<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" stroke="var(--line)"/>`;
-  else for (let v = 0; v <= max + 1e-9; v += o.max ? max / 4 : step) g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${y(v) + 4}" font-size="10" text-anchor="end" fill="var(--muted)">${esc(o.tick ? o.tick(v) : v)}</text>`;
+  else { let prev = null; for (let v = 0; v <= max + 1e-9; v += o.max ? max / 4 : step) { const lab = String(o.tick ? o.tick(v) : v); g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/>${lab === prev ? "" : `<text class="yt" x="${L - 6}" y="${y(v) + 4}" font-size="10" text-anchor="end" fill="var(--muted)">${esc(lab)}</text>`}`; prev = lab; } }
   const span = t1 - t0, tstep = span > 4 * 3600e3 ? 7200e3 : span > 90 * 60e3 ? 3600e3 : span > 30 * 60e3 ? 20 * 60e3 : 5 * 60e3;
   if (!c) for (let t = Math.ceil(t0 / tstep) * tstep; t < t1; t += tstep) g += `<text x="${x(t)}" y="${H - 6}" font-size="10" text-anchor="middle" fill="var(--muted)">${clock(t)}</text>`;
   if (o.ref) g += `<line x1="${L}" x2="${W - R}" y1="${y(o.ref.v)}" y2="${y(o.ref.v)}" stroke="var(--muted)" stroke-dasharray="4 4"/><text x="${W - R}" y="${y(o.ref.v) - 4}" font-size="10" text-anchor="end" fill="var(--muted)">${esc(o.ref.label)}</text>`;
@@ -2140,7 +2148,8 @@ function statsHtml(st, hist) {
     : `${ic(ICON.ok, 24).replace('class="ic"', 'class="ic ok"')}<h1 class="title">The stack is healthy</h1>`;
   const sub = [model.detail, model.since ? `up ${dur(st.now - model.since)}` : "", `busy ${pct(sv.busy ?? 0)} of the last ${label}${hr.generated ? `, ${pct(hr.thinking ?? 0)} of the output was thinking` : ""}`].filter(Boolean).join(" · ");
   let h = `<div class="shead"><div class="grow"><div class="row nowrap">${head}</div><div class="muted" style="margin-top:6px">${esc(sub)}</div></div><div class="seg">${R.map(([v, l]) => `<button data-range="${v}" class="${range === v ? "on" : ""}">${l}</button>`).join("")}</div></div>`;
-  h += `<div class="strip">${statCell("Generation", tps(sv.genTps || hr.genTps), "average while generating")}${statCell("Prompt reading", tps(sv.promptTps), `all reads${hr.busyMs ? `, ${pct((hr.promptMs ?? 0) / hr.busyMs)} of model time` : ""}`)}${statCell("Prompt cache", pct(hr.cacheRate ?? 0), `${kt(hr.cachedTok ?? 0)} reused, ${kt(hr.freshTok ?? 0)} read`)}${statCell("First token", dur(hr.ttftAvg), "avg wait, incl. queueing")}${statCell("Output", kt(hr.generated), `tokens, ${sv.requests ?? 0} requests`)}</div>`;
+  h += !(sv.requests > 0) && !(hr.generated > 0) ? `<div class="strip-empty muted">No model requests in the last ${label}. Speeds, cache and wait times show here after the next one.</div>` : `<div class="strip">${statCell("Generation", tps(sv.genTps || hr.genTps), (sv.genTps || hr.genTps) > 0 ? "average while generating" : "nothing generated")}${statCell("Prompt reading", tps(sv.promptTps), sv.promptTps > 0 ? `all reads${hr.busyMs ? `, ${pct((hr.promptMs ?? 0) / hr.busyMs)} of model time` : ""}` : "nothing read")}${(hr.cachedTok || hr.freshTok) ? statCell("Prompt cache", pct(hr.cacheRate ?? 0), `${kt(hr.cachedTok ?? 0)} reused, ${kt(hr.freshTok ?? 0)} read`) : statCell("Prompt cache", "-", "nothing read")}${hr.ttftAvg > 0 ? statCell("First token", dur(hr.ttftAvg), "avg wait, incl. queueing") : statCell("First token", "-", "no requests timed")}${statCell("Output", kt(hr.generated), `tokens, ${sv.requests ?? 0} requests`)}</div>`;
+  h += modelCardHtml(nowd);
   const vramUse = sys.vram != null ? sys.vram / st.vramTotal : 0, ramUse = sys.ramTotal ? sys.ramUsed / sys.ramTotal : 0;
   const meter = (k, v, of, frac, hot) => `<div class="mrow"><div class="row nowrap"><span class="grow">${esc(k)}</span><span class="mono">${esc(v)} <span class="muted">of</span> ${esc(of)}</span></div><div class="meter"><i class="${hot ? "hot" : ""}" style="width:${Math.max(0, Math.min(100, frac * 100))}%"></i></div></div>`;
   const machine = `<div class="card chart machine"><div class="ct"><b>Machine</b></div><div class="mgrid">
@@ -2159,14 +2168,15 @@ function statsHtml(st, hist) {
   const services = `<div class="card chart"><div class="ct"><b>Services</b></div>${st.services.map((x) => `<div class="svc"><span class="dot ${x.up ? "ok" : "bad"}"></span><span class="grow">${esc(x.name)}</span><span class="small muted clamp1" style="max-width:60%;text-align:right">${x.up ? esc([x.detail, x.since ? `up ${dur(st.now - x.since)}` : ""].filter(Boolean).join(" · ")) : '<span class="badtext">down</span>'}</span></div>`).join("")}</div>`;
   if (hist?.points?.length) {
     h += machine + `<div class="charts">`;
-    h += lineChart("gen", "Generation speed", hist, [{ key: "gen", name: "tok/s", color: "--brand-ink" }], { fmt: (v) => `${v.toFixed(1)} tok/s`, note: "Speeds up as the context shrinks after each step." });
-    h += promptChart(hist);
+    const nothing = (what) => `Nothing ${what} in the last ${label}.`;
+    h += lineChart("gen", "Generation speed", hist, [{ key: "gen", name: "tok/s", color: "--brand-ink" }], { fmt: (v) => `${v.toFixed(1)} tok/s`, note: "Speeds up as the context shrinks after each step.", empty: nothing("generated") });
+    h += promptChart(hist, nothing("read"));
     h += lineChart("busy", "Model busy", hist, [{ key: "busy", name: "busy", color: "--brand-ink" }], { max: 1, fmt: (v) => pct(v), tick: (v) => pct(v) });
     h += lineChart("ctx", "Context in use", hist, [{ key: "ctx", name: "tokens", color: "--brand-ink" }], { ref: { v: hist.nCtx, label: `limit ${kt(hist.nCtx)}` }, fmt: (v) => kt(v), tick: (v) => kt(v) });
     h += services + cloud;
-    h += lineChart("tpm", "Tokens generated per minute", hist, [{ key: "tpm", name: "tokens/min", color: "--brand-ink" }], { fmt: (v) => kt(Math.round(v)), tick: (v) => kt(v) });
-    h += lineChart("vram", "GPU memory used", hist, [{ key: "vram", name: "VRAM", color: "--brand-ink" }], { ref: { v: hist.vramTotal, label: `card ${gb(hist.vramTotal)}` }, fmt: gb, tick: (v) => (v / 1024 ** 3).toFixed(0) });
-    h += lineChart("ram", "System RAM used", hist, [{ key: "ram", name: "RAM", color: "--brand-ink" }], { ref: hist.ramTotal ? { v: hist.ramTotal, label: `installed ${gb(hist.ramTotal)}` } : undefined, fmt: gb, tick: (v) => (v / 1024 ** 3).toFixed(0) });
+    h += lineChart("tpm", "Tokens generated per minute", hist, [{ key: "tpm", name: "tokens/min", color: "--brand-ink" }], { fmt: (v) => kt(Math.round(v)), tick: (v) => kt(v), int: true, empty: nothing("generated") });
+    h += lineChart("vram", "GPU memory used", hist, [{ key: "vram", name: "VRAM", color: "--brand-ink" }], { ref: { v: hist.vramTotal, label: `card ${gb(hist.vramTotal)}` }, fmt: gb, tick: (v) => `${Math.round(v / 1024 ** 3)} G`, unit: 1024 ** 3 });
+    h += lineChart("ram", "System RAM used", hist, [{ key: "ram", name: "RAM", color: "--brand-ink" }], { ref: hist.ramTotal ? { v: hist.ramTotal, label: `installed ${gb(hist.ramTotal)}` } : undefined, fmt: gb, tick: (v) => `${Math.round(v / 1024 ** 3)} G`, unit: 1024 ** 3 });
     h += lineChart("cpu", "CPU", hist, [{ key: "cpu", name: "whole PC", color: "--brand-ink" }, { key: "llamaCpu", name: "llama-server", color: "--ph2" }], { max: 100, fmt: (v) => `${Math.round(v)} %`, tick: (v) => `${v} %` });
     h += `</div>`;
   } else h += `${machine}<div class="charts">${services}${cloud}</div><p class="empty">Collecting history...</p>`;
@@ -2218,10 +2228,10 @@ function modelCardHtml(d) {
   // The live coder offers Start only when it is not running (stopped from here, or not answering): operator 2026-12-19.
   const down = qv.loaded === "stopped" || d?.modelUp === false;
   const btn = (m) => !edit || busy || (m.live && !down) ? "" : `<button class="btn2 small" data-stack="start" data-model="${esc(m.id)}" data-name="${esc(m.name)}">${m.live ? "Start" : "Make live coder"}</button>`;
-  const rows = ms.map((m) => `<div class="mrow"><b title="${esc(m.name)}">${esc(m.name)}</b>${m.live ? pill("s-active", down ? "live coder, stopped" : "live coder") : ""}${btn(m)}</div>`).join("");
+  const rows = ms.map((m) => `<div class="mdl-row"><b title="${esc(m.name)}">${esc(m.name)}</b>${m.live ? pill("s-active", down ? "live coder, stopped" : "live coder") : ""}${btn(m)}</div>`).join("");
   const act = edit && !busy && !down ? `<div class="mact"><button class="btn2 small" data-stack="restart">Restart model</button><button class="btn2 small danger" data-stack="stop">Stop stack</button></div>` : "";
   const st = busy ? `<div class="small muted" style="margin-top:8px">${esc(qv.status ?? "")}</div>` : d?.modelUp === false ? `<div class="small muted" style="margin-top:8px">Model not answering</div>` : "";
-  return `<div class="isec">Model</div><div class="card mcard">${rows}${act}${st}</div>`;
+  return `<div class="card chart mcard"><div class="ct"><b>Model</b></div>${rows}${act}${st}</div>`;
 }
 async function stackClick(b) {
   const a = b.dataset.stack, name = b.dataset.name;
@@ -2577,7 +2587,6 @@ function nowHtml() {
       <div class="nc-stats">${mini("Speed", s?.processing && !s.readingPrompt ? tps(s.tps) : "-")}${mini("Context", s?.processing ? `${kc(s.ctx)} / ${kc(s.nCtx || d.nCtx)}` : "-")}${mini("Steps", String(x.steps))}</div></div>`;
     if (w.length > 1) h += `<div class="small muted" style="margin-top:8px">and ${w.length - 1} more session${w.length > 2 ? "s" : ""} working</div>`;
   } else h += `<div class="nowcard rest"><div class="row nowrap"><span class="dot ${d?.modelUp === false ? "bad" : ""}"></span><b class="grow">${d?.modelUp === false ? "Model down" : "Resting"}</b></div><div class="small muted" style="margin-top:6px">${esc(d?.queue?.paused ? "Queue paused." : queueSentence(d?.queue ?? { status: "" }))}</div></div>`;
-  h += modelCardHtml(d);
   const up = q.filter((t) => t.state !== "running");
   h += `<div class="isec"><span class="grow">Up next · ${up.length}</span>${edit ? `<button class="linkbtn" data-addtask="">${ic(ICON.plus, 14)} Add task</button>` : ""}</div>`;
   h += up.map((t) => `<div class="card qnow" data-qtask="${esc(t.id)}" role="button" tabindex="0"><div class="grow"><b class="clamp2">${esc(t.title)}</b><div class="small muted">${esc(dname(t.dir))} · ${qSub(t)}</div></div><span class="kchip">${esc(t.kind)}</span></div>`).join("") || `<p class="empty">Nothing queued.</p>`;
@@ -2963,7 +2972,8 @@ async function refresh() {
     if (nr.ok) { nowd = await nr.json(); topbar(); }
     if (view === "stats") {
       if (hovering) return;                        // do not repaint under a finger on a chart
-      const [sr, hr] = await Promise.all([api(`/api/stats?range=${range}`), api(`/api/history?range=${range}`), loadRuns()]);
+      const [sr, hr, kr] = await Promise.all([api(`/api/stats?range=${range}`), api(`/api/history?range=${range}`), api("/api/stack").catch(() => null), loadRuns()]);
+      if (kr?.ok) stackd = await kr.json();   // the Model card (plan 2026-12-19-stats-empty-states)
       if (sr.ok) stats = await sr.json();
       const hist = hr.ok ? await hr.json() : null;
       if (stats) paint(statsHtml(stats, hist));
@@ -2979,11 +2989,7 @@ async function refresh() {
     }
     const [, sres] = await Promise.all([loadRuns(), api(`/api/sessions?hours=${sessHours}`), loadTotals(), loadFolders(), refreshShots()]);
     if (sres.ok) sess = await sres.json();
-    if (view === "now") {
-      const sr = await api("/api/stack").catch(() => null);
-      if (sr?.ok) stackd = await sr.json();
-      paint(nowHtml()); showMood(); ok(); return;
-    }
+    if (view === "now") { paint(nowHtml()); showMood(); ok(); return; }
     if (!selected && sess?.groups?.length) selected = "dir:" + sess.groups[0].dir;
     if (!selected) { paint(`<div class="layout"><aside class="side">${projectsHtml()}</aside><div></div></div>`); ok(); return; }
     if (selected.startsWith("sess:")) {
