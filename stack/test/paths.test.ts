@@ -20,11 +20,15 @@ describe("paths", () => {
   });
   // Replaced by later tasks (each drops its line): T10 download_model.ps1. Machine paths belong in stack.json.
   const LATER = ["stack/download_model.ps1"];
+  // Names the old folders because moving off them is its job (Task 9).
+  const ON_PURPOSE = ["stack/cutover.ps1"];
   test("no tracked file names the old folders", () => {
     const files = execSync("git ls-files", { cwd: repoRoot(), encoding: "utf8" }).split("\n").filter(Boolean)
       .filter((f) => /\.(ts|ps1|cjs|js|json|md|html)$/.test(f))
       .filter((f) => !/(^|\/)(test|test-fixtures|retired|_retired)\//.test(f) && !/\.test\./.test(f) && !/\.live-/.test(f))
-      .filter((f) => !["SOURCE.md", "stack.json", ...LATER].includes(f));
+      .filter((f) => !["SOURCE.md", "stack.json", ...LATER, ...ON_PURPOSE].includes(f))
+      // The bench's history (notes, old configs, Mac-era scripts) records the old machine; only the files in use are checked.
+      .filter((f) => !f.startsWith("bench/") || ["bench/run.ps1", "bench/run.sh", "bench/bench.py"].includes(f));
     const bad = files.filter((f) => /D:[\\/]+Code[\\/]+_(harness|utils)|[\\/]_utils[\\/]|LLM Models/.test(readFileSync(join(repoRoot(), f), "utf8")));
     expect(bad).toEqual([]);
   });
