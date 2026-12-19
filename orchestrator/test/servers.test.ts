@@ -85,7 +85,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach } from "bun:test";
-import { type Ops, Runner, type ServerDef, winWrapper } from "../../dashboard/servers";
+import { type Ops, Runner, type ServerDef, winWrapper, sameCommand } from "../../dashboard/servers";
 
 function fakeOps(openAfterPolls = 2) {
   let nextPid = 100, t = 1_000_000;
@@ -95,6 +95,7 @@ function fakeOps(openAfterPolls = 2) {
     kill: [] as number[], on: [] as number[], off: [] as number[], hosts: [] as string[], probes: 0,
     proxies: [] as { listen: number; target: string; pid: number }[], proxyKill: [] as number[] };
   const v6 = new Set<number>(), tunnel = { printUrl: true, missing: false };
+  const holders = new Map<number, { pid: number; startedAt: number; command: string }>();   // port -> who listens
   const ops: Ops = {
     spawnDetached(cmd, cwd, env, log) {
       const pid = nextPid++;
@@ -118,8 +119,9 @@ function fakeOps(openAfterPolls = 2) {
     async serveOff(port) { calls.off.push(port); },
     now() { return (t += 1000); },
     tunnelCommand(target) { return tunnel.missing ? null : `tunnel ${target}`; },
+    async portHolder(port) { return open.has(port) ? holders.get(port) ?? null : null; },
   };
-  return { ops, calls, alive, open, pending, v6, tunnel };
+  return { ops, calls, alive, open, pending, v6, tunnel, holders };
 }
 
 describe("Runner", () => {
@@ -582,5 +584,82 @@ describe("share publicly", () => {
     f.tunnel.missing = true;
     expect((await r.share(proj, web)).error).toBe("cloudflared is not installed");
     expect(tunnels(f).length).toBe(0);
+  });
+});
+
+// A server Plodder did not start (plan 2026-12-19-server-port-holder): a coder ran `node server.mjs` itself and left it.
+describe("a port held by a process Plodder did not start", () => {
+  let dir = "";
+  const proj = "/tmp/projects/racer";
+  const game: ServerDef = { name: "game", command: "node server.mjs", port: 5173 };
+  const fresh = () => (dir = mkdtempSync(join(tmpdir(), "servers-holder-")));
+  afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); });
+  const hold = (f: ReturnType<typeof fakeOps>, pid: number, command: string) => {
+    f.open.add(5173); f.alive.set(pid, true); f.holders.set(5173, { pid, startedAt: 500_000, command });
+  };
+
+  test("the same command is taken over and shown running", async () => {
+    const f = fakeOps(), r = new Runner(fresh(), f.ops, 5000);
+    hold(f, 900, '"C:\\Program Files\\nodejs\\node.exe" server.mjs');
+    const [s] = await r.list(proj, [game]);
+    expect(s.state).toBe("running");
+    expect(s.outside).toBe(true);
+    expect(s.pid).toBe(900);
+    expect(s.error).toBeUndefined();
+    expect(f.calls.spawn.filter((c) => !c.cmd.startsWith("tunnel")).length).toBe(0);
+    expect(f.calls.on).toEqual([5173]);
+  });
+
+  test("a taken-over server stops by its own pid", async () => {
+    const f = fakeOps(), r = new Runner(fresh(), f.ops, 5000);
+    hold(f, 900, "node server.mjs");
+    await r.list(proj, [game]);
+    const s = await r.stop(proj, game);
+    expect(f.calls.kill).toContain(900);
+    expect(s.state).toBe("stopped");
+  });
+
+  test("another command is named with its pid and not taken over", async () => {
+    const f = fakeOps(), r = new Runner(fresh(), f.ops, 5000);
+    hold(f, 901, "python -m http.server 5173");
+    const [s] = await r.list(proj, [game]);
+    expect(s.state).toBe("stopped");
+    expect(s.outside).toBeUndefined();
+    expect(s.holder?.pid).toBe(901);
+    expect(s.error).toContain("python -m http.server 5173");
+    expect(s.error).toContain("pid 901");
+    const t = await r.start(proj, game);
+    expect(t.state).toBe("stopped");
+    expect(f.calls.spawn.length).toBe(0);
+    expect(f.calls.kill).toEqual([]);
+  });
+
+  test("a holder whose command cannot be read is called another process", async () => {
+    const f = fakeOps(), r = new Runner(fresh(), f.ops, 5000);
+    hold(f, 902, "");   // a process with higher rights than the dashboard: Windows hides its command line
+    const [s] = await r.list(proj, [game]);
+    expect(s.state).toBe("stopped");
+    expect(s.outside).toBeUndefined();
+    expect(s.error).toMatch(/^port 5173 is in use by another process \(pid 902, since \d\d:\d\d\)$/);
+  });
+
+  test("start with replace stops the holder, then starts", async () => {
+    const f = fakeOps(1), r = new Runner(fresh(), f.ops, 5000);
+    hold(f, 901, "python -m http.server 5173");
+    const origKill = f.ops.killTree;
+    f.ops.killTree = (pid) => { origKill(pid); if (pid === 901) { f.open.delete(5173); f.holders.delete(5173); } };
+    const s = await r.start(proj, game, { replace: true });
+    expect(f.calls.kill).toEqual([901]);
+    expect(f.calls.spawn.length).toBe(1);
+    expect(f.calls.spawn[0].cmd).toBe("node server.mjs");
+    expect(s.state).toBe("running");
+  });
+
+  test("sameCommand ignores quotes, case, spaces and the executable's folder", () => {
+    expect(sameCommand('"C:\\Program Files\\nodejs\\node.exe" server.mjs', "node server.mjs")).toBe(true);
+    expect(sameCommand("NODE.EXE   server.mjs", "node server.mjs")).toBe(true);
+    expect(sameCommand("node server.mjs --port 5173", "node server.mjs")).toBe(false);
+    expect(sameCommand("node other.mjs", "node server.mjs")).toBe(false);
+    expect(sameCommand("python -m http.server", "node server.mjs")).toBe(false);
   });
 });

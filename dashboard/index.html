@@ -164,6 +164,10 @@
   .meter { height: 6px; border-radius: 3px; background: var(--idle-bg); overflow: hidden; margin-top: 4px; }
   .meter i { display: block; height: 100%; background: var(--run); border-radius: 3px; }
   .meter i.hot { background: var(--warn); }
+  /* A model switch has no known length: a moving bar (plan 2026-12-19-switch-progress); still under reduced motion. */
+  .meter.indet i { width: 35%; animation: indet 1.4s ease-in-out infinite; }
+  @keyframes indet { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+  @media (prefers-reduced-motion: reduce) { .meter.indet i { animation: none; width: 100%; opacity: .5; } }
   .kv { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--muted); margin-top: 6px; font-variant-numeric: tabular-nums; }
   .kv b { color: var(--ink); font-weight: 600; }
   .step { border-top: 1px solid var(--line); padding: 7px 0; font-size: 13px; }
@@ -860,8 +864,8 @@ function serversInner(dir) {
     const dot = { run: "ok", start: "warn", bad: "bad", idle: "" }[cls];
     const up = on && s.startedAt ? `<span class="small muted">${s.state === "running" ? "up " : "for "}${dur(Date.now() - s.startedAt)}</span>` : "";
     const btn = (a, label) => `<button class="btn" data-srv="${a}" data-name="${esc(s.name)}"${dis}>${label}</button>`;
-    const doing = { start: "Starting...", stop: "Stopping...", restart: "Restarting...", share: "Sharing...", unshare: "Stopping share..." }[st.busy.get(s.name)];
-    const btns = doing ? `<button class="btn" disabled>${doing}</button>` : s.orphan ? (on ? btn("stop", "Stop") : "") : on ? btn("stop", "Stop") + btn("restart", "Restart") : btn("start", "Start");
+    const doing = { start: "Starting...", replace: "Starting...", stop: "Stopping...", restart: "Restarting...", share: "Sharing...", unshare: "Stopping share..." }[st.busy.get(s.name)];
+    const btns = doing ? `<button class="btn" disabled>${doing}</button>` : s.orphan ? (on ? btn("stop", "Stop") : "") : on ? btn("stop", "Stop") + btn("restart", "Restart") : s.holder ? btn("replace", "Stop it and start") : btn("start", "Start");
     // Share publicly: a Cloudflare quick tunnel (anyone with the link) on a running server with a port.
     const share = !doing && !s.orphan && s.state === "running" && s.port && !s.sharing ? btn("share", "Share publicly") : "";
     const pub = s.sharing === "on" && s.publicUrl
@@ -870,9 +874,11 @@ function serversInner(dir) {
       : s.sharing === "starting" ? `<div class="srvpub"><span class="small muted">Getting a public link...</span>${doing ? "" : btn("unshare", "Stop sharing")}</div>` : "";
     const open = s.url ? `<a class="btn" href="${esc(s.url)}" target="_blank" rel="noopener">Open \u2197</a><button class="btn" data-srvcopy="${esc(s.url)}">Copy link</button>` : "";
     const key = `${dir}|${s.name}`, isOpen = srvOpen.has(key), log = st.logs[s.name];
-    const err = st.err[s.name] ? `<div class="srverr" style="width:100%">${esc(st.err[s.name])}</div>` : "";
+    // An action's error, else the list's own (a port held by another process names it: plan 2026-12-19-server-port-holder).
+    const errText = st.err[s.name] ?? (!on && s.error ? s.error : "");
+    const err = errText ? `<div class="srverr" style="width:100%">${esc(errText)}</div>` : "";
     return `<div class="srvrow" data-name="${esc(s.name)}"><span class="dot ${dot}"></span><span class="sname">${esc(s.name)}</span>
-      <span class="sstate ${cls}">${word}</span>${s.port ? `<span class="small muted">port ${s.port}</span>` : `<span class="small muted">job</span>`}${up}${s.orphan ? `<span class="small" style="color:var(--warn)">no longer in servers.json</span>` : ""}
+      <span class="sstate ${cls}">${word}</span>${s.port ? `<span class="small muted">port ${s.port}</span>` : `<span class="small muted">job</span>`}${up}${s.outside ? `<span class="small muted">started outside Plodder</span>` : ""}${s.orphan ? `<span class="small" style="color:var(--warn)">no longer in servers.json</span>` : ""}
       <span class="sbtns">${open}${share}${btns}</span><div class="srvcmd mono small muted">${esc(s.command)}</div>${pub}${err}
       <details class="srvlog" data-srvlog="${esc(s.name)}" data-key="srvlog:${esc(key)}"${isOpen ? " open" : ""}><summary>Log</summary>${isOpen ? `<pre>${log === undefined ? "Loading..." : log ? esc(log) : "(empty)"}</pre>` : ""}</details></div>`;
   }).join("");
@@ -903,9 +909,12 @@ async function serversLoad(dir) {
 async function serversAction(dir, name, action) {
   const st = srvOf(dir);
   if (st.busy.has(name)) return;
+  // "Stop it and start": stops whatever holds the port, then starts this entry.
+  const replace = action === "replace", h = st.data?.servers?.find((x) => x.name === name)?.holder;
+  if (replace && !confirm(`Stop ${h ? `${h.command.trim() || "the process"} (pid ${h.pid})` : "the process on this port"} and start ${name}?`)) return;
   st.busy.set(name, action); delete st.err[name]; serversDraw(dir);
   try {
-    const r = await fetch(`/api/servers/${action}`, { method: "POST", headers: { "content-type": "application/json", "x-harness": "1" }, body: JSON.stringify({ dir, name }) });
+    const r = await fetch(`/api/servers/${replace ? "start" : action}`, { method: "POST", headers: { "content-type": "application/json", "x-harness": "1" }, body: JSON.stringify({ dir, name, ...(replace ? { replace: true } : {}) }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) st.err[name] = j.error ?? `Could not ${action} (${r.status})`;
     else if (j.error) st.err[name] = j.error;
@@ -2143,13 +2152,16 @@ function statsHtml(st, hist) {
   const sys = st.sys ?? {}, hr = st.hour, sv = st.server ?? {};
   const R = [[900, "15 m"], [3600, "1 h"], [21600, "6 h"]];
   const label = { 900: "15 minutes", 3600: "hour", 21600: "6 hours" }[range] ?? "range";
-  const down = st.services.filter((x) => !x.up), model = st.services[0] ?? {};
-  const head = down.length ? `${ic(ICON.warn, 24).replace('class="ic"', 'class="ic warn"')}<h1 class="title">${down.length === 1 ? `${esc(down[0].name)} is down` : `${down.length} services are down`}</h1>`
+  // A switch restarts the model and OpenCode: not counted down while it runs (plan 2026-12-19-switch-progress).
+  const sw = switching(nowd), restarting = (x) => sw && !sw.stop && (x.name === "Model server" || x.name === "OpenCode");
+  const down = st.services.filter((x) => !x.up && !restarting(x)), model = st.services[0] ?? {};
+  const head = sw ? `${ic(ICON.play, 24)}<h1 class="title">${esc(sw.title)}</h1>` : down.length ? `${ic(ICON.warn, 24).replace('class="ic"', 'class="ic warn"')}<h1 class="title">${down.length === 1 ? `${esc(down[0].name)} is down` : `${down.length} services are down`}</h1>`
     : `${ic(ICON.ok, 24).replace('class="ic"', 'class="ic ok"')}<h1 class="title">The stack is healthy</h1>`;
-  const sub = [model.detail, model.since ? `up ${dur(st.now - model.since)}` : "", `busy ${pct(sv.busy ?? 0)} of the last ${label}${hr.generated ? `, ${pct(hr.thinking ?? 0)} of the output was thinking` : ""}`].filter(Boolean).join(" · ");
-  let h = `<div class="shead"><div class="grow"><div class="row nowrap">${head}</div><div class="muted" style="margin-top:6px">${esc(sub)}</div></div><div class="seg">${R.map(([v, l]) => `<button data-range="${v}" class="${range === v ? "on" : ""}">${l}</button>`).join("")}</div></div>`;
+  const sub = sw ? `${sw.status.replace(/^.*\(([^)]*)\)\s*$/, "$1 so far")}. The model and OpenCode restart, about a minute.` : [model.detail, model.since ? `up ${dur(st.now - model.since)}` : "", `busy ${pct(sv.busy ?? 0)} of the last ${label}${hr.generated ? `, ${pct(hr.thinking ?? 0)} of the output was thinking` : ""}`].filter(Boolean).join(" · ");
+  // The Model card first (operator 2026-12-19: "move the models on top of the stats").
+  let h = `<div class="shead"><div class="grow"><div class="row nowrap">${head}</div><div class="muted" style="margin-top:6px">${esc(sub)}</div>${sw ? switchBar() : ""}</div><div class="seg">${R.map(([v, l]) => `<button data-range="${v}" class="${range === v ? "on" : ""}">${l}</button>`).join("")}</div></div>`;
+  h += modelCardHtml(nowd);   // after the header and its lines, before the tiles (operator 2026-12-19)
   h += !(sv.requests > 0) && !(hr.generated > 0) ? `<div class="strip-empty muted">No model requests in the last ${label}. Speeds, cache and wait times show here after the next one.</div>` : `<div class="strip">${statCell("Generation", tps(sv.genTps || hr.genTps), (sv.genTps || hr.genTps) > 0 ? "average while generating" : "nothing generated")}${statCell("Prompt reading", tps(sv.promptTps), sv.promptTps > 0 ? `all reads${hr.busyMs ? `, ${pct((hr.promptMs ?? 0) / hr.busyMs)} of model time` : ""}` : "nothing read")}${(hr.cachedTok || hr.freshTok) ? statCell("Prompt cache", pct(hr.cacheRate ?? 0), `${kt(hr.cachedTok ?? 0)} reused, ${kt(hr.freshTok ?? 0)} read`) : statCell("Prompt cache", "-", "nothing read")}${hr.ttftAvg > 0 ? statCell("First token", dur(hr.ttftAvg), "avg wait, incl. queueing") : statCell("First token", "-", "no requests timed")}${statCell("Output", kt(hr.generated), `tokens, ${sv.requests ?? 0} requests`)}</div>`;
-  h += modelCardHtml(nowd);
   const vramUse = sys.vram != null ? sys.vram / st.vramTotal : 0, ramUse = sys.ramTotal ? sys.ramUsed / sys.ramTotal : 0;
   const meter = (k, v, of, frac, hot) => `<div class="mrow"><div class="row nowrap"><span class="grow">${esc(k)}</span><span class="mono">${esc(v)} <span class="muted">of</span> ${esc(of)}</span></div><div class="meter"><i class="${hot ? "hot" : ""}" style="width:${Math.max(0, Math.min(100, frac * 100))}%"></i></div></div>`;
   const machine = `<div class="card chart machine"><div class="ct"><b>Machine</b></div><div class="mgrid">
@@ -2219,24 +2231,35 @@ const ordinal = (n) => n + (["th", "st", "nd", "rd"][(n % 100 > 10 && n % 100 < 
 // ---------------- Live state for every page: /api/now (top bar, Now page, queue) ----------------
 let nowd = null;
 let stackd = null;   // llm-stack.json's models for the Model card (plan 2026-12-19-plodder-model-controls)
-/** The tray's model actions on the Now page: start a model (it becomes the live coder), restart it, stop the stack.
+/** A model job the queue is running (Start, Restart, Stop, or a queue model load): the model and OpenCode restart for
+ *  about a minute, which is not an outage (operator 2026-12-19, plan 2026-12-19-switch-progress). Null when none. */
+function switching(d) {
+  const q = d?.queue;
+  if (!q || !(q.stackAction || q.loading)) return null;
+  const title = q.stackAction ?? "Loading a model", word = /^Stopping/.test(title) ? "stopping" : /^Restarting/.test(title) ? "restarting" : "starting";
+  return { title, word, status: q.status ?? title, stop: word === "stopping", stackish: !!q.stackAction };
+}
+const switchBar = () => `<div class="meter indet" role="progressbar" aria-label="Model switch in progress"><i></i></div>`;
+/** The tray's model actions on the Stats page: activate a model (it becomes the active one), restart it, stop the stack.
  *  The queue runs them as model jobs and refuses while work is going on; its status line says what is happening. */
 function modelCardHtml(d) {
   const ms = stackd?.models ?? [];
   if (!ms.length) return "";
   const qv = d?.queue ?? {}, edit = !!(qv.canEdit && stackd?.canEdit), busy = qv.stackAction || qv.loading;
-  // The live coder offers Start only when it is not running (stopped from here, or not answering): operator 2026-12-19.
+  // The active model offers Start only when it is not running (stopped from here, or not answering): operator 2026-12-19.
+  // Labels "active" and "Activate" (operator 2026-12-19: "just label them active and the button activate").
+  const sw = switching(d);
   const down = qv.loaded === "stopped" || d?.modelUp === false;
-  const btn = (m) => !edit || busy || (m.live && !down) ? "" : `<button class="btn2 small" data-stack="start" data-model="${esc(m.id)}" data-name="${esc(m.name)}">${m.live ? "Start" : "Make live coder"}</button>`;
-  const rows = ms.map((m) => `<div class="mdl-row"><b title="${esc(m.name)}">${esc(m.name)}</b>${m.live ? pill("s-active", down ? "live coder, stopped" : "live coder") : ""}${btn(m)}</div>`).join("");
+  const btn = (m) => !edit || busy || (m.live && !down) ? "" : `<button class="btn2 small" data-stack="start" data-model="${esc(m.id)}" data-name="${esc(m.name)}">${m.live ? "Start" : "Activate"}</button>`;
+  const rows = ms.map((m) => `<div class="mdl-row"><b title="${esc(m.name)}">${esc(m.name)}</b>${m.live ? pill("s-active", sw?.stackish ? sw.word : down ? "active, stopped" : "active") : ""}${btn(m)}</div>`).join("");
   const act = edit && !busy && !down ? `<div class="mact"><button class="btn2 small" data-stack="restart">Restart model</button><button class="btn2 small danger" data-stack="stop">Stop stack</button></div>` : "";
-  const st = busy ? `<div class="small muted" style="margin-top:8px">${esc(qv.status ?? "")}</div>` : d?.modelUp === false ? `<div class="small muted" style="margin-top:8px">Model not answering</div>` : "";
+  const st = busy ? `<div class="small muted" style="margin-top:8px">${esc(qv.status ?? "")}</div>${switchBar()}` : d?.modelUp === false ? `<div class="small muted" style="margin-top:8px">Model not answering</div>` : "";
   return `<div class="card chart mcard"><div class="ct"><b>Model</b></div>${rows}${act}${st}</div>`;
 }
 async function stackClick(b) {
   const a = b.dataset.stack, name = b.dataset.name;
-  const text = a === "start" ? `Start ${name} and make it the live coder? Queued chains will run on it. The model restarts (about a minute).`
-    : a === "restart" ? "Restart the live coder? It is unavailable for about a minute." : "Stop the model stack? Nothing runs until a model is started again.";
+  const text = a === "start" ? `Activate ${name}? Queued chains will run on it. The model restarts (about a minute).`
+    : a === "restart" ? "Restart the active model? It is unavailable for about a minute." : "Stop the model stack? Nothing runs until a model is started again.";
   if (!(await askConfirm(text, a === "start" ? "Start" : a === "restart" ? "Restart" : "Stop", { danger: a === "stop" }))) return;
   await queueAction("stack", a === "start" ? { action: a, model: b.dataset.model } : { action: a });
 }
@@ -2268,7 +2291,9 @@ function topbar() {
   if (!d) return;
   const w = d.working[0], s = d.slot;
   let h;
-  if (!d.modelUp) h = `<span class="dot bad"></span><b class="badt">Model down</b><span class="nb-what">${esc(d.queue?.status ?? "")}</span>`;
+  const sw = switching(d);
+  if (!d.modelUp && sw) h = `<span class="dot live"></span><b class="brandt">${esc(sw.title)}</b><span class="nb-what">${esc(sw.status.replace(/^.*\(([^)]*)\)\s*$/, "$1"))}</span>`;
+  else if (!d.modelUp) h = `<span class="dot bad"></span><b class="badt">Model down</b><span class="nb-what">${esc(d.queue?.status ?? "")}</span>`;
   else if (w || s?.processing) {
     const what = w ? [w.agent, cleanTitle(w.title), w.doing].filter(Boolean).join(" · ") : "a request";
     h = `<span class="dot live"></span><b class="brandt">Plodding</b><span class="nb-what">${esc(what)}</span>`;
@@ -2586,6 +2611,9 @@ function nowHtml() {
       <div class="row nowrap small"><span class="kchip">${esc(x.agent || "session")}</span><span class="muted clamp1">${esc(dname(x.dir))} · ${esc(x.doing)}</span></div>
       <div class="nc-stats">${mini("Speed", s?.processing && !s.readingPrompt ? tps(s.tps) : "-")}${mini("Context", s?.processing ? `${kc(s.ctx)} / ${kc(s.nCtx || d.nCtx)}` : "-")}${mini("Steps", String(x.steps))}</div></div>`;
     if (w.length > 1) h += `<div class="small muted" style="margin-top:8px">and ${w.length - 1} more session${w.length > 2 ? "s" : ""} working</div>`;
+  } else if (d?.modelUp === false && switching(d)) {
+    const sw = switching(d);
+    h += `<div class="nowcard rest"><div class="row nowrap"><span class="dot live"></span><b class="brandt grow">${esc(sw.title)}</b></div><div class="small muted" style="margin-top:6px">${esc(sw.status.replace(/^.*\(([^)]*)\)\s*$/, "$1 so far"))}. The model and OpenCode restart, about a minute.</div>${switchBar()}</div>`;
   } else h += `<div class="nowcard rest"><div class="row nowrap"><span class="dot ${d?.modelUp === false ? "bad" : ""}"></span><b class="grow">${d?.modelUp === false ? "Model down" : "Resting"}</b></div><div class="small muted" style="margin-top:6px">${esc(d?.queue?.paused ? "Queue paused." : queueSentence(d?.queue ?? { status: "" }))}</div></div>`;
   const up = q.filter((t) => t.state !== "running");
   h += `<div class="isec"><span class="grow">Up next · ${up.length}</span>${edit ? `<button class="linkbtn" data-addtask="">${ic(ICON.plus, 14)} Add task</button>` : ""}</div>`;
@@ -3172,7 +3200,7 @@ async function renameProject(project, current) {
 function mood() {
   if (conn) return ["offline", CONN[conn][0].replace(/\.$/, "").toLowerCase()];
   if (!stats && !nowd) return null;
-  if (!(nowd ? nowd.modelUp : stats.modelUp)) return ["down", "model server is not answering"];
+  if (!(nowd ? nowd.modelUp : stats.modelUp)) return switching(nowd) ? ["waiting", switching(nowd).title.toLowerCase()] : ["down", "model server is not answering"];
   const s = nowd?.slot ?? stats?.slots?.[0], live = runs.find((r) => !r.finished), name = (r) => r.label ?? r.project;
   const on = live ? ` on ${live.current?.length ? live.current.join(", ") : name(live)}` : "";
   if (s?.processing) return s.readingPrompt ? ["reading", `reading the prompt${on}`] : ["working", `working${on}`];

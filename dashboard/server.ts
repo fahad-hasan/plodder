@@ -309,7 +309,7 @@ function modelTags(ids: string[]): { id: string; label: string; name: string }[]
   // Harness roles run apply-config's variants of the served model: "<served>-effort-<level>[-think<N>]" or "<served>-think<N>".
   return ids.map((id) => {
     const v = /^(.*?)(?:-effort-([a-z]+))?(?:-think(\d+))?$/.exec(id)!, base = v[1], extra = [v[2], v[3] ? `think ${v[3]}` : ""].filter(Boolean).join(", ");
-    const stack = stackNames!.map.get(base), short = stack ? /\(([^,)]+)/.exec(stack)?.[1]?.trim() ?? base : base;
+    const stack = stackNames!.map.get(base), short = stack ? /\(([^,)]+)/.exec(stack)?.[1]?.trim() ?? stack : base;   // a name without brackets is its own label
     if (stack) return { id, name: stack + (extra ? ` (${extra})` : ""), label: short + (extra ? ` ${extra}` : "") };
     const oc = ocModel("", id);   // a cloud model: its opencode.json name, brackets dropped for the chip
     return oc ? { id, name: oc.name, label: oc.name.replace(/\s*\(.*\)\s*$/, "") || id } : { id, name: id, label: id };
@@ -396,14 +396,17 @@ interface StrataMem { log: string; pack: string; startedAt: string; gpuGiB: numb
   /** Non-expert weights the engine logs as it loads them: on the GPU, and mapped in host RAM (token embedding). */
   gpuWeightsGiB: number; hostWeightsGiB: number;
   /** The engram (PLE) table: its file, and whether the engine reads it straight from the file (no RAM copy). */
-  plePath: string | null; pleDirect: boolean; pleRowsPerSec: number | null; hits: { h: number; l: number }[] }
+  plePath: string | null; pleDirect: boolean; pleRowsPerSec: number | null; hits: { h: number; l: number }[];
+  /** How it drafts tokens: "DFlash2" (--draft dflash2 on its start line), "MTP" (its draft layer loaded), else null. */
+  drafter: string | null }
 let strataMem: (StrataMem & { size: number }) | null = null;
 function strataMemParse(text: string, m: StrataMem) {
   for (const line of text.split(/\r?\n/)) {
     let x: RegExpExecArray | null;
     if (line.includes("engine started")) {
       Object.assign(m, { pack: /packs[\\/]([^\s\\/]+)/.exec(line)?.[1] ?? "", startedAt: /\d{4}-\d\d-\d\d \d\d:\d\d:\d\d/.exec(line)?.[0] ?? "",
-        gpuGiB: null, slots: null, ramGiB: null, ramMapped: null, ssdGiB: null, kvPinnedGiB: null, gpuWeightsGiB: 0, hostWeightsGiB: 0, plePath: null, pleDirect: false, pleRowsPerSec: null, hits: [] });
+        gpuGiB: null, slots: null, ramGiB: null, ramMapped: null, ssdGiB: null, kvPinnedGiB: null, gpuWeightsGiB: 0, hostWeightsGiB: 0, plePath: null, pleDirect: false, pleRowsPerSec: null, hits: [],
+        drafter: (x = /--draft\s+(\S+)/.exec(line)) ? (/^dflash2$/i.test(x[1]) ? "DFlash2" : x[1]) : null });
     } else if ((x = /expert cache (\d+) slots, ([\d.]+) GiB of VRAM/.exec(line))) { m.slots = +x[1]; m.gpuGiB = +x[2]; }
     else if ((x = /resident RAM mode: ([\d.]+) GiB of experts in RAM \(([^)]*)\)/.exec(line))) { m.ramGiB = +x[1]; m.ramMapped = /page-locked/.test(x[2]); }
     else if ((x = /([\d.]+) GiB of experts read from the files/.exec(line))) m.ssdGiB = +x[1];
@@ -411,7 +414,7 @@ function strataMemParse(text: string, m: StrataMem) {
     // GPU weights: dense projections, the packed decode copies, the hyper-connection and output-head packs, the MTP draft head.
     else if ((x = /native projection matrices, ([\d.]+) MiB of weights/.exec(line)) || (x = /matrices for decode \(\+([\d.]+) MiB\)/.exec(line))
       || (x = /packed the output head \([^)]*\+([\d.]+) MiB\)/.exec(line)) || (x = /^.*?([\d.]+) MiB of weights loaded from/.exec(line))
-      || (x = /draft layer loaded[^,]*, ([\d.]+) MiB of VRAM/.exec(line))) m.gpuWeightsGiB += +x[1] / 1024;
+      || (x = /draft layer loaded[^,]*, ([\d.]+) MiB of VRAM/.exec(line))) { m.gpuWeightsGiB += +x[1] / 1024; if (/draft layer loaded/.test(line)) m.drafter ??= "MTP"; }
     else if ((x = /([\d.]+) GiB of Q8_0 hyper-connection projections/.exec(line))) m.gpuWeightsGiB += +x[1];
     else if ((x = /in mapped host memory \(([\d.]+) MiB/.exec(line))) m.hostWeightsGiB += +x[1] / 1024;
     else if ((x = /PLE on, table \d+ rows of (.+?)\s*$/.exec(line))) m.plePath = x[1];
@@ -428,7 +431,7 @@ function strataMemory(): (Omit<StrataMem, "hits"> & { hitRate: number | null; hi
     const { p, st } = logs[0];
     const fresh = !strataMem || strataMem.log !== p || st.size < strataMem.size;
     const from = fresh ? 0 : strataMem!.size;
-    if (fresh) strataMem = { log: p, pack: "", startedAt: "", gpuGiB: null, slots: null, ramGiB: null, ramMapped: null, ssdGiB: null, kvPinnedGiB: null, gpuWeightsGiB: 0, hostWeightsGiB: 0, plePath: null, pleDirect: false, pleRowsPerSec: null, hits: [], size: 0 };
+    if (fresh) strataMem = { log: p, pack: "", startedAt: "", gpuGiB: null, slots: null, ramGiB: null, ramMapped: null, ssdGiB: null, kvPinnedGiB: null, gpuWeightsGiB: 0, hostWeightsGiB: 0, plePath: null, pleDirect: false, pleRowsPerSec: null, hits: [], drafter: null, size: 0 };
     if (st.size > from) {
       const fd = openSync(p, "r");
       try {
@@ -853,6 +856,12 @@ function who(req: Request): { login: string; canEdit: boolean } {
 }
 
 const kfmt = (n: number | undefined) => (n ? `${Math.round(n / 1024)}k` : "?");
+/** The Stats header's model line, e.g. "Qwen4 TC Q6_K · 256K · DFlash2" (operator 2026-12-19: the model's name, not the
+ *  served one): the stack name, the context, and the live Strata engine's drafter; a part nobody reports is left out. */
+function modelLine(served: string): string {
+  const n = props?.nCtx ?? slotsNow()[0]?.nCtx, d = server.current()?.kind === "strata" ? strataMemory()?.drafter : null;
+  return [modelTags([served])[0].name, n ? `${Math.round(n / 1024)}K` : "", d ?? ""].filter(Boolean).join(" · ");
+}
 /** llm-stack.json's models as the tray lists them: hidden ones left out unless they are the live coder. */
 function stackModels(): { models: { id: string; name: string; live: boolean }[]; live: string | null } {
   try {
@@ -1067,6 +1076,7 @@ async function handle(req: Request, bunServer: any): Promise<Response | undefine
     const def = servers.find((d) => d.name === name) ?? (action === "stop" || action === "unshare" || route === "log" ? lost.find((d) => d.name === name) : undefined);
     if (!def) return json({ error: "not found" }, 404);
     if (route === "log") return json({ text: serverRunner.log(proj, def.name) });
+    if (action === "start") return json(await serverRunner.start(proj, def, { replace: body?.replace === true }));   // replace: stop what holds the port
     return json(await serverRunner[action as "start" | "stop" | "restart" | "share" | "unshare"](proj, def));
   }
   if (url.pathname === "/api/runs") {
@@ -1136,7 +1146,7 @@ async function handle(req: Request, bunServer: any): Promise<Response | undefine
     const working = everything.filter((x) => isBusy(x)).length;
     const sysFresh = lastSys && now - lastSys.t < 20_000;
     const services = [
-      { name: "Model server", up: modelUp, detail: props?.alias ? `${modelTags([props.alias.split("/").pop()!])[0].label}, ${props.slots ?? "?"} slot, ${kfmt(props.nCtx)} context` : "", since: lastSys?.llamaUp ? now - lastSys.llamaUp * 1000 : null },
+      { name: "Model server", up: modelUp, detail: props?.alias ? modelLine(props.alias.split("/").pop()!) : "", since: lastSys?.llamaUp ? now - lastSys.llamaUp * 1000 : null },
       { name: "OpenCode", up: ocUp, detail: `${working} session${working === 1 ? "" : "s"} working` },
       { name: "System sampler", up: !!sysFresh, detail: sysFresh ? "every 5 s" : "no recent sample" },
       { name: "Dashboard", up: true, detail: "", since: startedAt },

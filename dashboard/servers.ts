@@ -59,7 +59,24 @@ export type ServerState = {
   pid?: number; startedAt?: number; exitCode?: number | null; url?: string; error?: string;
   // A public Cloudflare quick tunnel to the server: "starting" until cloudflared prints its link.
   sharing?: "starting" | "on"; publicUrl?: string;
+  // Started outside Plodder (an agent ran the same command itself) and taken over (plan 2026-12-19-server-port-holder).
+  outside?: boolean;
+  // Another process holds the port: what it is, so the card can name it and offer to stop it.
+  holder?: Holder;
 };
+export type Holder = { pid: number; startedAt: number; command: string };
+
+/** True when a process's command line is this entry's command: quotes, case, extra spaces, and the executable's
+ *  folder and .exe/.cmd/.bat are ignored ("C:\\Program Files\\nodejs\\node.exe" server.mjs = node server.mjs). */
+export function sameCommand(holder: string, command: string): boolean {
+  const norm = (x: string) => (x.trim().match(/"[^"]*"|\S+/g) ?? []).map((w, i) => {
+    w = w.replace(/^"|"$/g, "");
+    if (i === 0) w = w.replace(/^.*[\\/]/, "").replace(/\.(exe|cmd|bat)$/i, "");
+    return w.toLowerCase();
+  }).join(" ");
+  const h = norm(holder);
+  return h !== "" && h === norm(command);
+}
 
 // Everything that touches the operating system, so the runner can be tested with a fake. The real calls are async:
 // the dashboard is one Bun process, and a blocking PowerShell call would stall every page.
@@ -81,11 +98,13 @@ export interface Ops {
   now(): number;
   // The command that opens a public quick tunnel to target (http://host:port), or null when cloudflared is missing.
   tunnelCommand(target: string): string | null;
+  // The process listening on the port, or null when there is none or it cannot tell.
+  portHolder(port: number): Promise<Holder | null>;
 }
 
 type Tunnel = { pid: number; startedAt: number; url: string | null };
 type Proxy = { pid: number; startedAt: number };
-type Saved = { pid: number; startedAt: number; command: string; port: number | null; url: string | null; tunnel?: Tunnel; proxy?: Proxy };
+type Saved = { pid: number; startedAt: number; command: string; port: number | null; url: string | null; tunnel?: Tunnel; proxy?: Proxy; outside?: boolean };
 // Serve and Share reach a server through its no-cache proxy on port + PROXY_OFFSET (5200-5299, outside the server range).
 export const PROXY_OFFSET = 100;
 const proxyUrl = (port: number) => `http://127.0.0.1:${port + PROXY_OFFSET}`;
@@ -99,6 +118,8 @@ const TUNNEL_URL = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/g;
 
 export class Runner {
   private locks = new Map<string, Promise<unknown>>();
+  // portHolder answers for 10 s per port, so a card blocked by another process does not run PowerShell every poll.
+  private holders = new Map<number, { t: number; h: Holder | null }>();
   constructor(private stateDir: string, private ops: Ops, private startWaitMs = START_WAIT_MS, private tunnelWaitMs = TUNNEL_WAIT_MS) {}
 
   private base(proj: string, name: string) { return join(this.stateDir, `${projectKey(proj)}__${name}`); }
@@ -131,19 +152,40 @@ export class Runner {
 
   // Reads the state of one entry and settles it: a dead process becomes "exited" and loses its Serve port,
   // a live one gets its link once its port answers.
+  private async holderOf(port: number): Promise<Holder | null> {
+    const c = this.holders.get(port);
+    if (c && Date.now() - c.t < 10_000) return c.h;
+    const h = await this.ops.portHolder(port).catch(() => null);
+    this.holders.set(port, { t: Date.now(), h });
+    return h;
+  }
+
   private async status(proj: string, def: ServerDef): Promise<ServerState> {
     const saved = this.read(proj, def.name);
+    // No record of ours, but the port answers: the entry's own command started elsewhere is taken over; anything
+    // else is named, so the card can say what holds the port.
+    if (!saved && def.port !== null && (await this.ops.portOpen(def.port))) {
+      const h = await this.holderOf(def.port), command = commandFor(def);
+      if (h && sameCommand(h.command, command)) {
+        this.save(proj, def.name, { pid: h.pid, startedAt: h.startedAt, command, port: def.port, url: null, outside: true });
+        rmSync(this.exitPath(proj, def.name), { force: true });
+        return this.status(proj, def);
+      }
+      return this.shape(def, h
+        ? { state: "stopped", holder: h, error: `port ${def.port} is in use by ${h.command.trim() || "another process"} (pid ${h.pid}, since ${new Date(h.startedAt).toTimeString().slice(0, 5)})` }
+        : { state: "stopped", error: `port ${def.port} is already in use` });
+    }
     if (!saved) {
       try {
         const code = JSON.parse(readFileSync(this.exitPath(proj, def.name), "utf8")).code;
         return this.shape(def, { state: "exited", exitCode: code });
       } catch { return this.shape(def, { state: "stopped" }); }
     }
-    const base = { pid: saved.pid, startedAt: saved.startedAt };
+    const base = { pid: saved.pid, startedAt: saved.startedAt, ...(saved.outside ? { outside: true } : {}) };
     if ((await this.ops.isAlive(saved.pid, saved.startedAt)) === false) {
       await this.endTunnel(saved);
       await this.endProxy(saved);
-      const code = lastExit(this.tail(this.logPath(proj, def.name)));
+      const code = saved.outside ? null : lastExit(this.tail(this.logPath(proj, def.name)));   // a taken-over one never wrote our log
       if (saved.port !== null) await this.ops.serveOff(saved.port);
       writeFileSync(this.exitPath(proj, def.name), JSON.stringify({ code }));
       rmSync(this.statePath(proj, def.name), { force: true });
@@ -240,15 +282,24 @@ export class Runner {
     return Promise.all(defs.map((d) => this.serial(this.base(proj, d.name), () => this.status(proj, d))));
   }
 
-  start(proj: string, def: ServerDef): Promise<ServerState> {
-    return this.serial(this.base(proj, def.name), () => this.doStart(proj, def));
+  /** replace: first stop whatever process holds the port (the card's "Stop it and start"). */
+  start(proj: string, def: ServerDef, opts: { replace?: boolean } = {}): Promise<ServerState> {
+    return this.serial(this.base(proj, def.name), () => this.doStart(proj, def, opts));
   }
 
-  private async doStart(proj: string, def: ServerDef): Promise<ServerState> {
+  private async doStart(proj: string, def: ServerDef, opts: { replace?: boolean } = {}): Promise<ServerState> {
     const now = await this.status(proj, def);
     if (now.state === "running" || now.state === "starting") return now;
-    if (def.port !== null && (await this.ops.portOpen(def.port)))
-      return this.shape(def, { state: "stopped", error: `port ${def.port} is already in use` });
+    if (def.port !== null && (await this.ops.portOpen(def.port))) {
+      if (!opts.replace) return now.error ? now : this.shape(def, { state: "stopped", error: `port ${def.port} is already in use` });
+      this.holders.delete(def.port);
+      const h = await this.holderOf(def.port);
+      if (!h) return this.shape(def, { state: "stopped", error: `port ${def.port} is in use and the process holding it could not be found` });
+      await this.ops.killTree(h.pid);
+      this.holders.delete(def.port);
+      for (let i = 0; i < STOP_WAIT_POLLS && (await this.ops.portOpen(def.port)); i++) await Bun.sleep(POLL_MS);
+      if (await this.ops.portOpen(def.port)) return this.shape(def, { state: "stopped", error: `port ${def.port} is still in use after stopping pid ${h.pid}` });
+    }
     mkdirSync(this.stateDir, { recursive: true });
     const log = this.logPath(proj, def.name);
     trimLog(log);
@@ -430,6 +481,14 @@ export function realOps(): Ops {
       for (const host of ["127.0.0.1", "::1"]) if (await answers(host, port)) return host;
       return null;
     },
+    async portHolder(port) {
+      if (!win) return null;
+      const r = await ps(`$c = Get-NetTCPConnection -LocalPort ${Number(port)} -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1; ` +
+        `if (-not $c) { 'none'; exit }; $p = Get-CimInstance Win32_Process -Filter "ProcessId=$($c.OwningProcess)"; if (-not $p) { 'none'; exit }; ` +
+        `@{ pid = [int]$p.ProcessId; startedAt = [DateTimeOffset]::new($p.CreationDate).ToUnixTimeMilliseconds(); command = [string]$p.CommandLine } | ConvertTo-Json -Compress`);
+      try { const o = JSON.parse(r.out.trim()); return o?.pid > 0 && o.startedAt > 0 ? { pid: o.pid, startedAt: o.startedAt, command: String(o.command ?? "") } : null; }
+      catch { return null; }
+    },
     async serveOn(port, target) {
       if (!serve) return null;
       const r = await run([tsExe, "serve", "--bg", `--https=${port}`, target], 30000);
@@ -455,3 +514,4 @@ export function realOps(): Ops {
     },
   };
 }
+

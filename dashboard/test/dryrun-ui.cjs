@@ -40,9 +40,17 @@ const OLD_TASKS = [
     created: T0 - HOUR, updated: T0 - HOUR },
 ];
 
+// A Strata engine log for the dashboard to read (its Stats header names the drafter: operator 2026-12-19, "ThinkingCap
+// Q6_K . 256K . Dflash2"): the engine's start line with DFlash2 on, and its expert cache.
+const FAKE_LOCALAPPDATA = fs.mkdtempSync(path.join(os.tmpdir(), 'plodder-dry-lad-'));
+fs.mkdirSync(path.join(FAKE_LOCALAPPDATA, 'Strata', 'launch'), { recursive: true });
+fs.writeFileSync(path.join(FAKE_LOCALAPPDATA, 'Strata', 'launch', 'dry.engine.log'), [
+  '[strata] 2026-12-19 20:10:53 engine started: C:\\strata.exe --serve --pack D:\\packs\\dry-pack --expert-cache auto --draft dflash2 --spec 5',
+  'strata generate: expert cache 100 slots, 1.00 GiB of VRAM; policy is', ''].join('\n'));
+
 /** Starts env.ts serve and resolves with its JSON line (ports and folders). */
 function startEnv() {
-  const child = spawn(BUN, ['run', path.join(REPO, 'orchestrator', 'test', 'dryrun', 'env.ts'), 'serve'], { stdio: ['pipe', 'pipe', 'inherit'], env: { ...process.env, DRYRUN_QUEUE_TASKS: JSON.stringify(OLD_TASKS) } });
+  const child = spawn(BUN, ['run', path.join(REPO, 'orchestrator', 'test', 'dryrun', 'env.ts'), 'serve'], { stdio: ['pipe', 'pipe', 'inherit'], env: { ...process.env, LOCALAPPDATA: FAKE_LOCALAPPDATA, DRYRUN_QUEUE_TASKS: JSON.stringify(OLD_TASKS) } });
   return new Promise((resolve, reject) => {
     let buf = '';
     const t = setTimeout(() => reject(new Error('env.ts serve did not start in 60 s')), 60_000);
@@ -309,6 +317,11 @@ function startEnv() {
       await mp.goto(`${DASH}/#now`); await mp.waitForSelector('.nowpage', { timeout: 20_000 }).catch(() => {}); await mp.waitForTimeout(1500);
       expect('model card: not on Now', String(await mp.locator('.nowpage .mcard').count()), '0');
       await mp.goto(`${DASH}/#stats`); await mp.waitForSelector('.mcard .mdl-row', { timeout: 20_000 }).catch(() => {});
+      // Operator 2026-12-19: "move the models on top of the stats": the Model card is the first thing on Stats.
+      // The header names the live model, its context and its drafter, not the served name (operator 2026-12-19).
+      expect('stats header: model name, context and drafter', (await mp.locator('.shead .muted').first().innerText()).split(' · busy')[0], 'Dry Q6 · 64K · DFlash2');
+      // Operator 2026-12-19 (phone): the card sits after the header and its lines, before the Generation tiles.
+      expect('model card: after the Stats header, before the tiles', String(await mp.evaluate(() => { const c = document.querySelector('.mcard'), h = document.querySelector('.shead'), t = document.querySelector('.strip, .strip-empty'); return !!(c && h && t && (h.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING) && (c.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_FOLLOWING)); })), 'true');
       // Stats at phone width (plan 2026-12-19-stats-empty-states): Machine labels on one line with a real bar;
       // charts with nothing to show say so; no tile shows 0 or "-" for a range with no requests; distinct axis
       // ticks; spend amounts on one line.
@@ -331,7 +344,8 @@ function startEnv() {
       expect('stats: spend amounts on one line', spend.join(' | '), '');
       await mp.screenshot({ path: path.join(OUT, 'stats-phone.png'), fullPage: true }).catch(() => {});
       expect('model card: one row per shown model', (await mp.locator('.mcard .mdl-row b').allInnerTexts()).join(','), 'Dry Q5,Dry Q6');
-      expect('model card: the live coder is marked', String((await mp.locator('.mcard .mdl-row', { hasText: 'Dry Q6' }).innerText()).includes('live coder')), 'true');
+      expect('model card: the active model is marked', String((await mp.locator('.mcard .mdl-row', { hasText: 'Dry Q6' }).innerText()).includes('active')), 'true');
+      expect('model card: the other model offers Activate', await mp.locator('.mcard .mdl-row', { hasText: 'Dry Q5' }).locator('[data-stack="start"]').innerText(), 'Activate');
       expect('model card: restart and stop are offered', String(await mp.locator('.mcard [data-stack="restart"], .mcard [data-stack="stop"]').count()), '2');
       // Operator 2026-12-19: the running live coder offers no Start; the actions sit apart (no accidental taps).
       expect('model card: no Start on the running live coder', String(await mp.locator('.mcard .mdl-row', { hasText: 'Dry Q6' }).locator('[data-stack]').count()), '0');
@@ -354,6 +368,32 @@ function startEnv() {
       const jobsDir = path.join(env.tmp, 'harness', 'queue', 'jobs');
       const jobArgs = fs.readdirSync(jobsDir).filter((f) => /^stack-start-.*\.args\.json$/.test(f)).map((f) => fs.readFileSync(path.join(jobsDir, f), 'utf8'));
       expect('model card: a start job for Dry Q5', jobArgs.join(' '), '{"stack":"start","model":"dry-q5"}');
+      // A switch in progress is not an outage (operator 2026-12-19, plan 2026-12-19-switch-progress). The dry run's
+      // model job ends at once, so the page's answers are rewritten to the minute a real switch takes: the queue's
+      // model job under way, the model and OpenCode not answering (both restart).
+      await mp.route('**/api/now', async (r) => {
+        const res = await r.fetch(), j = await res.json();
+        j.modelUp = false; j.queue = { ...j.queue, stackAction: 'Starting Dry Q5', loading: 'default', status: 'Starting Dry Q5 (21 s)' };
+        await r.fulfill({ response: res, json: j });
+      });
+      await mp.route('**/api/stats?*', async (r) => {
+        const res = await r.fetch(), j = await res.json();
+        j.modelUp = false; j.services = j.services.map((s) => (s.name === 'Model server' || s.name === 'OpenCode' ? { ...s, up: false } : s));
+        await r.fulfill({ response: res, json: j });
+      });
+      await mp.goto(`${DASH}/#stats`); await mp.waitForSelector('.shead h1', { timeout: 20_000 }).catch(() => {}); await mp.waitForTimeout(2500);
+      expect('switch: Stats title says what is starting', await mp.locator('.shead h1').innerText().catch(() => 'none'), 'Starting Dry Q5');
+      expect('switch: Stats header shows the elapsed time', String((await mp.locator('.shead').innerText()).includes('21 s so far. The model')), 'true');
+      expect('switch: a moving bar in the Stats header', String(await mp.locator('.shead .meter.indet').count()), '1');
+      expect('switch: the live row says starting, not stopped', (await mp.locator('.mcard .mdl-row .pill, .mcard .mdl-row .chip').allInnerTexts().catch(() => [])).join(','), 'starting');
+      expect('switch: the Model card shows the bar too', String(await mp.locator('.mcard .meter.indet').count()), '1');
+      expect('switch: the top bar does not say Model down', String((await mp.locator('#nowbar').innerHTML()).includes('Model down')), 'false');
+      await mp.goto(`${DASH}/#now`); await mp.waitForSelector('.nowpage', { timeout: 20_000 }).catch(() => {}); await mp.waitForTimeout(1500);
+      expect('switch: the Now page does not say Model down', String((await mp.locator('.nowpage').innerText()).includes('Model down')), 'false');
+      expect('switch: the Now page says what is starting', String((await mp.locator('.nowpage').innerText()).includes('Starting Dry Q5')), 'true');
+      await mp.screenshot({ path: path.join(OUT, 'switch-now.png') }).catch(() => {});
+      await mp.goto(`${DASH}/#stats`); await mp.waitForTimeout(1500);
+      await mp.screenshot({ path: path.join(OUT, 'switch-stats.png') }).catch(() => {});
       await mp.close();
     }
 
@@ -807,6 +847,29 @@ function startEnv() {
     const nofile = path.join(env.code, 'no-servers'); fs.mkdirSync(nofile, { recursive: true });
     const nf = await (await fetch(`${DASH}/api/servers?dir=${encodeURIComponent(nofile)}`)).json().catch(() => null);
     expect('servers: no servers.json gives an empty list', `${nf?.hasFile} ${nf?.servers?.length}`, 'false 0');
+    // A port held by a process Plodder did not start (plan 2026-12-19-server-port-holder): the card says a taken-over
+    // server was started outside Plodder, names another holder, and "Stop it and start" sends replace.
+    {
+      const hp = await browser.newPage({ viewport: { width: 430, height: 900 } });
+      hp.on('pageerror', (e) => errs.push('servers holder: ' + e.message));
+      let sent = null;
+      await hp.route('**/api/servers?*', (r) => r.fulfill({ json: { hasFile: true, errors: [], servers: [
+        { name: 'web', command: 'node server.mjs', port: 5150, state: 'running', pid: 900, startedAt: Date.now() - 60000, outside: true },
+        { name: 'job', command: 'node build.mjs', port: 5151, state: 'stopped', holder: { pid: 901, startedAt: Date.now() - 600000, command: 'python -m http.server 5151' },
+          error: 'port 5151 is in use by python -m http.server 5151 (pid 901, since 10:37)' }] } }));
+      await hp.route('**/api/servers/start', (r) => { sent = r.request().postDataJSON(); return r.fulfill({ json: { name: 'job', state: 'running', port: 5151 } }); });
+      hp.on('dialog', (d) => d.accept());
+      await hp.goto(`${DASH}/#projects/${encodeURIComponent('dir:' + SD)}`);
+      await hp.waitForSelector('#servers .srvrow', { timeout: 10000 }).catch(() => {});
+      const rowText = async (n) => (await hp.locator(`#servers .srvrow[data-name="${n}"]`).innerText().catch(() => '')).replace(/\s+/g, ' ');
+      expect('servers: a taken-over server says it was started outside Plodder', /started outside Plodder/.test(await rowText('web')), true);
+      expect('servers: a held port names its holder', /in use by python -m http\.server 5151 \(pid 901/.test(await rowText('job')), true);
+      expect('servers: a held port offers Stop it and start', await hp.locator('#servers [data-srv="replace"][data-name="job"]').innerText().catch(() => ''), 'Stop it and start');
+      await hp.click('#servers [data-srv="replace"][data-name="job"]').catch(() => {});
+      await hp.waitForTimeout(800);
+      expect('servers: Stop it and start sends replace', JSON.stringify(sent && { name: sent.name, replace: sent.replace }), '{"name":"job","replace":true}');
+      await hp.close();
+    }
 
     // Syntax colouring (Task 5): the vendored highlight.js files, and nothing else under /vendor.
     const vend = async (u) => { const r = await fetch(DASH + u); return `${r.status} ${r.status === 200 ? r.headers.get('content-type') : ''}`.trim(); };
