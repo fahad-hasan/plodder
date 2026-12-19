@@ -20,8 +20,8 @@ describe("paths", () => {
   });
   // Replaced by later tasks (each drops its line): T10 download_model.ps1. Machine paths belong in stack.json.
   const LATER: string[] = [];
-  // Name the old folders because moving off them is their job (Tasks 9 and 10).
-  const ON_PURPOSE = ["stack/cutover.ps1", "stack/models.ps1"];
+  // Name the old folders because moving off them is their job (Tasks 9 and 10), or to explain the rollback (README).
+  const ON_PURPOSE = ["stack/cutover.ps1", "stack/models.ps1", "README.md"];
   test("no tracked file names the old folders", () => {
     const files = execSync("git ls-files", { cwd: repoRoot(), encoding: "utf8" }).split("\n").filter(Boolean)
       .filter((f) => /\.(ts|ps1|cjs|js|json|md|html)$/.test(f))
