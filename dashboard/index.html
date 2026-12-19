@@ -614,6 +614,11 @@
   .nowcard { border: 1px solid var(--brand); background: linear-gradient(180deg, #1f1a4a, var(--card)); border-radius: 14px; padding: 16px; cursor: pointer; }
   .nowcard.rest { border-color: var(--line); background: var(--card); cursor: default; }
   .nc-title { font-family: var(--f-display); font-size: 22px; font-weight: 700; letter-spacing: -.01em; margin: 8px 0; }
+  .mcard { margin-top: 12px; }
+  .mrow { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); min-height: 40px; }
+  .mrow:first-of-type { border-top: 0; }
+  .mrow b { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mcard .mact { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
   .nc-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 14px; }
   .nc-stats .sv { font-size: 15px; margin: 4px 0 0; white-space: normal; }
   .nowpage .isec { display: flex; align-items: center; margin-top: 22px; }
@@ -2202,6 +2207,25 @@ const ordinal = (n) => n + (["th", "st", "nd", "rd"][(n % 100 > 10 && n % 100 < 
 
 // ---------------- Live state for every page: /api/now (top bar, Now page, queue) ----------------
 let nowd = null;
+let stackd = null;   // llm-stack.json's models for the Model card (plan 2026-12-19-plodder-model-controls)
+/** The tray's model actions on the Now page: start a model (it becomes the live coder), restart it, stop the stack.
+ *  The queue runs them as model jobs and refuses while work is going on; its status line says what is happening. */
+function modelCardHtml(d) {
+  const ms = stackd?.models ?? [];
+  if (!ms.length) return "";
+  const qv = d?.queue ?? {}, edit = !!(qv.canEdit && stackd?.canEdit), busy = qv.stackAction || qv.loading;
+  const rows = ms.map((m) => `<div class="mrow"><b title="${esc(m.name)}">${esc(m.name)}</b>${m.live ? pill("s-active", "live coder") : ""}${edit && !busy ? `<button class="btn2 small" data-stack="start" data-model="${esc(m.id)}" data-name="${esc(m.name)}">${m.live ? "Start" : "Make live coder"}</button>` : ""}</div>`).join("");
+  const act = edit && !busy ? `<div class="mact"><button class="btn2 small" data-stack="restart">Restart model</button><button class="btn2 small" data-stack="stop">Stop stack</button></div>` : "";
+  const st = busy ? `<div class="small muted" style="margin-top:8px">${esc(qv.status ?? "")}</div>` : d?.modelUp === false ? `<div class="small muted" style="margin-top:8px">Model not answering</div>` : "";
+  return `<div class="isec">Model</div><div class="card mcard">${rows}${act}${st}</div>`;
+}
+async function stackClick(b) {
+  const a = b.dataset.stack, name = b.dataset.name;
+  const text = a === "start" ? `Start ${name} and make it the live coder? Queued chains will run on it. The model restarts (about a minute).`
+    : a === "restart" ? "Restart the live coder? It is unavailable for about a minute." : "Stop the model stack? Nothing runs until a model is started again.";
+  if (!(await askConfirm(text, a === "start" ? "Start" : a === "restart" ? "Restart" : "Stop", { danger: a === "stop" }))) return;
+  await queueAction("stack", a === "start" ? { action: a, model: b.dataset.model } : { action: a });
+}
 let mobileDetail = false;   // narrow screens: true shows the chosen item's details, false the project list
 // Navigation lives in the URL (operator 2026-12-07): the browser's back button, a reload, and coming back from an
 // OpenCode session all return to the same page, item and tab.  #now  #queue  #stats  #projects  #projects/<item>/<tab>
@@ -2549,6 +2573,7 @@ function nowHtml() {
       <div class="nc-stats">${mini("Speed", s?.processing && !s.readingPrompt ? tps(s.tps) : "-")}${mini("Context", s?.processing ? `${kc(s.ctx)} / ${kc(s.nCtx || d.nCtx)}` : "-")}${mini("Steps", String(x.steps))}</div></div>`;
     if (w.length > 1) h += `<div class="small muted" style="margin-top:8px">and ${w.length - 1} more session${w.length > 2 ? "s" : ""} working</div>`;
   } else h += `<div class="nowcard rest"><div class="row nowrap"><span class="dot ${d?.modelUp === false ? "bad" : ""}"></span><b class="grow">${d?.modelUp === false ? "Model down" : "Resting"}</b></div><div class="small muted" style="margin-top:6px">${esc(d?.queue?.paused ? "Queue paused." : queueSentence(d?.queue ?? { status: "" }))}</div></div>`;
+  h += modelCardHtml(d);
   const up = q.filter((t) => t.state !== "running");
   h += `<div class="isec"><span class="grow">Up next · ${up.length}</span>${edit ? `<button class="linkbtn" data-addtask="">${ic(ICON.plus, 14)} Add task</button>` : ""}</div>`;
   h += up.map((t) => `<div class="card qnow" data-qtask="${esc(t.id)}" role="button" tabindex="0"><div class="grow"><b class="clamp2">${esc(t.title)}</b><div class="small muted">${esc(dname(t.dir))} · ${qSub(t)}</div></div><span class="kchip">${esc(t.kind)}</span></div>`).join("") || `<p class="empty">Nothing queued.</p>`;
@@ -2951,7 +2976,11 @@ async function refresh() {
     }
     const [, sres] = await Promise.all([loadRuns(), api(`/api/sessions?hours=${sessHours}`), loadTotals(), loadFolders(), refreshShots()]);
     if (sres.ok) sess = await sres.json();
-    if (view === "now") { paint(nowHtml()); showMood(); ok(); return; }
+    if (view === "now") {
+      const sr = await api("/api/stack").catch(() => null);
+      if (sr?.ok) stackd = await sr.json();
+      paint(nowHtml()); showMood(); ok(); return;
+    }
     if (!selected && sess?.groups?.length) selected = "dir:" + sess.groups[0].dir;
     if (!selected) { paint(`<div class="layout"><aside class="side">${projectsHtml()}</aside><div></div></div>`); ok(); return; }
     if (selected.startsWith("sess:")) {
@@ -3041,6 +3070,8 @@ document.addEventListener("click", (e) => {
   if (npb) { e.preventDefault(); pmenuToggle(npb); return; }
   const pm = e.target.closest("[data-pmenu]");
   if (pm) { e.preventDefault(); pmenuClose(); if (pm.dataset.pmenu === "project") npOpen(); else openAddTask("", "pick"); return; }
+  const sk = e.target.closest("[data-stack]");
+  if (sk) { e.preventDefault(); stackClick(sk); return; }
   const pz = e.target.closest("[data-pause]");
   if (pz) { queueAction("pause", { paused: pz.dataset.pause === "1" }); return; }
   const nb = e.target.closest("#nowbar");

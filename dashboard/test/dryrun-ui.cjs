@@ -292,6 +292,24 @@ function startEnv() {
     expect('ui8 rows after retry', await rows(t8.id), 'Coder:done');
     for (const [id, name] of [[t2.id, 'ui2'], [t5.id, 'ui5'], [t6.id, 'ui6'], [t8.id, 'ui8']]) await shot(`${name}-done`, p.locator(`#q-${id}`));
     await shot('queue-final');
+    // Model controls on the Now page (plan 2026-12-19-plodder-model-controls): the tray's models, the live coder
+    // marked, hidden ones left out; "Make live coder" asks first, then runs as a queue model job. Own page: the
+    // checks after this one use p on the Queue view.
+    {
+      const mp = await browser.newPage({ viewport: { width: 430, height: 900 } });
+      await mp.goto(`${DASH}/#now`); await mp.waitForSelector('.nowpage .mrow', { timeout: 20_000 }).catch(() => {});
+      expect('model card: one row per shown model', (await mp.locator('.nowpage .mrow b').allInnerTexts()).join(','), 'Dry Q5,Dry Q6');
+      expect('model card: the live coder is marked', String((await mp.locator('.nowpage .mrow', { hasText: 'Dry Q6' }).innerText()).includes('live coder')), 'true');
+      expect('model card: restart and stop are offered', String(await mp.locator('.nowpage [data-stack="restart"], .nowpage [data-stack="stop"]').count()), '2');
+      const posts = [];
+      mp.on('response', async (r) => { if (r.url().endsWith('/api/queue/stack')) posts.push(`${r.status()} ${await r.text().catch(() => '')}`); });
+      await mp.locator('.nowpage .mrow', { hasText: 'Dry Q5' }).locator('[data-stack="start"]').click(); await mp.waitForTimeout(300);
+      expect('model card: asks before switching', String((await mp.locator('#ask').innerText()).includes('Dry Q5')), 'true');
+      await mp.locator('#ask-yes').click();
+      const ran = await waitUntil('model card: the job ran', async () => /Starting Dry Q5/.test((await (await fetch(`${DASH}/api/queue`)).json()).status ?? ''), 20_000);
+      if (!ran) console.log(`  stack posts: ${posts.join(' | ')}; queue status: ${(await (await fetch(`${DASH}/api/queue`)).json()).status}`);
+      await mp.close();
+    }
 
     // What the fake saw: the agent id of every step, the note at step 3 of config 2, both findings in config 6's Coder.
     const fake = await (await fetch(`${env.fake}/_fake/state`)).json();

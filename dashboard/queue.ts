@@ -55,6 +55,7 @@ export interface QueueDeps {
 }
 
 const IDLE_MS = 60_000, TICK_MS = 5_000;
+const STOPPED = "stopped";   // db.loaded after the operator stopped the stack from Plodder
 const BUN = "C:\\Users\\USER\\.local\\bin\\bun.cmd";
 const AGENTS_FILE = join(import.meta.dir, "..", "opencode", "agents.json");   // the agent registry (keyless)
 const spawnLaunch = () => process.env.PLODDER_QUEUE_LAUNCH === "spawn";
@@ -63,7 +64,7 @@ export function createQueue(d: QueueDeps) {
   const qDir = join(d.harnessDir, "queue"), jobsDir = join(qDir, "jobs"), file = join(qDir, "queue.json");
   mkdirSync(jobsDir, { recursive: true });
   // loaded: the model the queue last loaded (null = the live coder). modelJob: a model load in progress.
-  let db: { paused: boolean; tasks: Task[]; loaded: string | null; modelJob: { job: string; pid: number; target: string; started: number; forTask?: string } | null } = { paused: false, tasks: [], loaded: null, modelJob: null };
+  let db: { paused: boolean; tasks: Task[]; loaded: string | null; modelJob: { job: string; pid: number; target: string; started: number; forTask?: string; label?: string; stop?: boolean } | null } = { paused: false, tasks: [], loaded: null, modelJob: null };
   try { db = { paused: false, tasks: [], loaded: null, modelJob: null, ...JSON.parse(readFileSync(file, "utf8")) }; } catch { /* first start */ }
   // An old-kind task left unfinished (queue.json from before plan Task 8) is never run: it fails here, once.
   const stale = db.tasks.filter((t) => t.kind !== "chain" && !FINISHED.includes(t.state));
@@ -127,7 +128,7 @@ export function createQueue(d: QueueDeps) {
   function spawnJob(job: string, spec: any): number {
     const log = join(jobsDir, `${job}.log`);
     const done = (exit: number) => writeFileSync(join(jobsDir, `${job}.result.json`), JSON.stringify({ exit, finished: new Date().toISOString() }));
-    if (spec?.model !== undefined) { appendFileSync(log, "spawn launch: no model load\n"); done(0); return process.pid; }
+    if (spec?.model !== undefined || spec?.stack) { appendFileSync(log, "spawn launch: no model load\n"); done(0); return process.pid; }
     const argv = spec?.script === "chain" ? [join(d.harnessDir, "orchestrator", "src", "chain.ts"), String(spec.file)] : null;
     if (!argv) throw new Error(`the spawn launch cannot run ${JSON.stringify(spec).slice(0, 80)}`);
     appendFileSync(log, `==== ${new Date().toISOString()} ${argv.join(" ")}\n`);
@@ -251,15 +252,15 @@ export function createQueue(d: QueueDeps) {
         if (existsSync(res)) {
           const x = JSON.parse(readFileSync(res, "utf8").replace(/^\uFEFF/, ""));
           db.modelJob = null;
-          if (Number(x.exit) === 0) { db.loaded = mj.target === "default" ? null : mj.target; save(); idleSince = now; status = `loaded ${modelOf(mj.target).label}`; }
+          if (Number(x.exit) === 0) { db.loaded = mj.stop ? STOPPED : mj.target === "default" ? null : mj.target; save(); idleSince = now; status = mj.label ? `done: ${mj.label}` : `loaded ${modelOf(mj.target).label}`; }
           else {
             save();
             const t = mj.forTask ? find(mj.forTask) : undefined;
             if (t && t.state === "queued") touch(t, { state: "failed", finished: now, error: `${modelOf(mj.target).label} did not load (exit ${x.exit}); see queue\\jobs\\${mj.job}.log` });
-            status = `model load failed: ${modelOf(mj.target).label}`;
+            status = mj.label ? `failed: ${mj.label}; see queue\\jobs\\${mj.job}.log` : `model load failed: ${modelOf(mj.target).label}`;
           }
         } else if (!alive(mj.pid) && now - mj.started > 30_000) { db.modelJob = null; save(); status = "model load stopped without a result"; }
-        else { status = `loading model: ${modelOf(mj.target).label} (${Math.round((now - mj.started) / 1000)} s)`; return; }
+        else { status = `${mj.label ?? `loading model: ${modelOf(mj.target).label}`} (${Math.round((now - mj.started) / 1000)} s)`; return; }
       }
       // follow the running task (always a chain job: no other kind is ever started)
       const r = running();
@@ -277,7 +278,7 @@ export function createQueue(d: QueueDeps) {
       const left = IDLE_MS - (now - idleSince);
       if (!t) {
         // nothing queued: put the live coder back if the queue loaded another model
-        if (db.loaded && !db.paused) {
+        if (db.loaded && db.loaded !== STOPPED && !db.paused) {   // stopped from Plodder: stays stopped until a task needs it
           if (left > 0) { status = `idle: loads the live coder again in ${Math.ceil(left / 1000)} s`; return; }
           if (harnessActivity()) { idleSince = now; status = "idle"; return; }
           loadModel("default"); status = "loading model: the live coder"; return;
@@ -368,8 +369,26 @@ export function createQueue(d: QueueDeps) {
       const order = queueOrder(db.tasks).map((t) => t.id);   // held tasks (an earlier task in the project waits) last
       // Model labels lose a trailing config file name: "Live coder (llm-stack.json)" reads "Live coder".
       const recent = Date.now() - 7 * 86400_000;
-      return { paused: db.paused, status, idleSince, order, models: models().map(({ id, label }) => ({ id, label: label.replace(/\s*\([\w.-]+\.json\)$/, "") })), loaded: db.loaded ?? "default", loading: db.modelJob?.target ?? null, tasks: db.tasks.filter((t) => !["done", "failed", "cancelled"].includes(t.state) || (t.finished ?? t.updated) > recent).sort((a, b) => b.created - a.created)
+      return { paused: db.paused, status, idleSince, order, models: models().map(({ id, label }) => ({ id, label: label.replace(/\s*\([\w.-]+\.json\)$/, "") })), loaded: db.loaded ?? "default", loading: db.modelJob?.target ?? null, stackAction: db.modelJob?.label ?? null, tasks: db.tasks.filter((t) => !["done", "failed", "cancelled"].includes(t.state) || (t.finished ?? t.updated) > recent).sort((a, b) => b.created - a.created)
         .map((t) => (notStarted(t) ? { ...t, editable: true } : t)) };
+    },
+    /** The tray's model actions from Plodder (plan 2026-12-19-plodder-model-controls): start (that model becomes
+     *  llm-stack.json's defaultModel, the live coder: operator's choice), restart the live coder, or stop the stack.
+     *  A model job like the queue's own loads; refused while work is going on. Returns null or why not. */
+    async stack(action: "start" | "restart" | "stop", model?: string, name?: string): Promise<string | null> {
+      if (!["start", "restart", "stop"].includes(action)) return `unknown action ${String(action)}`;
+      if (action === "start" && !(model && /^[\w.-]+$/.test(model) && !model.startsWith("."))) return "start needs a model id from llm-stack.json";
+      const r = running();
+      if (r) return `a queue task is running (${r.title}); try when it has finished`;
+      if (db.modelJob) return `a model job is already under way (${db.modelJob.label ?? modelOf(db.modelJob.target).label})`;
+      if (d.slotBusy()) return "the model is working on a request; try when it is idle";
+      try { if ((await d.sessions()).some(d.isBusy)) return "an OpenCode session is working; try when it is idle"; } catch { /* OpenCode down: nothing works */ }
+      const label = action === "start" ? `Starting ${name || model}` : action === "restart" ? "Restarting the live coder" : "Stopping the stack";
+      const job = `stack-${action}-${Date.now().toString(36)}`;
+      const pid = launch(job, action === "start" ? { stack: action, model } : { stack: action });
+      db.modelJob = { job, pid, target: "default", started: Date.now(), label, stop: action === "stop" }; save();
+      status = `${label} (0 s)`;
+      return null;
     },
     add(body: any, by: string): Task | string { return make(body, by); },
     /** Replaces a job that has not started (plan 2026-12-14-queue-edit): checked like add; keeps id, place and folder. */

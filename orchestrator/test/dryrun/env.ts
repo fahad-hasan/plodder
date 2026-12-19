@@ -120,8 +120,10 @@ export async function startDryRun(o: { dashboard?: boolean; failAt?: "queue"; qu
       writeFileSync(join(tmp, "prices-oc.json"), JSON.stringify(PRICES));
       cpSync(join(REPO, "dashboard"), dash, { recursive: true, filter: (src) => !/[\\/](cache|test|dashboard\.json)$/.test(src) });
       dashPort = await freePort();
+      // Two models for the Model card (plan 2026-12-19-plodder-model-controls); no backend, so nothing probes a port.
+      writeFileSync(join(tmp, "stack.json"), JSON.stringify({ defaultModel: "dry-q6", models: [{ id: "dry-q5", name: "Dry Q5" }, { id: "dry-q6", name: "Dry Q6" }, { id: "dry-old", name: "Old", hidden: true }] }));
       writeFileSync(join(dash, "dashboard.json"), JSON.stringify({ port: dashPort, roots: [code], opencode: oc.url, modelServer: "http://127.0.0.1:1", queuePort,
-        keyDir: join(tmp, "nokeys"), stackJson: join(tmp, "none.json"), serverLog: join(tmp, "none.log"), opencodeJson: join(tmp, "prices-oc.json"), openrouterKey: join(tmp, "none.key") }));
+        keyDir: join(tmp, "nokeys"), stackJson: join(tmp, "stack.json"), serverLog: join(tmp, "none.log"), opencodeJson: join(tmp, "prices-oc.json"), openrouterKey: join(tmp, "none.key") }));
       procs.push(Bun.spawn([BUN, "run", join(dash, "server.ts")], { env, cwd: dash, stdout: Bun.file(join(logs, "server.log")), stderr: Bun.file(join(logs, "server.err")) }));
       await until("the dashboard", async () => (await fetch(`http://127.0.0.1:${dashPort}/api/agents`)).ok || undefined);
     }

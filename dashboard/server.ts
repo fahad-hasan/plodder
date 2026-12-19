@@ -853,6 +853,16 @@ function who(req: Request): { login: string; canEdit: boolean } {
 }
 
 const kfmt = (n: number | undefined) => (n ? `${Math.round(n / 1024)}k` : "?");
+/** llm-stack.json's models as the tray lists them: hidden ones left out unless they are the live coder. */
+function stackModels(): { models: { id: string; name: string; live: boolean }[]; live: string | null } {
+  try {
+    const j = JSON.parse(readFileSync(cfg.stackJson, "utf8").replace(/^\uFEFF/, ""));
+    const live = typeof j.defaultModel === "string" ? j.defaultModel : null;
+    const models = (Array.isArray(j.models) ? j.models : []).filter((m: any) => typeof m?.id === "string" && (!m.hidden || m.id === live))
+      .map((m: any) => ({ id: m.id, name: String(m.name ?? m.id), live: m.id === live }));
+    return { models, live };
+  } catch { return { models: [], live: null }; }
+}
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
 
 // Every response passes through compress() (plan 2026-12-19-dashboard-performance step 1).
@@ -975,11 +985,19 @@ async function handle(req: Request, bunServer: any): Promise<Response | undefine
     let body: any;
     try { body = await req.json(); } catch { return json({ error: "bad body" }, 400); }
     const action = url.pathname.slice("/api/queue/".length);
-    if (!["add", "edit", "cancel", "answer", "approve", "pause", "retry", "message"].includes(action)) return json({ error: "unknown action" }, 404);
+    if (!["add", "edit", "cancel", "answer", "approve", "pause", "retry", "message", "stack"].includes(action)) return json({ error: "unknown action" }, 404);
+    // Model controls (plan 2026-12-19-plodder-model-controls): only a model llm-stack.json lists can be started.
+    if (action === "stack" && body?.action === "start") {
+      const m = stackModels().models.find((x) => x.id === body?.model);
+      if (!m) return json({ error: "no such model in llm-stack.json" }, 400);
+      body = { action: "start", model: m.id, name: m.name };
+    }
     const r = await queueCall(`/${action}`, action === "add" ? { task: body, by: w.login } : action === "edit" ? { id: body?.id, task: body?.task, by: w.login } : body);
     await pollQueue();
     return json(r.data, r.status);
   }
+  // The models the tray offers, from llm-stack.json (plan 2026-12-19-plodder-model-controls).
+  if (url.pathname === "/api/stack") return json({ ...stackModels(), canEdit: who(req).canEdit });
   if (url.pathname === "/api/now") {
     // The top bar and the phone's Now page: what is working this second, the model slot, and the queue.
     const all = await sessions();

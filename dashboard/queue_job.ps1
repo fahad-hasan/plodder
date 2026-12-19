@@ -1,5 +1,6 @@
 # One Plodder queue job: runs orchestrator\src\cli.ts with the arguments in queue\jobs\<job>.args.json (a JSON
-# array), runs a chain when it holds { "script": "chain", "file": ... }, or loads a model when the file holds { "model": "<config path>" } ("" = the live coder), logs to
+# array), runs a chain when it holds { "script": "chain", "file": ... }, loads a model when the file holds { "model": "<config path>" } ("" = the live coder),
+# or runs a model control from Plodder when it holds { "stack": "start" | "restart" | "stop", "model"?: id }; logs to
 # queue\jobs\<job>.log and writes queue\jobs\<job>.result.json ({ exit, finished }) when it ends. Started by the
 # dashboard as the scheduled task PlodderQueueJob (desktop session, outlives the dashboard), headless.
 param([Parameter(Mandatory)][string]$Job)
@@ -12,6 +13,27 @@ $exit = 1
 Set-Content (Join-Path $Jobs "$Job.pid") $PID
 try {
     $spec = Get-Content (Join-Path $Jobs "$Job.args.json") -Raw | ConvertFrom-Json
+    if ($spec -isnot [array] -and $spec.stack) {
+        # Model controls from Plodder (plan 2026-12-19-plodder-model-controls): the tray's actions through the same
+        # script. "start" makes the model llm-stack.json's defaultModel (the live coder, operator's choice) first.
+        $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'D:\Code\_utils\start_llm_remote.ps1')
+        Add-Content $log ("==== {0:yyyy-MM-dd HH:mm:ss} stack {1} {2}" -f (Get-Date), $spec.stack, $spec.model)
+        switch ([string]$spec.stack) {
+            'start' {
+                . (Join-Path $PSScriptRoot 'stack_default.ps1')
+                Add-Content $log ("defaultModel: " + (Set-DefaultModel 'D:\Code\_utils\llm-stack.json' ([string]$spec.model)))
+                $a += @('-Restart', '-Model', [string]$spec.model)
+            }
+            'restart' { $a += '-Restart' }
+            'stop' { $a += '-Stop' }
+            default { throw "unknown stack action '$($spec.stack)'" }
+        }
+        & powershell.exe @a *>> $log
+        $exit = $LASTEXITCODE
+        Add-Content $log ("==== {0:yyyy-MM-dd HH:mm:ss} exit {1}" -f (Get-Date), $exit)
+        @{ exit = $exit; finished = (Get-Date).ToString('o') } | ConvertTo-Json | Set-Content (Join-Path $Jobs "$Job.result.json") -Encoding UTF8
+        return
+    }
     if ($spec -isnot [array] -and $null -ne $spec.model) {
         # Model load: the same script the tray and the operator use; it waits until the server reports healthy.
         # The live coder is llm-stack.json's defaultModel (operator 2026-12-08: Strata 192k is the default); a bench
