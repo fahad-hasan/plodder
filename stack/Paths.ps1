@@ -14,11 +14,11 @@ function Get-PlodderData {
     if ($s.dataDir) { Resolve-FromRoot $s.dataDir } else { Join-Path (Get-PlodderRoot) 'data' }
 }
 function Get-PlodderSecrets { $s = Get-PlodderStackRaw; if ($s.secretsDir) { Resolve-FromRoot $s.secretsDir } else { Join-Path (Get-PlodderData) 'secrets' } }
-# Runs stack/cli.ts on the Bun inside opencode.exe; returns its output lines, throws its last line on failure.
+# Runs stack/cli.ts on the Bun inside opencode.exe; returns its output lines, throws its output on failure.
 function Invoke-StackCli([string[]]$Arguments) {
     $oc = Join-Path $env:USERPROFILE '.local\bin\opencode.exe'
     $keep = $env:BUN_BE_BUN; $env:BUN_BE_BUN = '1'
     try { $out = @(& $oc (Join-Path (Get-PlodderRoot) 'stack\cli.ts') @Arguments 2>&1 | ForEach-Object { "$_" }) } finally { $env:BUN_BE_BUN = $keep }
-    if ($LASTEXITCODE -ne 0) { throw ($(if ($out.Count) { $out[-1] } else { "stack/cli.ts failed ($LASTEXITCODE)" })) }
+    if ($LASTEXITCODE -ne 0) { throw ($(if ($out.Count) { $out -join "`n" } else { "stack/cli.ts failed ($LASTEXITCODE)" })) }
     return $out
 }

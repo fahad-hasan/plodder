@@ -1,6 +1,6 @@
 # Writes the cloud providers and models of cloud-models.json (repo root) into OpenCode's opencode.json
-# (plan 2026-12-11-cloud-planner-openrouter). Only providers listed there are touched; start_llm_remote.ps1 owns the
-# local "unsloth" and "strata" providers and apply-config.ps1 the agents, so the three coexist. A provider whose key
+# (plan 2026-12-11-cloud-planner-openrouter). Only providers listed there are touched; stack\stack.ps1 owns the
+# local "strata" provider and apply-config.ps1 the agents, so the three coexist. A provider whose key
 # file is empty or missing is removed from opencode.json (placeholder). Keys are referenced by file, never copied.
 # -Target: another opencode.json (dry run). Never run while a build is running: OpenCode applies changes live.
 param([string]$Target = "$env:USERPROFILE\.config\opencode\opencode.json", [string]$Models = (Join-Path (Split-Path $PSScriptRoot -Parent) 'cloud-models.json'))

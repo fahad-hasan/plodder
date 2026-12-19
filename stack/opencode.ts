@@ -36,7 +36,7 @@ export function opencodeProvider(s: Stack): any {
     if (v && !(v in variants)) variants[v] = { ...(a.effort ? { reasoning_effort: a.effort } : {}), ...(a.thinking ? { thinking_budget_tokens: a.thinking } : {}) };
   }
   return {
-    npm: "@ai-sdk/openai-compatible", name: "Strata", options: { baseURL: `http://localhost:${m.port}/v1` },
+    npm: "@ai-sdk/openai-compatible", name: "Strata (Local)", options: { baseURL: `http://localhost:${m.port}/v1`, apiKey: "none" },
     models: { [MODEL]: { name: m.name, limit: { context: m.context, output: m.outputLimit }, attachment: m.vision,
       modalities: { input: m.vision ? ["text", "image"] : ["text"], output: ["text"] }, variants } },
   };

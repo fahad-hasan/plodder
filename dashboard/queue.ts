@@ -2,7 +2,7 @@
 // State: data\queue\queue.json (tasks + pause switch). Jobs run through queue_job.ps1, started by
 // the scheduled task PlodderQueueJob (desktop session) so they outlive dashboard restarts; each writes jobs\<id>-<stage>.result.json.
 // A task may name a model from queue\models.json (default: the live coder). The queue loads it before the task (a
-// model job: start_llm_remote.ps1 -ConfigPath ... -Restart) and loads the live coder again once nothing is queued.
+// model job: stack.ps1 -Action Restart -Model <id>) and loads the live coder again once nothing is queued.
 // Every task is a "chain" (plan 2026-12-12-agent-chains): a list of agent steps snapshotted at add() to
 // <project>\.harness\chains\<id>\chain.json and run by orchestrator\src\chain.ts as one job per launch. The job
 // ends done, failed, stopped or waiting (questions or approval); the queue reads which from the chain's state.json,

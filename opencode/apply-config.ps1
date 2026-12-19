@@ -16,7 +16,7 @@
 # filled in under opencode\generated, since OpenCode reads {file:} as is. A prompt with the web part
 # (agents\parts\web.md, local planner and research) is written whole to opencode\generated\<id>.md: run this script
 # again after editing either file.
-# start_llm_remote.ps1 owns the provider/model keys and leaves everything else alone, so the two coexist.
+# stack\stack.ps1 writes the same provider and agent models on every model start and leaves everything else alone, so the two coexist.
 # Idempotent; backs up opencode.json once per day before changing it.
 # -InFile/-OutFile (test-agents.ps1): read the config from -InFile and write the result to -OutFile only, always, with
 # no backup; the generated prompts go beside -OutFile (<OutFile>.prompts), so nothing in the live config or under

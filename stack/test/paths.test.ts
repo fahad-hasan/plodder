@@ -18,9 +18,9 @@ describe("paths", () => {
     try { expect(dataDir()).toBe("/tmp/plodder-data"); expect(dataPath("queue", "jobs")).toBe(join("/tmp/plodder-data", "queue", "jobs")); }
     finally { if (keep === undefined) delete process.env.PLODDER_DATA; else process.env.PLODDER_DATA = keep; }
   });
-  // Replaced by later tasks (each drops its line): T6 start_llm_remote.ps1 and llm-stack.json, T7 the tray scripts,
+  // Replaced by later tasks (each drops its line): T7 the tray scripts,
   // T10 download_model.ps1. Machine paths belong in stack.json.
-  const LATER = ["stack/start_llm_remote.ps1", "stack/llm-stack.json", "stack/llm_tray.ps1", "stack/plodder_start.ps1", "stack/plodder_shortcut.ps1", "stack/download_model.ps1"];
+  const LATER = ["stack/llm_tray.ps1", "stack/plodder_start.ps1", "stack/plodder_shortcut.ps1", "stack/download_model.ps1"];
   test("no tracked file names the old folders", () => {
     const files = execSync("git ls-files", { cwd: repoRoot(), encoding: "utf8" }).split("\n").filter(Boolean)
       .filter((f) => /\.(ts|ps1|cjs|js|json|md|html)$/.test(f))

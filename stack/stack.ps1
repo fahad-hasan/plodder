@@ -1,0 +1,424 @@
+# stack.ps1: starts, restarts or stops Plodder's model stack from stack.json (plan 2026-12-19-plodder-takeover-plan,
+# Task 6; replaces start_llm_remote.ps1, Strata only). Idempotent:
+#   1. the Strata model  - stack.json's model, its launch file written from stack.json (stack/cli.ts apply)
+#   2. OpenCode service  - on http://127.0.0.1:<ports.opencode>, its "strata" provider written from stack.json
+#   3. Tailscale serve   - the tailnet -> OpenCode (stack.json tailscaleServe)
+# Then prints the status of all three. Nothing restarts that is already right, unless -Action Restart.
+#
+# An SSH session on this PC is elevated and its children die on disconnect, so outside the desktop session this
+# script never starts the stack itself: it triggers the scheduled task LocalLLMStack, which reruns it with -Worker in
+# the logged-in desktop session, non-elevated, and follows its log. -Direct starts in this process (the tray and the
+# queue's jobs already run in the desktop session).
+#
+# Usage:
+#   stack.ps1                              start the default model (or keep the running one)
+#   stack.ps1 -Action Start -Model <id>    start that model (swaps if another is loaded)
+#   stack.ps1 -Action Restart [-Model <id>]  reload even if it is loaded (after editing stack.json)
+#   stack.ps1 -Action Stop                 stop the whole stack
+#   stack.ps1 -Action Status | List        print status / the models
+# A Start or Restart checks stack.json first (a problem stops it, with one line per problem) and afterwards commits
+# stack.json in git if it changed since the last commit ("stack.json: <changed keys>"), so git is the undo.
+# Exit code: 0 when the stack ends in the requested state, 1 otherwise. Log: data\logs\llm-stack.log.
+
+param(
+    [ValidateSet('Start', 'Restart', 'Stop', 'Status', 'List')][string]$Action = 'Start',
+    [string]$Model,
+    [switch]$AutoStartAtLogon,
+    [switch]$Worker,
+    [switch]$Direct
+)
+
+. (Join-Path $PSScriptRoot 'Paths.ps1')
+$env:BROWSER = 'none'   # dev servers (vite open: true) must not open tabs on the desktop (plan 2026-12-10-browser-none)
+$TaskName     = 'LocalLLMStack'
+$LogDir       = Join-Path (Get-PlodderData) 'logs'
+$LogFile      = Join-Path $LogDir 'llm-stack.log'
+$RequestFile  = Join-Path $LogDir 'requested-model.txt'
+$OpencodeJson = Join-Path $env:USERPROFILE '.config\opencode\opencode.json'
+
+# --- config -----------------------------------------------------------------------
+
+# stack.json after stack/cli.ts check passed; throws "stack.json: ..." with one line per problem otherwise.
+function Read-Stack {
+    try { Invoke-StackCli @('check') | Out-Null } catch { throw "stack.json has a problem; nothing was changed:`n$($_.Exception.Message)" }
+    return (Get-Content (Join-Path (Get-PlodderRoot) 'stack.json') -Raw -Encoding UTF8 | ConvertFrom-Json)
+}
+function Get-ModelEntry([string]$id) {
+    if (-not $id) { $id = $Stack.defaultModel }
+    $m = $Stack.models | Where-Object { $_.id -eq $id } | Select-Object -First 1
+    if (-not $m) { throw "Model '$id' is not in stack.json. Known: $(($Stack.models | ForEach-Object id) -join ', ')" }
+    return $m
+}
+function Get-OpencodePort { if ($Stack.ports.opencode) { [int]$Stack.ports.opencode } else { 4096 } }
+function Test-UseTailscale { return ($Stack.tailscaleServe -ne $false) }
+
+# --- helpers ----------------------------------------------------------------------
+
+function Test-TcpPort([int]$port) {
+    $c = New-Object Net.Sockets.TcpClient
+    try { $ok = $c.ConnectAsync('127.0.0.1', $port).Wait(1000); return ($ok -and $c.Connected) } catch { return $false } finally { $c.Dispose() }
+}
+function Wait-Until([scriptblock]$cond, [int]$seconds, [string]$note) {
+    $deadline = (Get-Date).AddSeconds($seconds); $lastNote = Get-Date
+    while ((Get-Date) -lt $deadline) {
+        if (& $cond) { return $true }
+        if ($note -and ((Get-Date) - $lastNote).TotalSeconds -ge 15) { $lastNote = Get-Date; Write-Host "  ... $note" -ForegroundColor DarkGray }
+        Start-Sleep -Seconds 3
+    }
+    return [bool](& $cond)
+}
+function Stop-ProcessTree([int]$procId) { & taskkill.exe /PID $procId /T /F 2>&1 | Out-Null }
+
+# --- Strata -----------------------------------------------------------------------
+# Each model is a Strata profile (stack.json strataBase) on its port; models share one port, one runs at a time.
+
+function Get-StrataModels {
+    $seen = @{}; $out = @()
+    foreach ($m in @($Stack.models)) { if ($m -and -not $seen.ContainsKey([string]$m.strataBase)) { $seen[[string]$m.strataBase] = $true; $out += $m } }
+    return ,$out
+}
+function Get-StrataCmd {
+    $root = Join-Path $env:LOCALAPPDATA 'Strata\terminal'
+    $dir = Get-ChildItem $root -Directory -ErrorAction SilentlyContinue |
+        Sort-Object { try { [version]$_.Name } catch { [version]'0.0' } } -Descending | Select-Object -First 1
+    if (-not $dir) { throw "Strata is not installed (no $root)" }
+    return (Join-Path $dir.FullName 'bin\strata.cmd')
+}
+function Invoke-Strata([string[]]$cliArgs) {
+    $env:PYTHONIOENCODING = 'utf-8'
+    $out = & (Get-StrataCmd) @cliArgs 2>&1 | Out-String
+    return [pscustomobject]@{ Code = $LASTEXITCODE; Out = $out.Trim() }
+}
+function Get-StrataState($entry) {
+    # 'ready', 'stopped', ... as `strata runtime status` reports it; '' if it cannot tell.
+    $r = Invoke-Strata @('runtime', 'status', '--profile', [string]$entry.strataBase, '--output', 'json')
+    try { return [string](($r.Out -split "`n" | Select-Object -Last 1) | ConvertFrom-Json).state } catch { return '' }
+}
+# The loaded model: @{ Id; Name; Port }, or $null. Every model serves as "local" on a shared port, so Strata's own
+# state says which profile is up; when it cannot be read, the first model on the open port.
+function Get-RunningModel {
+    $sms = Get-StrataModels
+    foreach ($m in $sms) {
+        if (-not (Test-TcpPort ([int]$m.port))) { continue }
+        $onPort = @($sms | Where-Object { [int]$_.port -eq [int]$m.port })
+        $hit = $onPort | Where-Object { (Get-StrataState $_) -notin @('stopped', '') } | Select-Object -First 1
+        if (-not $hit) { $hit = $m }
+        return [pscustomobject]@{ Id = $hit.id; Name = $hit.name; Port = [int]$hit.port }
+    }
+    return $null
+}
+function Stop-Strata {
+    foreach ($m in (Get-StrataModels)) {
+        # Strata's own state decides (models share a port); the port only when the state is unreadable.
+        $st = Get-StrataState $m
+        if ($st -eq 'stopped' -or ($st -eq '' -and -not (Test-TcpPort ([int]$m.port)))) { continue }
+        Write-Host "Strata: stopping $($m.name)..." -ForegroundColor Yellow
+        $r = Invoke-Strata @('runtime', 'stop', '--profile', [string]$m.strataBase)
+        if (-not (Wait-Until { -not (Test-TcpPort ([int]$m.port)) } 90 '')) { throw "Strata: $($m.name) still serving on port $($m.port) after stop:`n$($r.Out)" }
+        Write-Host "Strata: stopped $($m.name)" -ForegroundColor Green
+    }
+}
+function Start-Strata($entry, [bool]$force) {
+    $running = Get-RunningModel
+    if (-not $force -and $running -and $running.Id -eq $entry.id) { Write-Host "Strata: already running $($entry.name)" -ForegroundColor Green; return }
+    Stop-Strata
+    # The launch file from stack.json (context, VRAM reserve, drafter, vision; stack/strata.ts).
+    Invoke-StackCli @('apply', [string]$entry.id) | ForEach-Object { Write-Host "  stack: $_" -ForegroundColor $(if ($_ -like 'note:*') { 'Yellow' } else { 'DarkGray' }) }
+    Write-Host "Strata: starting $($entry.name) (profile $($entry.strataBase), port $($entry.port)); a cold start can take 10-15 minutes..." -ForegroundColor Yellow
+    $r = Invoke-Strata @('runtime', 'start', '--profile', [string]$entry.strataBase)
+    if ($r.Out) { $r.Out -split "`n" | Select-Object -Last 15 | ForEach-Object { Write-Host "  strata: $_" -ForegroundColor DarkGray } }
+    if ($r.Code -ne 0) { throw "strata runtime start failed (exit $($r.Code))" }
+    if (-not (Wait-Until { Test-TcpPort ([int]$entry.port) } 1500 'waiting for the Strata server')) {
+        throw "Strata did not come up on port $($entry.port) (see strata runtime status --profile $($entry.strataBase))"
+    }
+    if (-not (Wait-Until { (Invoke-Strata @('runtime', 'verify', '--profile', [string]$entry.strataBase)).Code -eq 0 } 1500 'waiting for the Strata engine to answer')) {
+        throw "Strata is listening on port $($entry.port) but did not pass strata runtime verify"
+    }
+    Write-Host "Strata: $($entry.name) serving on port $($entry.port)" -ForegroundColor Green
+}
+
+# --- OpenCode, Tailscale ----------------------------------------------------------
+
+function Test-OpencodeRunning { return (Test-TcpPort (Get-OpencodePort)) }   # `opencode service status` exits 0 when stopped
+function Get-TailscaleServeStatus {
+    $out = & tailscale serve status 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) { throw "tailscale serve status failed (is the Tailscale client running?):`n$out" }
+    return $out
+}
+function Test-TailscaleServing { try { return (Get-TailscaleServeStatus) -match ":$(Get-OpencodePort)\b" } catch { return $false } }
+function Set-JsonProperty($obj, [string]$name, $value) {
+    if ($obj.PSObject.Properties[$name]) { $obj.$name = $value } else { $obj | Add-Member -NotePropertyName $name -NotePropertyValue $value }
+}
+
+# opencode.json from stack.json (stack/cli.ts opencode): the "strata" provider whole (the default model as "local"
+# with its variants), the default and small model, and the local agents' variants. Other local providers (a
+# localhost baseURL) are removed: Strata is the only local backend. An agent left on a local model stack.json no
+# longer names runs on the plain default model. Returns $true when the file changed (OpenCode needs a restart).
+function Sync-OpencodeConfig {
+    $frag = (Invoke-StackCli @('opencode')) -join "`n" | ConvertFrom-Json
+    $before = if (Test-Path $OpencodeJson) { Get-Content $OpencodeJson -Raw } else { '{ "$schema": "https://opencode.ai/config.json" }' }
+    $oc = $before | ConvertFrom-Json
+    if (-not $oc.PSObject.Properties['provider']) { Set-JsonProperty $oc 'provider' ([pscustomobject]@{}) }
+    $local = @('strata')
+    foreach ($p in @($oc.provider.PSObject.Properties)) {
+        if ($p.Name -ne 'strata' -and [string]$p.Value.options.baseURL -match '^https?://(localhost|127\.0\.0\.1)[:/]') { $oc.provider.PSObject.Properties.Remove($p.Name); $local += $p.Name }
+    }
+    Set-JsonProperty $oc.provider 'strata' $frag.provider.strata
+    $isLocal = { param($ref) $ref -and ($local -contains ([string]$ref -split '/', 2)[0]) }
+    Set-JsonProperty $oc 'model' $frag.model
+    # Title/summary generation (small_model) must hit the loaded model too, or it fails.
+    if (-not $oc.PSObject.Properties['small_model'] -or (& $isLocal $oc.small_model)) { Set-JsonProperty $oc 'small_model' $frag.model }
+    if ($oc.PSObject.Properties['agents']) {
+        foreach ($a in $oc.agents.PSObject.Properties) {
+            $want = $frag.agents.PSObject.Properties[$a.Name]
+            if ($want) { Set-JsonProperty $a.Value 'model' ([string]$want.Value) }
+            elseif ($a.Value.PSObject.Properties['model'] -and (& $isLocal $a.Value.model)) { $a.Value.PSObject.Properties.Remove('model') }
+        }
+    }
+    $after = $oc | ConvertTo-Json -Depth 30
+    if (($before | ConvertFrom-Json | ConvertTo-Json -Depth 30) -eq $after) { return $false }
+    $backup = "$OpencodeJson.bak-llmstack"
+    if ((Test-Path $OpencodeJson) -and -not (Test-Path $backup)) { Copy-Item $OpencodeJson $backup }
+    # UTF-8 without BOM: PowerShell 5.1's -Encoding UTF8 adds a BOM, which JSON parsers can reject.
+    [IO.File]::WriteAllText($OpencodeJson, $after, (New-Object Text.UTF8Encoding $false))
+    Write-Host "OpenCode config: updated $OpencodeJson (model $($frag.model))" -ForegroundColor DarkGray
+    return $true
+}
+
+function Start-Stack($entry, [bool]$force) {
+    Start-Strata $entry $force
+    $configChanged = Sync-OpencodeConfig
+    $url = "http://127.0.0.1:$(Get-OpencodePort)"
+    if (Test-OpencodeRunning) {
+        if ($configChanged) {
+            # This runs in the desktop session (the LocalLLMStack task or -Direct), never as an SSH child.
+            Write-Host "OpenCode service: restarting to pick up the new config..." -ForegroundColor Yellow
+            & opencode service restart 2>&1 | Out-Null
+            if (-not (Wait-Until { Test-OpencodeRunning } 30 '')) { throw "OpenCode service did not come back at $url" }
+            Write-Host "OpenCode service: restarted at $url" -ForegroundColor Green
+        } else { Write-Host "OpenCode service: already running at $url" -ForegroundColor Green }
+    } else {
+        Write-Host "OpenCode service: not running - starting..." -ForegroundColor Yellow
+        $startOut = & opencode service start 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 0) { throw "opencode service start failed (exit code $LASTEXITCODE):`n$startOut" }
+        if (-not (Wait-Until { Test-OpencodeRunning } 30 '')) { throw "Timed out waiting for OpenCode service at $url" }
+        Write-Host "OpenCode service: started at $url" -ForegroundColor Green
+    }
+    if (Test-UseTailscale) {
+        $port = Get-OpencodePort
+        if (Test-TailscaleServing) { Write-Host "Tailscale serve: already serving port $port on the tailnet" -ForegroundColor Green }
+        else {
+            Write-Host "Tailscale serve: not serving port $port - starting..." -ForegroundColor Yellow
+            # --bg persists the config and returns; without it `tailscale serve` blocks forever.
+            $serveOut = & tailscale serve --bg $port 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 0) { throw "tailscale serve $port failed (exit code $LASTEXITCODE):`n$serveOut" }
+            Write-Host "Tailscale serve: now serving port $port on the tailnet" -ForegroundColor Green
+        }
+    }
+    Save-StackCommit
+}
+
+function Stop-Stack {
+    Stop-Strata
+    $port = Get-OpencodePort
+    if (Test-OpencodeRunning) {
+        & opencode service stop 2>&1 | Out-Null
+        if (-not (Wait-Until { -not (Test-OpencodeRunning) } 20 '')) {
+            $l = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1   # the process that owns the port
+            if ($l) { Stop-ProcessTree $l.OwningProcess }
+        }
+        if (Test-OpencodeRunning) { throw "OpenCode service: still running after stop attempt" }
+        Write-Host "OpenCode service: stopped" -ForegroundColor Green
+    } else { Write-Host "OpenCode service: already stopped" -ForegroundColor Green }
+    if ((Test-UseTailscale) -and (Test-TailscaleServing)) {
+        & tailscale serve --https=443 off 2>&1 | Out-Null
+        if (Test-TailscaleServing) { Write-Host "Tailscale serve: still serving port $port" -ForegroundColor Red } else { Write-Host "Tailscale serve: stopped" -ForegroundColor Green }
+    }
+}
+function Test-StackUp([string]$modelId) {
+    $running = Get-RunningModel
+    if (-not $running -or ($modelId -and $running.Id -ne $modelId)) { return $false }
+    if (-not (Test-OpencodeRunning)) { return $false }
+    if ((Test-UseTailscale) -and -not (Test-TailscaleServing)) { return $false }
+    return $true
+}
+function Test-StackDown { return (-not (Get-RunningModel)) -and (-not (Test-OpencodeRunning)) }
+
+# --- stack.json in git --------------------------------------------------------------
+
+# The key paths that differ between two stack.json texts: "defaultModel", "models.<id>.name", "models.<id>" for a
+# model added or removed, "agents" for any agent change. Sorted.
+function Get-StackChange([string]$Old, [string]$New) {
+    $a = $Old.TrimStart([char]0xFEFF) | ConvertFrom-Json; $b = $New.TrimStart([char]0xFEFF) | ConvertFrom-Json; $out = @()
+    $flat = { param($v) if ($null -eq $v) { '' } else { $v | ConvertTo-Json -Depth 20 -Compress } }
+    $keys = @(@($a.PSObject.Properties.Name) + @($b.PSObject.Properties.Name) | Sort-Object -Unique)
+    foreach ($k in $keys) {
+        if ($k -eq 'models') {
+            $ma = @{}; foreach ($m in @($a.models)) { $ma[[string]$m.id] = $m }
+            $mb = @{}; foreach ($m in @($b.models)) { $mb[[string]$m.id] = $m }
+            foreach ($id in @(@($ma.Keys) + @($mb.Keys) | Sort-Object -Unique)) {
+                if (-not $ma.ContainsKey($id) -or -not $mb.ContainsKey($id)) { $out += "models.$id"; continue }
+                $fk = @(@($ma[$id].PSObject.Properties.Name) + @($mb[$id].PSObject.Properties.Name) | Sort-Object -Unique)
+                foreach ($f in $fk) { if ((& $flat $ma[$id].$f) -ne (& $flat $mb[$id].$f)) { $out += "models.$id.$f" } }
+            }
+        } elseif ((& $flat $a.$k) -ne (& $flat $b.$k)) { $out += $k }
+    }
+    return @($out | Sort-Object)
+}
+function Get-GitExe {
+    $g = Get-Command git -ErrorAction SilentlyContinue
+    if ($g) { return $g.Source }
+    foreach ($p in "$env:ProgramFiles\Git\cmd\git.exe", "${env:ProgramFiles(x86)}\Git\cmd\git.exe") { if (Test-Path $p) { return $p } }
+    return $null
+}
+# Commits stack.json alone when it differs from the last commit: "stack.json: <changed keys>". Other changed files
+# are left as they are. No git, or no git identity: a warning, nothing else.
+function Save-StackCommit {
+    $root = Get-PlodderRoot; $git = Get-GitExe
+    if (-not $git) { Write-Host "stack.json: not recorded (git not found)" -ForegroundColor Yellow; return }
+    & $git -C $root diff --quiet HEAD -- stack.json 2>$null
+    if ($LASTEXITCODE -eq 0) { return }
+    if (-not (& $git -C $root config user.email) -or -not (& $git -C $root config user.name)) {
+        Write-Host "stack.json: changed but not recorded in git (no git user.name/user.email set in $root)" -ForegroundColor Yellow; return
+    }
+    $old = (& $git -C $root show HEAD:stack.json 2>$null) -join "`n"
+    $paths = if ($old) { Get-StackChange -Old $old -New (Get-Content (Join-Path $root 'stack.json') -Raw -Encoding UTF8) } else { @('new file') }
+    $msg = "stack.json: " + $(if ($paths.Count) { $paths -join ', ' } else { 'notes' })
+    & $git -C $root commit -q -m $msg -- stack.json 2>&1 | Out-Null
+    if ($LASTEXITCODE -eq 0) { Write-Host "Recorded in git: $msg" -ForegroundColor DarkGray } else { Write-Host "stack.json: git commit failed" -ForegroundColor Yellow }
+}
+
+# --- launcher: the LocalLLMStack task runs the worker in the desktop session -----------
+
+function Register-StackTask {
+    $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name   # $env:USERDOMAIN says WORKGROUP over SSH
+    # conhost --headless: no console window (Windows Terminal would open one that -WindowStyle Hidden cannot hide).
+    $expected = '--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}" -Worker' -f $PSCommandPath
+    $existing = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    $hasLogonTrigger = $false
+    if ($existing) {
+        $hasLogonTrigger = [bool]($existing.Triggers | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_TaskLogonTrigger' })
+        if (($existing.Actions | Select-Object -First 1).Arguments -eq $expected -and ($hasLogonTrigger -or -not $AutoStartAtLogon)) { return }
+    }
+    $action    = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument $expected -WorkingDirectory $PSScriptRoot
+    $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited   # desktop session, not elevated
+    $settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 30)
+    $params = @{ TaskName = $TaskName; Action = $action; Principal = $principal; Settings = $settings; Force = $true
+                 Description = "Starts Plodder's model stack (Strata, OpenCode service, Tailscale serve). Managed by $PSCommandPath" }
+    if ($AutoStartAtLogon -or $hasLogonTrigger) { $params.Trigger = New-ScheduledTaskTrigger -AtLogOn -User $user }
+    Register-ScheduledTask @params | Out-Null
+    Write-Host "Scheduled task '$TaskName': registered" -ForegroundColor DarkGray
+}
+function Test-DesktopSession {
+    foreach ($p in Get-CimInstance Win32_Process -Filter "Name = 'explorer.exe'" -ErrorAction SilentlyContinue) {
+        $owner = Invoke-CimMethod -InputObject $p -MethodName GetOwner -ErrorAction SilentlyContinue
+        if ($owner -and $owner.User -eq $env:USERNAME) { return $true }
+    }
+    return $false
+}
+function Invoke-StackTask($entry, [bool]$force) {
+    Register-StackTask
+    if (-not (Test-DesktopSession)) { throw "Nobody is logged in to the desktop as $env:USERNAME, so the '$TaskName' task cannot run. Log in at the PC and rerun." }
+    if ((Get-ScheduledTask -TaskName $TaskName).State -eq 'Running') { throw "The '$TaskName' task is already running (another start in progress). Wait for it, or see $LogFile." }
+    # Line 1: model id. Line 2: "restart" to reload even if that model is already loaded.
+    Set-Content -Path $RequestFile -Value @($entry.id, $(if ($force) { 'restart' } else { '' })) -Encoding ASCII
+    $logLines = if (Test-Path $LogFile) { @(Get-Content $LogFile).Count } else { 0 }
+    $before = (Get-ScheduledTaskInfo -TaskName $TaskName).LastRunTime
+    Start-ScheduledTask -TaskName $TaskName
+    Write-Host "Scheduled task '$TaskName': triggered for $($entry.id), following $LogFile" -ForegroundColor DarkGray
+    $started = Wait-Until { (Get-ScheduledTask -TaskName $TaskName).State -eq 'Running' -or (Get-ScheduledTaskInfo -TaskName $TaskName).LastRunTime -ne $before } 30 ''
+    if (-not $started) { throw "The '$TaskName' task did not start. Check Task Scheduler on the PC." }
+    $deadline = (Get-Date).AddMinutes(28)
+    do {
+        Start-Sleep -Seconds 3
+        if (Test-Path $LogFile) {
+            $all = @(Get-Content $LogFile)
+            if ($all.Count -gt $logLines) {
+                $all[$logLines..($all.Count - 1)] | Where-Object { $_ -notmatch '^\*{5,}|^(Windows PowerShell transcript|Start time|End time|Username|RunAs User|Configuration Name|Machine|Host Application|Process ID|PSVersion|PSEdition|PSCompatibleVersions|BuildVersion|CLRVersion|WSManStackVersion|PSRemotingProtocolVersion|SerializationVersion|Transcript started)' } |
+                    ForEach-Object { Write-Host "  | $_" }
+            }
+            $logLines = $all.Count
+        }
+    } while ((Get-ScheduledTask -TaskName $TaskName).State -eq 'Running' -and (Get-Date) -lt $deadline)
+    $result = (Get-ScheduledTaskInfo -TaskName $TaskName).LastTaskResult
+    if ($result -ne 0 -and $result -ne 267009) { Write-Host ("Scheduled task '{0}': worker exited with code {1}, see {2}" -f $TaskName, $result, $LogFile) -ForegroundColor Red }   # 267009 = still running
+}
+function Invoke-StackDirect($entry, [bool]$force) {
+    Add-Content -Path $LogFile -Value ("==== direct start {0:yyyy-MM-dd HH:mm:ss} ({1}) ====" -f (Get-Date), $entry.id)
+    Start-Transcript -Path $LogFile -Append | Out-Null
+    try { Start-Stack $entry $force } finally { Stop-Transcript | Out-Null }
+    if ($AutoStartAtLogon) { Register-StackTask }
+}
+
+# --- status -----------------------------------------------------------------------
+
+function Show-Status {
+    Write-Host ""
+    Write-Host "=== Status ===" -ForegroundColor Cyan
+    $running = Get-RunningModel
+    if ($running) { Write-Host ("Model            : RUNNING  {0}  (127.0.0.1:{1}, Strata)" -f $running.Name, $running.Port) -ForegroundColor Green }
+    else { Write-Host "Model            : NOT RUNNING" -ForegroundColor Red }
+    $port = Get-OpencodePort
+    if (Test-OpencodeRunning) {
+        $listen = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+        Write-Host ("OpenCode service : RUNNING  (http://127.0.0.1:{0})  [{1}]" -f $port, $(if ($listen) { "PID $($listen.OwningProcess)" } else { '' })) -ForegroundColor Green
+    } else { Write-Host "OpenCode service : NOT RUNNING" -ForegroundColor Red }
+    if (-not (Test-UseTailscale)) { return }
+    try {
+        $serveStatus = Get-TailscaleServeStatus
+        if ($serveStatus -match ":$port\b") { Write-Host ("Tailscale serve  : ACTIVE   (tailnet -> 127.0.0.1:{0}, tailnet only)" -f $port) -ForegroundColor Green }
+        else { Write-Host "Tailscale serve  : INACTIVE (port $port not served)" -ForegroundColor Red }
+    } catch { Write-Host "Tailscale serve  : UNKNOWN  ($($_.Exception.Message.Split("`n")[0]))" -ForegroundColor Red }
+}
+
+# --- main -------------------------------------------------------------------------
+
+# One action from the command line; returns the exit code. stack.json is checked first, so a bad file changes nothing.
+function Invoke-Action([string]$Action, [string]$Model) {
+    try { $script:Stack = Read-Stack } catch { Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red; return 1 }
+    if ($Action -eq 'List') {
+        $running = Get-RunningModel
+        foreach ($m in $Stack.models) {
+            $mark = if ($running -and $running.Id -eq $m.id) { '*' } elseif ($m.id -eq $Stack.defaultModel) { 'd' } else { ' ' }
+            Write-Host ("{0} {1,-40} {2}" -f $mark, $m.id, $m.name)
+        }
+        Write-Host "(* running, d default)" -ForegroundColor DarkGray
+        return 0
+    }
+    $ok = $true
+    try {
+        if ($Action -eq 'Stop') { Stop-Stack; $ok = Test-StackDown }
+        elseif ($Action -ne 'Status') {
+            # No -Model: keep whatever model is loaded, else start the default.
+            $running = Get-RunningModel
+            $entry = if ($Model) { Get-ModelEntry $Model } elseif ($running -and $running.Id) { Get-ModelEntry $running.Id } else { Get-ModelEntry '' }
+            $force = $Action -eq 'Restart'
+            if (-not $force -and (Test-StackUp $entry.id)) {
+                Write-Host "Everything is already running with $($entry.name)." -ForegroundColor Green
+                Save-StackCommit
+                if ($AutoStartAtLogon) { Register-StackTask }
+            } elseif ($Direct) { Invoke-StackDirect $entry $force }
+            else { Invoke-StackTask $entry $force }
+            $ok = Test-StackUp $entry.id
+        }
+    } catch { Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red; $ok = $false }
+    Show-Status
+    return $(if ($ok) { 0 } else { 1 })
+}
+
+New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
+if ($Worker) {
+    if ((Test-Path $LogFile) -and (Get-Item $LogFile).Length -gt 5MB) { Remove-Item $LogFile -Force }
+    Add-Content -Path $LogFile -Value ("==== worker start {0:yyyy-MM-dd HH:mm:ss} ====" -f (Get-Date))
+    Start-Transcript -Path $LogFile -Append | Out-Null
+    $code = 0
+    try {
+        $req = if (Test-Path $RequestFile) { @(Get-Content $RequestFile) } else { @() }
+        Remove-Item $RequestFile -ErrorAction SilentlyContinue
+        $script:Stack = Read-Stack
+        Start-Stack (Get-ModelEntry $(if ($req.Count) { $req[0].Trim() } else { '' })) ($req.Count -gt 1 -and $req[1].Trim() -eq 'restart')
+    } catch { Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red; $code = 1 }
+    Stop-Transcript | Out-Null
+    exit $code
+}
+exit (Invoke-Action -Action $Action -Model $Model)

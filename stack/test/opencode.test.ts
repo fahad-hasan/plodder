@@ -28,6 +28,7 @@ describe("opencodeProvider", () => {
     expect(Object.keys(p.models)).toEqual(["local"]);
     expect(local.name).toBe("Qwen4 TC IQ3_XXS");
     expect(p.options.baseURL).toBe("http://localhost:8890/v1");
+    expect(p.options.apiKey).toBe("none");   // as the live provider: Strata needs no key, the SDK wants one
     expect(local.limit).toEqual({ context: 262144, output: 40960 });
   });
   test("vision: images in", () => expect(local.modalities.input).toEqual(["text", "image"]));
