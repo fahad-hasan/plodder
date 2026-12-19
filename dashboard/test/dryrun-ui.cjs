@@ -319,6 +319,24 @@ function startEnv() {
     await waitUntil('ui2 card shows cloud $0.875', async () => (await p.locator(c2).innerText()).includes('cloud $0.875'), 90_000);
     console.log('ui2 card text:', (await p.locator(c2).innerText()).replace(/\s+/g, ' ').slice(0, 600));
     await shot('ui2-cost', p.locator(c2));
+    // Opening the Queue view asks for every chain card's steps and cost in one request, not two per chain (plan
+    // 2026-12-19-dashboard-performance: 112 requests on the live queue, six at a time over Tailscale).
+    {
+      const qp = await browser.newPage({ viewport: { width: 430, height: 900 } }), seen = [];
+      qp.on('request', (r) => { const u = new URL(r.url()); if (u.pathname.startsWith('/api/')) seen.push(u.pathname); });
+      await qp.goto(`${DASH}/#queue`); await qp.waitForTimeout(3000);
+      expect('queue open: no per-chain requests', String(seen.filter((x) => x === '/api/queue/chain' || x === '/api/chain-cost').length), '0');
+      expect('queue open: one batch for the chain cards', String(seen.filter((x) => x === '/api/queue/chains').length), '1');
+      expect('queue open: the batched card shows its steps and cost', String((await qp.locator(c2).innerText()).includes('cloud $0.875') && (await qp.locator(`#q-${t2.id} .cstep`).count()) > 0), 'true');
+      const gz = await qp.evaluate(async () => (await fetch('/api/now')).headers.get('content-encoding'));
+      expect('responses are gzipped', String(gz), 'gzip');
+      // Fonts come from the dashboard, not Google (plan 2026-12-19-dashboard-performance step 3).
+      const ext = await qp.evaluate(() => performance.getEntriesByType('resource').map((e) => e.name).filter((n) => !n.startsWith(location.origin)));
+      expect('no third-party requests (fonts served locally)', ext.join(' '), '');
+      const fontOk = await qp.evaluate(async () => { await document.fonts.ready; return [...document.fonts].some((f) => f.family.includes('Geist') && f.status === 'loaded'); });
+      expect('local Geist font loaded', String(fontOk), 'true');
+      await qp.close();
+    }
 
     // Final fix wave item 3: the card names the plan of record (a step input), labelled from outputs.json.
     const st2 = await (await fetch(`${DASH}/api/queue/chain?id=${t2.id}`)).json();

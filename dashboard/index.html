@@ -6,8 +6,7 @@
 <title>Plodder</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <meta name="theme-color" content="#0B0D1A">
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="/vendor/fonts/fonts.css"><!-- served here, not from Google: plan 2026-12-19-dashboard-performance -->
 <link rel="icon" id="fav" href="/icons/icon.svg?v=10" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png?v=10">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -2393,22 +2392,34 @@ async function refreshChains() {
   const chains = qTasks().filter((t) => t.kind === "chain");
   if (!chains.length) return;
   await loadChainBits();
-  await Promise.all(chains.map(async (t) => {
-    const c = chainCache[t.id];
-    if (!c || c.updated !== t.updated || chainRunning(t)) {
-      try { const r = await api(`/api/queue/chain?id=${encodeURIComponent(t.id)}`); if (r.ok) chainCache[t.id] = { ...(await r.json()), updated: t.updated }; } catch { /* next time */ }
-    }
+  // Which chains need their state or cost again (same rules as before), then one request for all of them (plan
+  // 2026-12-19-dashboard-performance step 2).
+  const needChain = chains.filter((t) => { const c = chainCache[t.id]; return !c || c.updated !== t.updated || chainRunning(t); });
+  const costInfo = (t) => {
     const k = costCache[t.id], fresh = !k || k.updated !== t.updated;
-    const zero = () => cloudSessions(t).some((id) => !((k.sessions ?? []).find((x) => x.id === id)?.cost > 0));
     const late = k && !fresh && !k.rechecked && Date.now() - k.at > 60_000;
-    if ((t.sessions?.length || cloudSessions(t).length) && (fresh || chainRunning(t) || late)) {
-      try {
-        const r = await api(`/api/chain-cost?id=${encodeURIComponent(t.id)}`);
-        if (r.ok) costCache[t.id] = { ...(await r.json()), updated: t.updated, at: Date.now(), rechecked: late || (!fresh && !chainRunning(t)) };
-      } catch { /* next time */ }
-    }
-    if (costCache[t.id] && !fresh && !late && !chainRunning(t) && !zero()) costCache[t.id].rechecked = true;   // nothing left to count
-  }));
+    return { k, fresh, late, want: (t.sessions?.length || cloudSessions(t).length) && (fresh || chainRunning(t) || late) };
+  };
+  const needCost = chains.filter((t) => costInfo(t).want);
+  if (needChain.length || needCost.length) {
+    try {
+      const r = await api(`/api/queue/chains?chain=${needChain.map((t) => encodeURIComponent(t.id)).join(",")}&cost=${needCost.map((t) => encodeURIComponent(t.id)).join(",")}`);
+      if (r.ok) {
+        const j = await r.json();
+        for (const t of needChain) if (j.chains?.[t.id]) chainCache[t.id] = { ...j.chains[t.id], updated: t.updated };
+        for (const t of needCost) {
+          if (!j.costs?.[t.id]) continue;
+          const { fresh, late } = costInfo(t);
+          costCache[t.id] = { ...j.costs[t.id], updated: t.updated, at: Date.now(), rechecked: late || (!fresh && !chainRunning(t)) };
+        }
+      }
+    } catch { /* next time */ }
+  }
+  for (const t of chains) {
+    const { k, fresh, late } = costInfo(t);
+    const zero = () => cloudSessions(t).some((id) => !((k.sessions ?? []).find((x) => x.id === id)?.cost > 0));
+    if (k && !fresh && !late && !chainRunning(t) && !zero()) k.rechecked = true;   // nothing left to count
+  }
 }
 const chainSteps = (t) => chainCache[t.id]?.chain?.steps ?? t.chain ?? [];
 /** "step 2 of 5: Coder" for a running chain, from its state (or the task's step until the state is read). */

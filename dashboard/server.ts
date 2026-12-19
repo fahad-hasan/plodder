@@ -15,6 +15,7 @@ import { chainCost, chainSessionIds, transpileTs } from "./chaincost";
 import { createProject } from "./newproject";
 import { listDir, parseRef, projectDir, rawImage, readText, recentImages } from "./files";
 import { thumbPng } from "./thumbs";
+import { compress } from "./gzip";
 import { parseServers, realOps, Runner } from "./servers";
 import { sshUserFor } from "./sshlink";
 import { DownWatch, taskNotes, type Note, type TaskSnap } from "./notify";
@@ -854,354 +855,374 @@ function who(req: Request): { login: string; canEdit: boolean } {
 const kfmt = (n: number | undefined) => (n ? `${Math.round(n / 1024)}k` : "?");
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
 
+// Every response passes through compress() (plan 2026-12-19-dashboard-performance step 1).
+async function handle(req: Request, bunServer: any): Promise<Response | undefined> {   // bunServer, not `server`: that name is the model-server resolver, used by /api/stats
+  const url = new URL(req.url);
+  if (url.pathname === "/" || url.pathname === "/index.html") {
+    return new Response(Bun.file(join(here, "index.html")), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+  }
+  // PWA files: manifest, service worker (must be served from the root to control the whole page) and icons. Icons are
+  // no-cache and linked with ?v=N: with max-age a day and fixed names, a reinstall kept the old icon (2026-12-06).
+  const STATIC: Record<string, string> = { "/manifest.webmanifest": "application/manifest+json", "/sw.js": "text/javascript", "/mascot.js": "text/javascript",
+    // highlight.js 11.13.0 (BSD-3-Clause) for the Files tab's code colouring, loaded on the first file view.
+    "/vendor/hljs/highlight.min.js": "text/javascript", "/vendor/hljs/powershell.min.js": "text/javascript" };
+  if (STATIC[url.pathname]) return new Response(Bun.file(join(here, url.pathname.slice(1))), { headers: { "content-type": STATIC[url.pathname], "cache-control": "no-cache" } });
+  if (url.pathname === "/favicon.ico") return new Response(Bun.file(join(here, "icons", "icon-192.png")), { headers: { "content-type": "image/png", "cache-control": "no-cache" } });
+  // Fonts (plan 2026-12-19-dashboard-performance step 3): file names carry a hash, so they can be kept for a year.
+  if (url.pathname === "/vendor/fonts/fonts.css") return new Response(Bun.file(join(here, "vendor", "fonts", "fonts.css")), { headers: { "content-type": "text/css", "cache-control": "no-cache" } });
+  const font = url.pathname.match(/^\/vendor\/fonts\/([\w-]+\.woff2)$/);
+  if (font && existsSync(join(here, "vendor", "fonts", font[1]))) return new Response(Bun.file(join(here, "vendor", "fonts", font[1])), { headers: { "content-type": "font/woff2", "cache-control": "public, max-age=31536000, immutable" } });
+  const icon = url.pathname.match(/^\/icons\/([\w-]+\.(png|svg))$/);
+  if (icon && existsSync(join(here, "icons", icon[1]))) return new Response(Bun.file(join(here, "icons", icon[1])), { headers: { "content-type": icon[2] === "svg" ? "image/svg+xml" : "image/png", "cache-control": "no-cache" } });
+  if (url.pathname === "/api/rename") {
+    // POST only, with a custom header: a cross-site page cannot send that header without a CORS preflight,
+    // which this server never answers, so only the dashboard itself can rename.
+    if (req.method !== "POST" || req.headers.get("x-harness") !== "1") return json({ error: "POST from the dashboard only" }, 403);
+    let body: any;
+    try { body = await req.json(); } catch { return json({ error: "bad body" }, 400); }
+    const err = rename(String(body?.project ?? ""), String(body?.name ?? ""));
+    return err ? json({ error: err }, 400) : json({ ok: true });
+  }
+  if (url.pathname === "/api/names") return json(names());
+  if (url.pathname === "/api/projects/new") {
+    // A new empty project folder under the first root, with its display name (plan 2026-12-12-new-project-button).
+    // Same guard as the queue: the dashboard's own header, and the owner or this PC.
+    if (req.method !== "POST" || req.headers.get("x-harness") !== "1") return json({ error: "POST from the dashboard only" }, 403);
+    const w = who(req);
+    if (!w.canEdit) return json({ error: `only the PC's owner can create projects (you are ${w.login || "unknown"})` }, 403);
+    let body: any;
+    try { body = await req.json(); } catch { return json({ error: "bad body" }, 400); }
+    // "Initialize empty Git repository" is on unless the form says no (plan 2026-12-14-new-project-git).
+    const r = createProject(cfg.roots[0], String(body?.folder ?? ""), String(body?.name ?? ""), namesFile, { git: body?.git !== false });
+    return "error" in r ? json(r, 400) : json({ ok: true, ...r, path: r.path.replace(/\//g, "\\") });
+  }
+  if (url.pathname === "/api/agents") {
+    // The agent registry (keyless by design: opencode.json holds the keys, this file never does).
+    const f = join(here, "..", "opencode", "agents.json");
+    if (!existsSync(f)) return json({ error: "agents.json missing" }, 404);
+    return new Response(Bun.file(f), { headers: { "content-type": "application/json", "cache-control": "no-cache" } });
+  }
+  if (url.pathname === "/sshlink.js") {
+    // The SSH button's rules (plan 2026-12-17-plodder-ssh-button), one pure file the page imports as an ES module.
+    return new Response(transpileTs(readFileSync(join(here, "sshlink.ts"), "utf8")), { headers: { "content-type": "text/javascript", "cache-control": "no-cache" } });
+  }
+  if (url.pathname === "/chainlogic.js") {
+    // The chain rules are one pure TypeScript file shared with the orchestrator; the page imports it as an ES module.
+    const f = join(here, "..", "orchestrator", "src", "chainlogic.ts");
+    if (!existsSync(f)) return new Response("not found", { status: 404 });
+    return new Response(transpileTs(readFileSync(f, "utf8")), { headers: { "content-type": "text/javascript", "cache-control": "no-cache" } });
+  }
+  // The queue cards' chains and costs in one request (plan 2026-12-19-dashboard-performance step 2): opening the Queue
+  // view asked once per chain for each, 112 requests on the live queue, six at a time over Tailscale.
+  if (url.pathname === "/api/queue/chains") {
+    const ids = (k: string) => (url.searchParams.get(k) ?? "").split(",").filter(Boolean).slice(0, 200);
+    const tasks = queueView?.tasks ?? [];
+    const chains: Record<string, unknown> = {}, costs: Record<string, unknown> = {};
+    const jobs = [
+      ...ids("chain").map((id) => async () => { const r = await queueCall(`/chain?id=${encodeURIComponent(id)}`); if (r.status === 200) chains[id] = r.data; }),
+      ...ids("cost").map((id) => async () => { const t = tasks.find((x: any) => x.id === id); if (t) costs[id] = await costOfTask(t); }),
+    ];
+    for (let i = 0; i < jobs.length; i += 8) await Promise.all(jobs.slice(i, i + 8).map((j) => j().catch(() => {})));
+    return json({ chains, costs });
+  }
+  if (url.pathname === "/api/chain-cost") {
+    const t = (queueView?.tasks ?? []).find((x: any) => x.id === url.searchParams.get("id"));
+    if (!t) return json({ error: "no such task" }, 404);
+    return json(await costOfTask(t));
+  }
+  if (url.pathname === "/api/push/key") return json({ publicKey: pushData().keys.publicKey, devices: pushData().subs.length });
+  if (url.pathname.startsWith("/api/push/")) {
+    // Notifications (plan 2026-12-14-plodder-notifications): same guard as the queue.
+    if (req.method !== "POST" || req.headers.get("x-harness") !== "1") return json({ error: "POST from the dashboard only" }, 403);
+    const w = who(req);
+    if (!w.canEdit) return json({ error: `only the PC's owner can turn on notifications (you are ${w.login || "unknown"})` }, 403);
+    let body: any;
+    try { body = await req.json(); } catch { return json({ error: "bad body" }, 400); }
+    const d = pushData(), action = url.pathname.slice("/api/push/".length);
+    if (action === "subscribe") {
+      if (!validSub(body?.subscription)) return json({ error: "not a push subscription" }, 400);
+      const sub: PushSub = { endpoint: body.subscription.endpoint, keys: { p256dh: body.subscription.keys.p256dh, auth: body.subscription.keys.auth } };
+      d.subs = [...d.subs.filter((x) => x.endpoint !== sub.endpoint), sub].slice(-20);
+      savePush(d);
+      return json({ ok: true, devices: d.subs.length });
+    }
+    if (action === "unsubscribe") { d.subs = d.subs.filter((x) => x.endpoint !== String(body?.endpoint ?? "")); savePush(d); return json({ ok: true, devices: d.subs.length }); }
+    if (action === "test") {
+      const sub = d.subs.find((x) => x.endpoint === String(body?.endpoint ?? ""));
+      if (!sub) return json({ error: "this device has no notifications turned on" }, 404);
+      const r = await sendPush(sub, { title: "Plodder", body: "Notifications work on this device.", tag: "test" }, d.keys);
+      if (r.gone) { d.subs = d.subs.filter((x) => x !== sub); savePush(d); }
+      return r.ok ? json({ ok: true }) : json({ error: `the push service refused it (${r.status || "no answer"})` }, 502);
+    }
+    return json({ error: "unknown action" }, 404);
+  }
+  if (url.pathname === "/api/whoami") {
+    // sshUser: the Windows user for the SSH button, given to the owner only (plan 2026-12-17-plodder-ssh-button).
+    const w = who(req);
+    return json({ ...w, owner: owner ? owner.replace(/^(.).*(@.*)$/, "$1...$2") : "", sshUser: sshUserFor(w.canEdit, userInfo().username) });
+  }
+  if (url.pathname === "/api/queue") return json({ ...queue.view(), canEdit: who(req).canEdit, now: Date.now() });
+  if (url.pathname === "/api/queue/plan" || url.pathname === "/api/queue/log" || url.pathname === "/api/queue/outputs" || url.pathname === "/api/queue/chain" || url.pathname === "/api/queue/output" || url.pathname === "/api/queue/job") {
+    const r = await queueCall(`${url.pathname.slice("/api/queue".length)}${url.search}`);
+    return json(r.data, r.status);
+  }
+  if (url.pathname.startsWith("/api/queue/")) {
+    // Changes: POST with the dashboard's own header (a cross-site page cannot send it without a CORS preflight,
+    // which this server never answers) and from the owner's Tailscale login or this PC.
+    if (req.method !== "POST" || req.headers.get("x-harness") !== "1") return json({ error: "POST from the dashboard only" }, 403);
+    const w = who(req);
+    if (!w.canEdit) return json({ error: `only the PC's owner can change the queue (you are ${w.login || "unknown"})` }, 403);
+    let body: any;
+    try { body = await req.json(); } catch { return json({ error: "bad body" }, 400); }
+    const action = url.pathname.slice("/api/queue/".length);
+    if (!["add", "edit", "cancel", "answer", "approve", "pause", "retry", "message"].includes(action)) return json({ error: "unknown action" }, 404);
+    const r = await queueCall(`/${action}`, action === "add" ? { task: body, by: w.login } : action === "edit" ? { id: body?.id, task: body?.task, by: w.login } : body);
+    await pollQueue();
+    return json(r.data, r.status);
+  }
+  if (url.pathname === "/api/now") {
+    // The top bar and the phone's Now page: what is working this second, the model slot, and the queue.
+    const all = await sessions();
+    const busy = all.filter(isBusy).sort((a, b) => (b.time?.busy ?? 0) - (a.time?.busy ?? 0)).slice(0, 6);
+    const per = await Promise.all(busy.map(sessionSteps));
+    const working = busy.map((x, i) => ({ id: x.id, title: x.title ?? "", agent: x.agent ?? "", dir: x.location?.directory ?? x.directory ?? "",
+      created: x.time?.created ?? 0, doing: per[i].live?.doing ?? "working", since: per[i].live?.since ?? null, steps: per[i].steps.length, harness: /^harness:/.test(x.title ?? "") }));
+    return json({ modelUp, ocUp, slot: slotsNow()[0] ?? null, nCtx: props?.nCtx ?? 65536, model: props?.alias ? props.alias.split("/").pop() : "", working, queue: { ...queue.view(), canEdit: who(req).canEdit }, now: Date.now() });
+  }
+  if (url.pathname === "/api/folders") {
+    // Project folders a task can be added to: the direct children of each root.
+    return json(projectFolders().map((d) => d.replace(/\//g, "\\")).sort((a, b) => a.localeCompare(b)));
+  }
+  if (url.pathname.startsWith("/api/files/")) {
+    // The Files tab (plan 2026-12-16-plodder-files-tab): read-only and owner-only, a project below the roots, hidden
+    // paths refused. ref is the working tree only for now; a commit id comes later with the same answers.
+    if (!who(req).canEdit) return json({ error: "owner only" }, 403);
+    const ref = parseRef(url.searchParams.get("ref"));
+    if (!ref) return json({ error: "only the working tree for now" }, 400);
+    const proj = projectDir(cfg.roots, url.searchParams.get("dir") ?? ""), rel = url.searchParams.get("path") ?? "";
+    const route = url.pathname.slice("/api/files/".length);
+    if (proj && route === "list") { const r = listDir(proj, rel); if (r) return json(r); }
+    if (proj && route === "read") { const r = readText(proj, rel); if (r) return json(r); }
+    // The screenshot gallery (plan 2026-12-19-screenshot-gallery-and-tool): pictures saved since `since` (ms).
+    if (proj && route === "recent") return json(recentImages(proj, Number(url.searchParams.get("since")) || 0));
+    // A small copy for the gallery's grid and strip (plan 2026-12-19-screenshot-gallery-and-tool), kept in memory by
+    // file and time; anything it cannot shrink is served as it is.
+    if (proj && route === "thumb") {
+      const r = rawImage(proj, rel);
+      if (r) {
+        const w = Math.min(640, Math.max(64, Number(url.searchParams.get("w")) || 320)), st = statSync(r.file), k = `${r.file}|${st.mtimeMs}|${w}`;
+        let t = thumbCache.get(k);
+        if (!t && r.type === "image/png" && st.size < 40_000_000) { t = thumbPng(readFileSync(r.file), w) ?? undefined; if (t) { thumbCache.set(k, t); if (thumbCache.size > 400) thumbCache.delete(thumbCache.keys().next().value!); } }
+        const headers = { "cache-control": "private, max-age=86400", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'" };
+        return t ? new Response(t, { headers: { ...headers, "content-type": "image/png" } }) : new Response(Bun.file(r.file), { headers: { ...headers, "content-type": r.type } });
+      }
+    }
+    if (proj && route === "raw") {
+      const r = rawImage(proj, rel);
+      if (r) return new Response(Bun.file(r.file), { headers: { "content-type": r.type, "cache-control": "no-cache", "x-content-type-options": "nosniff",
+        "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'" } });
+    }
+    return json({ error: "not found" }, 404);
+  }
+  if (url.pathname === "/api/servers" || url.pathname.startsWith("/api/servers/")) {
+    // Project servers (plan 2026-12-16-plodder-servers): owner-only; the list is re-read from the project's servers.json
+    // on every request, so the project decides what can run.
+    const route = url.pathname.slice("/api/servers".length).replace(/^\//, "");
+    // A Restart can take several seconds on Windows; lift Bun's 10 s idle limit for these requests.
+    (bunServer as any)?.timeout?.(req, 60);
+    const action = /^(start|stop|restart|share|unshare)$/.test(route) ? route : null;
+    if (action && (req.method !== "POST" || req.headers.get("x-harness") !== "1")) return json({ error: "POST from the dashboard only" }, 403);
+    if (!who(req).canEdit) return json({ error: "owner only" }, 403);
+    const body: any = action ? await req.json().catch(() => ({})) : null;
+    const proj = projectDir(cfg.roots, String((body ? body.dir : url.searchParams.get("dir")) ?? ""));
+    if (!proj || (route !== "" && route !== "log" && !action)) return json({ error: "not found" }, 404);
+    const file = join(proj, "servers.json");
+    const hasFile = existsSync(file);
+    const { servers, errors } = parseServers(hasFile ? readFileSync(file, "utf8") : null);
+    // Entries that still run but left servers.json (renamed, removed, or the file broke) stay visible and stoppable.
+    const lost = serverRunner.orphans(proj, servers.map((d) => d.name));
+    if (route === "") {
+      const states = await serverRunner.list(proj, [...servers, ...lost]);
+      return json({ servers: states.map((x, i) => (i >= servers.length ? { ...x, orphan: true } : x)), errors, hasFile });
+    }
+    const name = body ? body.name : url.searchParams.get("name");
+    const def = servers.find((d) => d.name === name) ?? (action === "stop" || action === "unshare" || route === "log" ? lost.find((d) => d.name === name) : undefined);
+    if (!def) return json({ error: "not found" }, 404);
+    if (route === "log") return json({ text: serverRunner.log(proj, def.name) });
+    return json(await serverRunner[action as "start" | "stop" | "restart" | "share" | "unshare"](proj, def));
+  }
+  if (url.pathname === "/api/runs") {
+    const out = [], label = names(), busy = await busyDirs();
+    for (const p of projects()) {
+      for (const id of runIds(p.dir)) {
+        const st = readJson(join(p.dir, ".harness", "runs", id, "state.json"));
+        if (!st) continue;
+        const current = Object.entries(st.tasks ?? {}).filter(([, r]: any) => r.state === "running").map(([k]) => k);
+        out.push({ project: p.name, dir: p.dir, label: label[p.name] ?? p.name, id, request: st.request, created: st.created, finished: st.finished ?? null, outcome: st.outcome ?? null, stopped: stoppedAt(p.dir, join(p.dir, ".harness", "runs", id), st, busy), current, ...summary(st) });
+      }
+    }
+    out.sort((a, b) => String(b.created).localeCompare(String(a.created)));
+    return json(out);
+  }
+  if (url.pathname === "/api/run") {
+    const f = findRun(url.searchParams.get("project"), url.searchParams.get("id"));
+    if (!f) return json({ error: "no such run" }, 404);
+    const st = readJson(join(f.runDir, "state.json"));
+    const all = await sessions(f.p.dir);
+    const stopped = stoppedAt(f.p.dir, f.runDir, st, new Set(all.filter(isBusy).length ? [normPath(f.p.dir)] : []));
+    const images = readdirSync(f.runDir).filter((n) => /\.(png|jpe?g)$/i.test(n));
+    const rs = runSessions(all, st);
+    const raw = new Map(all.map((x) => [x.id, x]));
+    const per = await Promise.all(rs.map((x) => sessionSteps(raw.get(x.id))));
+    const taskSteps: Record<string, Step[]> = {};
+    rs.forEach((x, i) => { (taskSteps[x.task] ??= []).push(...per[i].steps); Object.assign(x, { stats: agg(per[i].steps), live: per[i].live }); });
+    let taskStats = Object.fromEntries(Object.entries(taskSteps).map(([k, v]) => [k, agg(v)]));
+    const feed = rs.map((x, i) => ({ x, i })).filter(({ x }) => x.active).map(({ x, i }) => ({
+      session: x.id, task: x.task, phase: x.phase, live: per[i].live,
+      steps: per[i].steps.slice(-12).reverse().map(({ at, end, out, genMs, ctx, tools, text, thinkTail, ttft }) => ({ at, end, out, genMs, ctx, tools, text, thinkTail, ttft })),
+    }));
+    // Continuous runs: one worker session serves several tasks, so titles no longer say which task a step was for.
+    // The turn lines do: per-task stats come from each session's steps inside that task's turns.
+    let v2: any = null;
+    const typed = st?.mode === "continuous" || st?.worker === "continuous" ? typedEvents(join(f.runDir, "events.jsonl")) : [];
+    if (typed.some((e) => e.type === "turn")) {
+      const closedAt = st?.finished ? Date.parse(st.finished) : stopped;
+      const turns = v2Turns(typed, Number.isFinite(closedAt as number) ? closedAt : null);
+      const ids = [...new Set(turns.map((t) => t.session))];
+      const bySess = new Map<string, Step[]>();
+      await Promise.all(ids.map(async (id) => { const s = raw.get(id); if (s) bySess.set(id, (await sessionSteps(s)).steps); }));
+      const now = Date.now(), rows: Record<string, Step[]> = {};
+      for (const t of turns) {
+        const from = t.start - 2000, to = (t.end ?? now) + 2000;
+        (rows[turnRow(t)] ??= []).push(...(bySess.get(t.session) ?? []).filter((x) => x.end >= from && x.at <= to));
+      }
+      taskStats = Object.fromEntries(Object.entries(rows).map(([k, v]) => [k, agg([...new Set(v)].sort((a, b) => a.at - b.at))]));
+      for (const fd of feed) {   // label the live feed with the turn the session is in now
+        const t = turns.filter((x) => x.session === fd.session).at(-1);
+        if (t) { fd.task = turnRow(t); fd.phase = t.kind; }
+      }
+      v2 = { turns, safety: v2Safety(typed), steps: v2Steps(f.runDir), tools: v2Tools(typed), workerTasks: v2WorkerTasks(f.runDir) };
+    }
+    return json({ project: f.p.name, label: names()[f.p.name] ?? f.p.name, id: url.searchParams.get("id"), state: st, stopped, events: events(join(f.runDir, "events.jsonl")), sessions: rs, sessionsAvailable: all.length > 0, images, taskStats, runStats: agg(per.flatMap((p) => p.steps)), feed,
+      // Every step of the run's sessions, for the run charts: context and speeds, by session and agent role.
+      chart: rs.flatMap((x, i) => per[i].steps.map((y) => ({ at: y.at, s: i, role: String(x.agent || x.phase || "").replace(/-v\d+$/, ""), ctx: y.ctx, ...stepSpeeds(y) }))).sort((a, b) => a.at - b.at),
+      nCtx: props?.nCtx ?? null, ...(v2 ? { v2 } : {}), now: Date.now() });
+  }
+  if (url.pathname === "/api/cloud") return json({ ...(await cloudSpend()), now: Date.now() });
+  if (url.pathname === "/api/stats") {
+    const range = Math.min(HISTORY_MS, Math.max(300_000, Number(url.searchParams.get("range") ?? 3600) * 1000 || 3600_000));
+    const now = Date.now(), from = now - range;
+    const everything = await sessions();
+    const recent = everything.filter((x) => (x.time?.updated ?? 0) >= from || isBusy(x));
+    const all = (await Promise.all(recent.map(sessionSteps))).flatMap((p) => p.steps);
+    const working = everything.filter((x) => isBusy(x)).length;
+    const sysFresh = lastSys && now - lastSys.t < 20_000;
+    const services = [
+      { name: "Model server", up: modelUp, detail: props?.alias ? `${modelTags([props.alias.split("/").pop()!])[0].label}, ${props.slots ?? "?"} slot, ${kfmt(props.nCtx)} context` : "", since: lastSys?.llamaUp ? now - lastSys.llamaUp * 1000 : null },
+      { name: "OpenCode", up: ocUp, detail: `${working} session${working === 1 ? "" : "s"} working` },
+      { name: "System sampler", up: !!sysFresh, detail: sysFresh ? "every 5 s" : "no recent sample" },
+      { name: "Dashboard", up: true, detail: "", since: startedAt },
+    ];
+    return json({ range, hour: agg(all, from, now), server: serverSpeeds(from), slots: slotsNow(), modelUp, ocUp, sys: lastSys, vramTotal: cfg.vramTotal, props, services, sessionsSeen: recent.length, now,
+      strata: server.current()?.kind === "strata" ? strataMemory() : null, cloud: await cloudSpend(), cloudEst: await cloudEstimate() });
+  }
+  if (url.pathname === "/api/session/prompts") {
+    // What the session was asked: every user message, oldest first, and the agent's own instructions.
+    const id = url.searchParams.get("id") ?? "";
+    const x = (await sessions()).find((y) => y.id === id);
+    if (!x) return json({ error: "no such session" }, 404);
+    const r = await fetch(`${cfg.opencode}/api/session/${id}/message?order=asc&limit=200`, { headers: { Authorization: authHeader() }, signal: AbortSignal.timeout(8000) });
+    const msgs: any[] = r.ok ? ((await r.json()) as any).data ?? [] : [];
+    const prompts = msgs.filter((m) => m.type === "user").slice(0, 30).map((m) => {
+      const text = String(m.text ?? (Array.isArray(m.content) ? m.content.filter((p: any) => p.type === "text").map((p: any) => p.text).join("\n") : ""));
+      return { at: m.time?.created ?? 0, chars: text.length, text: text.length > 80_000 ? text.slice(0, 80_000) + "\n... (cut at 80,000 characters)" : text };
+    });
+    if (!agentCache || Date.now() - agentCache.at > 60_000) {
+      try {
+        const a = await fetch(`${cfg.opencode}/api/agent?directory=${encodeURIComponent(x.location?.directory ?? "")}`, { headers: { Authorization: authHeader() }, signal: AbortSignal.timeout(5000) });
+        agentCache = { at: Date.now(), list: a.ok ? ((await a.json()) as any).data ?? [] : [] };
+      } catch { agentCache = { at: Date.now(), list: [] }; }
+    }
+    const agent = agentCache.list.find((a: any) => a.id === x.agent);
+    return json({ id, agent: x.agent ?? "", system: agent?.system ?? "", prompts });
+  }
+  if (url.pathname === "/api/session") {
+    // One OpenCode session: stats, what it is doing now, and its recent steps (thinking and tool output included).
+    const id = url.searchParams.get("id") ?? "";
+    const x = (await sessions()).find((y) => y.id === id);
+    if (!x) return json({ error: "no such session" }, 404);
+    const sp = await sessionSteps(x);
+    return json({
+      id: x.id, title: x.title ?? "", agent: x.agent ?? "", dir: x.location?.directory ?? x.directory ?? "",
+      created: x.time?.created ?? 0, updated: x.time?.updated ?? 0, busy: isBusy(x), harness: /^harness:/.test(x.title ?? ""),
+      live: sp.live, stats: agg(sp.steps), models: modelTags(sp.models), cloud: sp.cloud,
+      steps: sp.steps.slice(-20).reverse().map(({ at, end, out, genMs, ctx, tools, text, thinkTail, ttft }) => ({ at, end, out, genMs, ctx, tools, text, thinkTail, ttft })),
+      // Every step, compact, for the charts: timing, size and how much of the output was thinking.
+      chart: sp.steps.map((x) => ({ at: x.at, end: x.end, genEnd: x.at + x.ttft + x.genMs, ttft: x.ttft, genMs: x.genMs, out: x.out, ctx: x.ctx, ...stepSpeeds(x), think: x.thinkChars + x.otherChars ? x.thinkChars / (x.thinkChars + x.otherChars) : 0 })),
+      nCtx: props?.nCtx ?? 65536, now: Date.now(),
+    });
+  }
+  if (url.pathname === "/api/project-totals") {
+    // Model working time per folder, every session ever (the project cards' total). busyMs: time inside steps.
+    const nd = (p: string) => String(p || "").toLowerCase().replace(/\//g, "\\").replace(/\\+$/, "");
+    const byDir: Record<string, { busyMs: number; sessions: number; counted: number; generated: number; cloud: number }> = {};
+    for (const x of await allSessions()) {
+      const d = (byDir[nd(x.location?.directory ?? x.directory ?? "")] ??= { busyMs: 0, sessions: 0, counted: 0, generated: 0, cloud: 0 });
+      d.sessions++;
+      const m = sumOf(x);
+      if (m) { d.counted++; d.busyMs += m.stats.busyMs; d.generated += m.stats.generated; d.cloud += m.cloud; }
+    }
+    return json({ now: Date.now(), counting: sumQueue.size, byDir });
+  }
+  if (url.pathname === "/api/sessions") {
+    // Every OpenCode session, any folder, active within the range or working now: harness runs and plain sessions alike.
+    const hours = Math.min(24 * 7, Math.max(1, Number(url.searchParams.get("hours") ?? 24) || 24));
+    const now = Date.now(), from = now - hours * 3600_000;
+    // dir: one folder only (a run's or a folder's detail view: not limited by the project list's time filter)
+    const nd = (p: string) => String(p || "").toLowerCase().replace(/\//g, "\\").replace(/\\+$/, "");
+    const dirQ = url.searchParams.get("dir");
+    // The range picks the folders (active in it or working now); a folder it picks carries all its sessions of the last
+    // 7 days, so a run's card still lists its planner after the hour has passed (operator 2026-12-09).
+    const dirOf = (x: any) => nd(x.location?.directory ?? x.directory ?? "");
+    const allQ = !!dirQ && url.searchParams.get("all") === "1";   // a project page: every session in the folder and below, all time
+    const inDir = (x: any) => !dirQ || dirOf(x) === nd(dirQ) || (allQ && dirOf(x).startsWith(nd(dirQ) + "\\"));
+    const week = (allQ ? await allSessions() : await sessions()).filter((x) => inDir(x) && (allQ || (x.time?.updated ?? 0) >= now - 7 * 86400_000 || isBusy(x)));
+    const picked = new Set(week.filter((x) => (x.time?.updated ?? 0) >= from || isBusy(x)).map(dirOf));
+    const all = week.filter((x) => allQ || picked.has(dirOf(x)))
+      .sort((a, b) => (Number(isBusy(b)) - Number(isBusy(a))) || (b.time?.updated ?? 0) - (a.time?.updated ?? 0));
+    // Step stats need each session's messages (cached per session until it changes); the newest 80 get them.
+    const per = await Promise.all(all.map((x, i) => i < 80 ? sessionSteps(x) : Promise.resolve(null)));
+    const list = all.map((x, i) => ({
+      id: x.id, title: x.title ?? "", agent: x.agent ?? "", dir: x.location?.directory ?? x.directory ?? "",
+      created: x.time?.created ?? 0, updated: x.time?.updated ?? 0, busy: isBusy(x),
+      harness: /^harness:/.test(x.title ?? ""), live: per[i]?.live ?? null,
+      stats: per[i] ? agg(per[i]!.steps) : allQ ? sumOf(x)?.stats ?? null : null,
+      models: per[i] ? modelTags(per[i]!.models) : allQ && sumOf(x) ? modelTags(sumOf(x)!.models) : [],
+      cloud: per[i]?.cloud ?? (allQ && sumOf(x)?.cloud ? { cost: sumOf(x)!.cloud } : null),
+    }));
+    const groups: Record<string, any> = {};
+    for (const x of list) (groups[x.dir] ??= { dir: x.dir, sessions: [], working: 0, updated: 0, hasRuns: existsSync(join(x.dir, ".harness", "runs")) }).sessions.push(x);
+    for (const g of Object.values(groups)) { g.working = g.sessions.filter((x: any) => x.busy).length; g.updated = Math.max(...g.sessions.map((x: any) => x.updated)); }
+    const out = Object.values(groups).sort((a: any, b: any) => (b.working - a.working) || b.updated - a.updated);
+    return json({ hours, now, ocUp, working: list.filter((x) => x.busy).length, total: list.length, counting: allQ ? sumQueue.size : 0, groups: out });
+  }
+  if (url.pathname === "/api/history") {
+    const range = Math.min(HISTORY_MS, Math.max(300_000, Number(url.searchParams.get("range") ?? 3600) * 1000 || 3600_000));
+    return json(historyBuckets(range));
+  }
+  if (url.pathname === "/api/image") {
+    const f = findRun(url.searchParams.get("project"), url.searchParams.get("id"));
+    const name = url.searchParams.get("name") ?? "";
+    if (!f || !/^[\w.-]+\.(png|jpe?g)$/i.test(name) || !existsSync(join(f.runDir, name))) return new Response("not found", { status: 404 });
+    return new Response(Bun.file(join(f.runDir, name)));
+  }
+  return new Response("not found", { status: 404 });
+}
+
 Bun.serve({
   hostname: "127.0.0.1",
   port: cfg.port,
-  async fetch(req, bunServer) {   // not `server`: that name is the model-server resolver, used by /api/stats
-    const url = new URL(req.url);
-    if (url.pathname === "/" || url.pathname === "/index.html") {
-      return new Response(Bun.file(join(here, "index.html")), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
-    }
-    // PWA files: manifest, service worker (must be served from the root to control the whole page) and icons. Icons are
-    // no-cache and linked with ?v=N: with max-age a day and fixed names, a reinstall kept the old icon (2026-12-06).
-    const STATIC: Record<string, string> = { "/manifest.webmanifest": "application/manifest+json", "/sw.js": "text/javascript", "/mascot.js": "text/javascript",
-      // highlight.js 11.13.0 (BSD-3-Clause) for the Files tab's code colouring, loaded on the first file view.
-      "/vendor/hljs/highlight.min.js": "text/javascript", "/vendor/hljs/powershell.min.js": "text/javascript" };
-    if (STATIC[url.pathname]) return new Response(Bun.file(join(here, url.pathname.slice(1))), { headers: { "content-type": STATIC[url.pathname], "cache-control": "no-cache" } });
-    if (url.pathname === "/favicon.ico") return new Response(Bun.file(join(here, "icons", "icon-192.png")), { headers: { "content-type": "image/png", "cache-control": "no-cache" } });
-    const icon = url.pathname.match(/^\/icons\/([\w-]+\.(png|svg))$/);
-    if (icon && existsSync(join(here, "icons", icon[1]))) return new Response(Bun.file(join(here, "icons", icon[1])), { headers: { "content-type": icon[2] === "svg" ? "image/svg+xml" : "image/png", "cache-control": "no-cache" } });
-    if (url.pathname === "/api/rename") {
-      // POST only, with a custom header: a cross-site page cannot send that header without a CORS preflight,
-      // which this server never answers, so only the dashboard itself can rename.
-      if (req.method !== "POST" || req.headers.get("x-harness") !== "1") return json({ error: "POST from the dashboard only" }, 403);
-      let body: any;
-      try { body = await req.json(); } catch { return json({ error: "bad body" }, 400); }
-      const err = rename(String(body?.project ?? ""), String(body?.name ?? ""));
-      return err ? json({ error: err }, 400) : json({ ok: true });
-    }
-    if (url.pathname === "/api/names") return json(names());
-    if (url.pathname === "/api/projects/new") {
-      // A new empty project folder under the first root, with its display name (plan 2026-12-12-new-project-button).
-      // Same guard as the queue: the dashboard's own header, and the owner or this PC.
-      if (req.method !== "POST" || req.headers.get("x-harness") !== "1") return json({ error: "POST from the dashboard only" }, 403);
-      const w = who(req);
-      if (!w.canEdit) return json({ error: `only the PC's owner can create projects (you are ${w.login || "unknown"})` }, 403);
-      let body: any;
-      try { body = await req.json(); } catch { return json({ error: "bad body" }, 400); }
-      // "Initialize empty Git repository" is on unless the form says no (plan 2026-12-14-new-project-git).
-      const r = createProject(cfg.roots[0], String(body?.folder ?? ""), String(body?.name ?? ""), namesFile, { git: body?.git !== false });
-      return "error" in r ? json(r, 400) : json({ ok: true, ...r, path: r.path.replace(/\//g, "\\") });
-    }
-    if (url.pathname === "/api/agents") {
-      // The agent registry (keyless by design: opencode.json holds the keys, this file never does).
-      const f = join(here, "..", "opencode", "agents.json");
-      if (!existsSync(f)) return json({ error: "agents.json missing" }, 404);
-      return new Response(Bun.file(f), { headers: { "content-type": "application/json", "cache-control": "no-cache" } });
-    }
-    if (url.pathname === "/sshlink.js") {
-      // The SSH button's rules (plan 2026-12-17-plodder-ssh-button), one pure file the page imports as an ES module.
-      return new Response(transpileTs(readFileSync(join(here, "sshlink.ts"), "utf8")), { headers: { "content-type": "text/javascript", "cache-control": "no-cache" } });
-    }
-    if (url.pathname === "/chainlogic.js") {
-      // The chain rules are one pure TypeScript file shared with the orchestrator; the page imports it as an ES module.
-      const f = join(here, "..", "orchestrator", "src", "chainlogic.ts");
-      if (!existsSync(f)) return new Response("not found", { status: 404 });
-      return new Response(transpileTs(readFileSync(f, "utf8")), { headers: { "content-type": "text/javascript", "cache-control": "no-cache" } });
-    }
-    if (url.pathname === "/api/chain-cost") {
-      const t = (queueView?.tasks ?? []).find((x: any) => x.id === url.searchParams.get("id"));
-      if (!t) return json({ error: "no such task" }, 404);
-      return json(await costOfTask(t));
-    }
-    if (url.pathname === "/api/push/key") return json({ publicKey: pushData().keys.publicKey, devices: pushData().subs.length });
-    if (url.pathname.startsWith("/api/push/")) {
-      // Notifications (plan 2026-12-14-plodder-notifications): same guard as the queue.
-      if (req.method !== "POST" || req.headers.get("x-harness") !== "1") return json({ error: "POST from the dashboard only" }, 403);
-      const w = who(req);
-      if (!w.canEdit) return json({ error: `only the PC's owner can turn on notifications (you are ${w.login || "unknown"})` }, 403);
-      let body: any;
-      try { body = await req.json(); } catch { return json({ error: "bad body" }, 400); }
-      const d = pushData(), action = url.pathname.slice("/api/push/".length);
-      if (action === "subscribe") {
-        if (!validSub(body?.subscription)) return json({ error: "not a push subscription" }, 400);
-        const sub: PushSub = { endpoint: body.subscription.endpoint, keys: { p256dh: body.subscription.keys.p256dh, auth: body.subscription.keys.auth } };
-        d.subs = [...d.subs.filter((x) => x.endpoint !== sub.endpoint), sub].slice(-20);
-        savePush(d);
-        return json({ ok: true, devices: d.subs.length });
-      }
-      if (action === "unsubscribe") { d.subs = d.subs.filter((x) => x.endpoint !== String(body?.endpoint ?? "")); savePush(d); return json({ ok: true, devices: d.subs.length }); }
-      if (action === "test") {
-        const sub = d.subs.find((x) => x.endpoint === String(body?.endpoint ?? ""));
-        if (!sub) return json({ error: "this device has no notifications turned on" }, 404);
-        const r = await sendPush(sub, { title: "Plodder", body: "Notifications work on this device.", tag: "test" }, d.keys);
-        if (r.gone) { d.subs = d.subs.filter((x) => x !== sub); savePush(d); }
-        return r.ok ? json({ ok: true }) : json({ error: `the push service refused it (${r.status || "no answer"})` }, 502);
-      }
-      return json({ error: "unknown action" }, 404);
-    }
-    if (url.pathname === "/api/whoami") {
-      // sshUser: the Windows user for the SSH button, given to the owner only (plan 2026-12-17-plodder-ssh-button).
-      const w = who(req);
-      return json({ ...w, owner: owner ? owner.replace(/^(.).*(@.*)$/, "$1...$2") : "", sshUser: sshUserFor(w.canEdit, userInfo().username) });
-    }
-    if (url.pathname === "/api/queue") return json({ ...queue.view(), canEdit: who(req).canEdit, now: Date.now() });
-    if (url.pathname === "/api/queue/plan" || url.pathname === "/api/queue/log" || url.pathname === "/api/queue/outputs" || url.pathname === "/api/queue/chain" || url.pathname === "/api/queue/output" || url.pathname === "/api/queue/job") {
-      const r = await queueCall(`${url.pathname.slice("/api/queue".length)}${url.search}`);
-      return json(r.data, r.status);
-    }
-    if (url.pathname.startsWith("/api/queue/")) {
-      // Changes: POST with the dashboard's own header (a cross-site page cannot send it without a CORS preflight,
-      // which this server never answers) and from the owner's Tailscale login or this PC.
-      if (req.method !== "POST" || req.headers.get("x-harness") !== "1") return json({ error: "POST from the dashboard only" }, 403);
-      const w = who(req);
-      if (!w.canEdit) return json({ error: `only the PC's owner can change the queue (you are ${w.login || "unknown"})` }, 403);
-      let body: any;
-      try { body = await req.json(); } catch { return json({ error: "bad body" }, 400); }
-      const action = url.pathname.slice("/api/queue/".length);
-      if (!["add", "edit", "cancel", "answer", "approve", "pause", "retry", "message"].includes(action)) return json({ error: "unknown action" }, 404);
-      const r = await queueCall(`/${action}`, action === "add" ? { task: body, by: w.login } : action === "edit" ? { id: body?.id, task: body?.task, by: w.login } : body);
-      await pollQueue();
-      return json(r.data, r.status);
-    }
-    if (url.pathname === "/api/now") {
-      // The top bar and the phone's Now page: what is working this second, the model slot, and the queue.
-      const all = await sessions();
-      const busy = all.filter(isBusy).sort((a, b) => (b.time?.busy ?? 0) - (a.time?.busy ?? 0)).slice(0, 6);
-      const per = await Promise.all(busy.map(sessionSteps));
-      const working = busy.map((x, i) => ({ id: x.id, title: x.title ?? "", agent: x.agent ?? "", dir: x.location?.directory ?? x.directory ?? "",
-        created: x.time?.created ?? 0, doing: per[i].live?.doing ?? "working", since: per[i].live?.since ?? null, steps: per[i].steps.length, harness: /^harness:/.test(x.title ?? "") }));
-      return json({ modelUp, ocUp, slot: slotsNow()[0] ?? null, nCtx: props?.nCtx ?? 65536, model: props?.alias ? props.alias.split("/").pop() : "", working, queue: { ...queue.view(), canEdit: who(req).canEdit }, now: Date.now() });
-    }
-    if (url.pathname === "/api/folders") {
-      // Project folders a task can be added to: the direct children of each root.
-      return json(projectFolders().map((d) => d.replace(/\//g, "\\")).sort((a, b) => a.localeCompare(b)));
-    }
-    if (url.pathname.startsWith("/api/files/")) {
-      // The Files tab (plan 2026-12-16-plodder-files-tab): read-only and owner-only, a project below the roots, hidden
-      // paths refused. ref is the working tree only for now; a commit id comes later with the same answers.
-      if (!who(req).canEdit) return json({ error: "owner only" }, 403);
-      const ref = parseRef(url.searchParams.get("ref"));
-      if (!ref) return json({ error: "only the working tree for now" }, 400);
-      const proj = projectDir(cfg.roots, url.searchParams.get("dir") ?? ""), rel = url.searchParams.get("path") ?? "";
-      const route = url.pathname.slice("/api/files/".length);
-      if (proj && route === "list") { const r = listDir(proj, rel); if (r) return json(r); }
-      if (proj && route === "read") { const r = readText(proj, rel); if (r) return json(r); }
-      // The screenshot gallery (plan 2026-12-19-screenshot-gallery-and-tool): pictures saved since `since` (ms).
-      if (proj && route === "recent") return json(recentImages(proj, Number(url.searchParams.get("since")) || 0));
-      // A small copy for the gallery's grid and strip (plan 2026-12-19-screenshot-gallery-and-tool), kept in memory by
-      // file and time; anything it cannot shrink is served as it is.
-      if (proj && route === "thumb") {
-        const r = rawImage(proj, rel);
-        if (r) {
-          const w = Math.min(640, Math.max(64, Number(url.searchParams.get("w")) || 320)), st = statSync(r.file), k = `${r.file}|${st.mtimeMs}|${w}`;
-          let t = thumbCache.get(k);
-          if (!t && r.type === "image/png" && st.size < 40_000_000) { t = thumbPng(readFileSync(r.file), w) ?? undefined; if (t) { thumbCache.set(k, t); if (thumbCache.size > 400) thumbCache.delete(thumbCache.keys().next().value!); } }
-          const headers = { "cache-control": "private, max-age=86400", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'" };
-          return t ? new Response(t, { headers: { ...headers, "content-type": "image/png" } }) : new Response(Bun.file(r.file), { headers: { ...headers, "content-type": r.type } });
-        }
-      }
-      if (proj && route === "raw") {
-        const r = rawImage(proj, rel);
-        if (r) return new Response(Bun.file(r.file), { headers: { "content-type": r.type, "cache-control": "no-cache", "x-content-type-options": "nosniff",
-          "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'" } });
-      }
-      return json({ error: "not found" }, 404);
-    }
-    if (url.pathname === "/api/servers" || url.pathname.startsWith("/api/servers/")) {
-      // Project servers (plan 2026-12-16-plodder-servers): owner-only; the list is re-read from the project's servers.json
-      // on every request, so the project decides what can run.
-      const route = url.pathname.slice("/api/servers".length).replace(/^\//, "");
-      // A Restart can take several seconds on Windows; lift Bun's 10 s idle limit for these requests.
-      (bunServer as any)?.timeout?.(req, 60);
-      const action = /^(start|stop|restart|share|unshare)$/.test(route) ? route : null;
-      if (action && (req.method !== "POST" || req.headers.get("x-harness") !== "1")) return json({ error: "POST from the dashboard only" }, 403);
-      if (!who(req).canEdit) return json({ error: "owner only" }, 403);
-      const body: any = action ? await req.json().catch(() => ({})) : null;
-      const proj = projectDir(cfg.roots, String((body ? body.dir : url.searchParams.get("dir")) ?? ""));
-      if (!proj || (route !== "" && route !== "log" && !action)) return json({ error: "not found" }, 404);
-      const file = join(proj, "servers.json");
-      const hasFile = existsSync(file);
-      const { servers, errors } = parseServers(hasFile ? readFileSync(file, "utf8") : null);
-      // Entries that still run but left servers.json (renamed, removed, or the file broke) stay visible and stoppable.
-      const lost = serverRunner.orphans(proj, servers.map((d) => d.name));
-      if (route === "") {
-        const states = await serverRunner.list(proj, [...servers, ...lost]);
-        return json({ servers: states.map((x, i) => (i >= servers.length ? { ...x, orphan: true } : x)), errors, hasFile });
-      }
-      const name = body ? body.name : url.searchParams.get("name");
-      const def = servers.find((d) => d.name === name) ?? (action === "stop" || action === "unshare" || route === "log" ? lost.find((d) => d.name === name) : undefined);
-      if (!def) return json({ error: "not found" }, 404);
-      if (route === "log") return json({ text: serverRunner.log(proj, def.name) });
-      return json(await serverRunner[action as "start" | "stop" | "restart" | "share" | "unshare"](proj, def));
-    }
-    if (url.pathname === "/api/runs") {
-      const out = [], label = names(), busy = await busyDirs();
-      for (const p of projects()) {
-        for (const id of runIds(p.dir)) {
-          const st = readJson(join(p.dir, ".harness", "runs", id, "state.json"));
-          if (!st) continue;
-          const current = Object.entries(st.tasks ?? {}).filter(([, r]: any) => r.state === "running").map(([k]) => k);
-          out.push({ project: p.name, dir: p.dir, label: label[p.name] ?? p.name, id, request: st.request, created: st.created, finished: st.finished ?? null, outcome: st.outcome ?? null, stopped: stoppedAt(p.dir, join(p.dir, ".harness", "runs", id), st, busy), current, ...summary(st) });
-        }
-      }
-      out.sort((a, b) => String(b.created).localeCompare(String(a.created)));
-      return json(out);
-    }
-    if (url.pathname === "/api/run") {
-      const f = findRun(url.searchParams.get("project"), url.searchParams.get("id"));
-      if (!f) return json({ error: "no such run" }, 404);
-      const st = readJson(join(f.runDir, "state.json"));
-      const all = await sessions(f.p.dir);
-      const stopped = stoppedAt(f.p.dir, f.runDir, st, new Set(all.filter(isBusy).length ? [normPath(f.p.dir)] : []));
-      const images = readdirSync(f.runDir).filter((n) => /\.(png|jpe?g)$/i.test(n));
-      const rs = runSessions(all, st);
-      const raw = new Map(all.map((x) => [x.id, x]));
-      const per = await Promise.all(rs.map((x) => sessionSteps(raw.get(x.id))));
-      const taskSteps: Record<string, Step[]> = {};
-      rs.forEach((x, i) => { (taskSteps[x.task] ??= []).push(...per[i].steps); Object.assign(x, { stats: agg(per[i].steps), live: per[i].live }); });
-      let taskStats = Object.fromEntries(Object.entries(taskSteps).map(([k, v]) => [k, agg(v)]));
-      const feed = rs.map((x, i) => ({ x, i })).filter(({ x }) => x.active).map(({ x, i }) => ({
-        session: x.id, task: x.task, phase: x.phase, live: per[i].live,
-        steps: per[i].steps.slice(-12).reverse().map(({ at, end, out, genMs, ctx, tools, text, thinkTail, ttft }) => ({ at, end, out, genMs, ctx, tools, text, thinkTail, ttft })),
-      }));
-      // Continuous runs: one worker session serves several tasks, so titles no longer say which task a step was for.
-      // The turn lines do: per-task stats come from each session's steps inside that task's turns.
-      let v2: any = null;
-      const typed = st?.mode === "continuous" || st?.worker === "continuous" ? typedEvents(join(f.runDir, "events.jsonl")) : [];
-      if (typed.some((e) => e.type === "turn")) {
-        const closedAt = st?.finished ? Date.parse(st.finished) : stopped;
-        const turns = v2Turns(typed, Number.isFinite(closedAt as number) ? closedAt : null);
-        const ids = [...new Set(turns.map((t) => t.session))];
-        const bySess = new Map<string, Step[]>();
-        await Promise.all(ids.map(async (id) => { const s = raw.get(id); if (s) bySess.set(id, (await sessionSteps(s)).steps); }));
-        const now = Date.now(), rows: Record<string, Step[]> = {};
-        for (const t of turns) {
-          const from = t.start - 2000, to = (t.end ?? now) + 2000;
-          (rows[turnRow(t)] ??= []).push(...(bySess.get(t.session) ?? []).filter((x) => x.end >= from && x.at <= to));
-        }
-        taskStats = Object.fromEntries(Object.entries(rows).map(([k, v]) => [k, agg([...new Set(v)].sort((a, b) => a.at - b.at))]));
-        for (const fd of feed) {   // label the live feed with the turn the session is in now
-          const t = turns.filter((x) => x.session === fd.session).at(-1);
-          if (t) { fd.task = turnRow(t); fd.phase = t.kind; }
-        }
-        v2 = { turns, safety: v2Safety(typed), steps: v2Steps(f.runDir), tools: v2Tools(typed), workerTasks: v2WorkerTasks(f.runDir) };
-      }
-      return json({ project: f.p.name, label: names()[f.p.name] ?? f.p.name, id: url.searchParams.get("id"), state: st, stopped, events: events(join(f.runDir, "events.jsonl")), sessions: rs, sessionsAvailable: all.length > 0, images, taskStats, runStats: agg(per.flatMap((p) => p.steps)), feed,
-        // Every step of the run's sessions, for the run charts: context and speeds, by session and agent role.
-        chart: rs.flatMap((x, i) => per[i].steps.map((y) => ({ at: y.at, s: i, role: String(x.agent || x.phase || "").replace(/-v\d+$/, ""), ctx: y.ctx, ...stepSpeeds(y) }))).sort((a, b) => a.at - b.at),
-        nCtx: props?.nCtx ?? null, ...(v2 ? { v2 } : {}), now: Date.now() });
-    }
-    if (url.pathname === "/api/cloud") return json({ ...(await cloudSpend()), now: Date.now() });
-    if (url.pathname === "/api/stats") {
-      const range = Math.min(HISTORY_MS, Math.max(300_000, Number(url.searchParams.get("range") ?? 3600) * 1000 || 3600_000));
-      const now = Date.now(), from = now - range;
-      const everything = await sessions();
-      const recent = everything.filter((x) => (x.time?.updated ?? 0) >= from || isBusy(x));
-      const all = (await Promise.all(recent.map(sessionSteps))).flatMap((p) => p.steps);
-      const working = everything.filter((x) => isBusy(x)).length;
-      const sysFresh = lastSys && now - lastSys.t < 20_000;
-      const services = [
-        { name: "Model server", up: modelUp, detail: props?.alias ? `${modelTags([props.alias.split("/").pop()!])[0].label}, ${props.slots ?? "?"} slot, ${kfmt(props.nCtx)} context` : "", since: lastSys?.llamaUp ? now - lastSys.llamaUp * 1000 : null },
-        { name: "OpenCode", up: ocUp, detail: `${working} session${working === 1 ? "" : "s"} working` },
-        { name: "System sampler", up: !!sysFresh, detail: sysFresh ? "every 5 s" : "no recent sample" },
-        { name: "Dashboard", up: true, detail: "", since: startedAt },
-      ];
-      return json({ range, hour: agg(all, from, now), server: serverSpeeds(from), slots: slotsNow(), modelUp, ocUp, sys: lastSys, vramTotal: cfg.vramTotal, props, services, sessionsSeen: recent.length, now,
-        strata: server.current()?.kind === "strata" ? strataMemory() : null, cloud: await cloudSpend(), cloudEst: await cloudEstimate() });
-    }
-    if (url.pathname === "/api/session/prompts") {
-      // What the session was asked: every user message, oldest first, and the agent's own instructions.
-      const id = url.searchParams.get("id") ?? "";
-      const x = (await sessions()).find((y) => y.id === id);
-      if (!x) return json({ error: "no such session" }, 404);
-      const r = await fetch(`${cfg.opencode}/api/session/${id}/message?order=asc&limit=200`, { headers: { Authorization: authHeader() }, signal: AbortSignal.timeout(8000) });
-      const msgs: any[] = r.ok ? ((await r.json()) as any).data ?? [] : [];
-      const prompts = msgs.filter((m) => m.type === "user").slice(0, 30).map((m) => {
-        const text = String(m.text ?? (Array.isArray(m.content) ? m.content.filter((p: any) => p.type === "text").map((p: any) => p.text).join("\n") : ""));
-        return { at: m.time?.created ?? 0, chars: text.length, text: text.length > 80_000 ? text.slice(0, 80_000) + "\n... (cut at 80,000 characters)" : text };
-      });
-      if (!agentCache || Date.now() - agentCache.at > 60_000) {
-        try {
-          const a = await fetch(`${cfg.opencode}/api/agent?directory=${encodeURIComponent(x.location?.directory ?? "")}`, { headers: { Authorization: authHeader() }, signal: AbortSignal.timeout(5000) });
-          agentCache = { at: Date.now(), list: a.ok ? ((await a.json()) as any).data ?? [] : [] };
-        } catch { agentCache = { at: Date.now(), list: [] }; }
-      }
-      const agent = agentCache.list.find((a: any) => a.id === x.agent);
-      return json({ id, agent: x.agent ?? "", system: agent?.system ?? "", prompts });
-    }
-    if (url.pathname === "/api/session") {
-      // One OpenCode session: stats, what it is doing now, and its recent steps (thinking and tool output included).
-      const id = url.searchParams.get("id") ?? "";
-      const x = (await sessions()).find((y) => y.id === id);
-      if (!x) return json({ error: "no such session" }, 404);
-      const sp = await sessionSteps(x);
-      return json({
-        id: x.id, title: x.title ?? "", agent: x.agent ?? "", dir: x.location?.directory ?? x.directory ?? "",
-        created: x.time?.created ?? 0, updated: x.time?.updated ?? 0, busy: isBusy(x), harness: /^harness:/.test(x.title ?? ""),
-        live: sp.live, stats: agg(sp.steps), models: modelTags(sp.models), cloud: sp.cloud,
-        steps: sp.steps.slice(-20).reverse().map(({ at, end, out, genMs, ctx, tools, text, thinkTail, ttft }) => ({ at, end, out, genMs, ctx, tools, text, thinkTail, ttft })),
-        // Every step, compact, for the charts: timing, size and how much of the output was thinking.
-        chart: sp.steps.map((x) => ({ at: x.at, end: x.end, genEnd: x.at + x.ttft + x.genMs, ttft: x.ttft, genMs: x.genMs, out: x.out, ctx: x.ctx, ...stepSpeeds(x), think: x.thinkChars + x.otherChars ? x.thinkChars / (x.thinkChars + x.otherChars) : 0 })),
-        nCtx: props?.nCtx ?? 65536, now: Date.now(),
-      });
-    }
-    if (url.pathname === "/api/project-totals") {
-      // Model working time per folder, every session ever (the project cards' total). busyMs: time inside steps.
-      const nd = (p: string) => String(p || "").toLowerCase().replace(/\//g, "\\").replace(/\\+$/, "");
-      const byDir: Record<string, { busyMs: number; sessions: number; counted: number; generated: number; cloud: number }> = {};
-      for (const x of await allSessions()) {
-        const d = (byDir[nd(x.location?.directory ?? x.directory ?? "")] ??= { busyMs: 0, sessions: 0, counted: 0, generated: 0, cloud: 0 });
-        d.sessions++;
-        const m = sumOf(x);
-        if (m) { d.counted++; d.busyMs += m.stats.busyMs; d.generated += m.stats.generated; d.cloud += m.cloud; }
-      }
-      return json({ now: Date.now(), counting: sumQueue.size, byDir });
-    }
-    if (url.pathname === "/api/sessions") {
-      // Every OpenCode session, any folder, active within the range or working now: harness runs and plain sessions alike.
-      const hours = Math.min(24 * 7, Math.max(1, Number(url.searchParams.get("hours") ?? 24) || 24));
-      const now = Date.now(), from = now - hours * 3600_000;
-      // dir: one folder only (a run's or a folder's detail view: not limited by the project list's time filter)
-      const nd = (p: string) => String(p || "").toLowerCase().replace(/\//g, "\\").replace(/\\+$/, "");
-      const dirQ = url.searchParams.get("dir");
-      // The range picks the folders (active in it or working now); a folder it picks carries all its sessions of the last
-      // 7 days, so a run's card still lists its planner after the hour has passed (operator 2026-12-09).
-      const dirOf = (x: any) => nd(x.location?.directory ?? x.directory ?? "");
-      const allQ = !!dirQ && url.searchParams.get("all") === "1";   // a project page: every session in the folder and below, all time
-      const inDir = (x: any) => !dirQ || dirOf(x) === nd(dirQ) || (allQ && dirOf(x).startsWith(nd(dirQ) + "\\"));
-      const week = (allQ ? await allSessions() : await sessions()).filter((x) => inDir(x) && (allQ || (x.time?.updated ?? 0) >= now - 7 * 86400_000 || isBusy(x)));
-      const picked = new Set(week.filter((x) => (x.time?.updated ?? 0) >= from || isBusy(x)).map(dirOf));
-      const all = week.filter((x) => allQ || picked.has(dirOf(x)))
-        .sort((a, b) => (Number(isBusy(b)) - Number(isBusy(a))) || (b.time?.updated ?? 0) - (a.time?.updated ?? 0));
-      // Step stats need each session's messages (cached per session until it changes); the newest 80 get them.
-      const per = await Promise.all(all.map((x, i) => i < 80 ? sessionSteps(x) : Promise.resolve(null)));
-      const list = all.map((x, i) => ({
-        id: x.id, title: x.title ?? "", agent: x.agent ?? "", dir: x.location?.directory ?? x.directory ?? "",
-        created: x.time?.created ?? 0, updated: x.time?.updated ?? 0, busy: isBusy(x),
-        harness: /^harness:/.test(x.title ?? ""), live: per[i]?.live ?? null,
-        stats: per[i] ? agg(per[i]!.steps) : allQ ? sumOf(x)?.stats ?? null : null,
-        models: per[i] ? modelTags(per[i]!.models) : allQ && sumOf(x) ? modelTags(sumOf(x)!.models) : [],
-        cloud: per[i]?.cloud ?? (allQ && sumOf(x)?.cloud ? { cost: sumOf(x)!.cloud } : null),
-      }));
-      const groups: Record<string, any> = {};
-      for (const x of list) (groups[x.dir] ??= { dir: x.dir, sessions: [], working: 0, updated: 0, hasRuns: existsSync(join(x.dir, ".harness", "runs")) }).sessions.push(x);
-      for (const g of Object.values(groups)) { g.working = g.sessions.filter((x: any) => x.busy).length; g.updated = Math.max(...g.sessions.map((x: any) => x.updated)); }
-      const out = Object.values(groups).sort((a: any, b: any) => (b.working - a.working) || b.updated - a.updated);
-      return json({ hours, now, ocUp, working: list.filter((x) => x.busy).length, total: list.length, counting: allQ ? sumQueue.size : 0, groups: out });
-    }
-    if (url.pathname === "/api/history") {
-      const range = Math.min(HISTORY_MS, Math.max(300_000, Number(url.searchParams.get("range") ?? 3600) * 1000 || 3600_000));
-      return json(historyBuckets(range));
-    }
-    if (url.pathname === "/api/image") {
-      const f = findRun(url.searchParams.get("project"), url.searchParams.get("id"));
-      const name = url.searchParams.get("name") ?? "";
-      if (!f || !/^[\w.-]+\.(png|jpe?g)$/i.test(name) || !existsSync(join(f.runDir, name))) return new Response("not found", { status: 404 });
-      return new Response(Bun.file(join(f.runDir, name)));
-    }
-    return new Response("not found", { status: 404 });
-  },
+  async fetch(req, bunServer) { return compress(req, await handle(req, bunServer)); },
 });
 
 // ---- notifications (plan 2026-12-14-plodder-notifications) ----
