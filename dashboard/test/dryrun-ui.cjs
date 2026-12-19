@@ -126,6 +126,12 @@ function startEnv() {
     const png1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
     const t2 = await addChain('ui2', 'feature', 'Add a reset button. dry:judge-opus=2',
       'Planner (DeepSeek (cloud)) > Approval > Coder (Local) > Judge (Opus (cloud)) > Coder (Local)', async () => {
+        // Feature runs straight through with the Planner on Opus (plan 2026-12-19-presets-and-commit-step); this
+        // chain checks questions and approval, so it adds an Approval and puts the Planner on DeepSeek.
+        expect('feature preset', await chips(), 'Planner (Opus (cloud)) > Coder (Local) > Judge (Opus (cloud)) > Coder (Local)');
+        await p.click('#at-plus'); await p.click('#at-menu [data-sadd="approval"]'); await p.waitForTimeout(300);
+        await drag(4, 1);
+        await p.selectOption('#at-chain [data-smodel="0"]', 'deepseek'); await p.waitForTimeout(300);
         await p.setInputFiles('#at-files', { name: '1-target-world-style.png', mimeType: 'image/png', buffer: png1 }); await p.waitForTimeout(500);
       });
     expect('image keeps its file name', (t2?.images ?? []).map((f) => path.basename(f)).join(','), '1-target-world-style.png');
@@ -141,17 +147,19 @@ function startEnv() {
     expect('visual review: queued as 3 review + Coder rounds', (t7?.chain ?? []).map((s) => s.agent).join(','), 'coder,visual-review,coder,visual-review,coder,visual-review,coder');
 
     // Config 5: Feature (auto), + Quick Review, two drags, Planner on the local model.
-    const t5 = await addChain('ui5', 'feature-auto', 'Add dark mode. dry:quick-review-local=0 dry:judge-opus=1',
+    const t5 = await addChain('ui5', 'feature', 'Add dark mode. dry:quick-review-local=0 dry:judge-opus=1',
       'Planner (Local) > Coder (Local) > Quick Review (Local) > Coder (Local) > Judge (Opus (cloud)) > Coder (Local)', async () => {
         await p.click('#at-plus'); await p.click('#at-menu [data-sadd="quick-review"]'); await p.waitForTimeout(300);
-        expect('ui5 after + Quick Review', await chips(), 'Planner (DeepSeek (cloud)) > Coder (Local) > Judge (Opus (cloud)) > Coder (Local) > Quick Review (Local) > Coder (Local)');
+        expect('ui5 after + Quick Review', await chips(), 'Planner (Opus (cloud)) > Coder (Local) > Judge (Opus (cloud)) > Coder (Local) > Quick Review (Local) > Coder (Local)');
         await drag(4, 2);   // Quick Review before the Judge
         await drag(5, 3);   // its Coder before the Judge too
         await p.selectOption('#at-chain [data-smodel="0"]', 'local'); await p.waitForTimeout(300);
       });
     // Config 6: Judge (Opus by default), + Judge, drag, remove a Coder, second Judge on DeepSeek.
-    const t6 = await addChain('ui6', 'judge', 'Check the scoring. dry:judge-opus=1 dry:judge-deepseek=1',
+    const t6 = await addChain('ui6', 'custom', 'Check the scoring. dry:judge-opus=1 dry:judge-deepseek=1',
       'Judge (Opus (cloud)) > Judge (DeepSeek (cloud)) > Coder (Local)', async () => {
+        expect('custom preset starts empty', await chips(), '');
+        await p.click('#at-plus'); await p.click('#at-menu [data-sadd="judge"]'); await p.waitForTimeout(300);
         await p.click('#at-plus'); await p.click('#at-menu [data-sadd="judge"]'); await p.waitForTimeout(300);
         expect('ui6 after + Judge', await chips(), 'Judge (Opus (cloud)) > Coder (Local) > Judge (Opus (cloud)) > Coder (Local)');
         await drag(2, 1);
@@ -301,13 +309,27 @@ function startEnv() {
       expect('model card: one row per shown model', (await mp.locator('.nowpage .mrow b').allInnerTexts()).join(','), 'Dry Q5,Dry Q6');
       expect('model card: the live coder is marked', String((await mp.locator('.nowpage .mrow', { hasText: 'Dry Q6' }).innerText()).includes('live coder')), 'true');
       expect('model card: restart and stop are offered', String(await mp.locator('.nowpage [data-stack="restart"], .nowpage [data-stack="stop"]').count()), '2');
-      const posts = [];
-      mp.on('response', async (r) => { if (r.url().endsWith('/api/queue/stack')) posts.push(`${r.status()} ${await r.text().catch(() => '')}`); });
+      // Operator 2026-12-19: the running live coder offers no Start; the actions sit apart (no accidental taps).
+      expect('model card: no Start on the running live coder', String(await mp.locator('.nowpage .mrow', { hasText: 'Dry Q6' }).locator('[data-stack]').count()), '0');
+      const bx = async (s) => mp.locator(s).boundingBox();
+      const make = await bx('.nowpage .mrow [data-stack="start"]'), rs = await bx('.nowpage [data-stack="restart"]'), sp = await bx('.nowpage [data-stack="stop"]');
+      expect('model card: actions at least 24 px below the model buttons', String(rs.y - (make.y + make.height) >= 24), 'true');
+      expect('model card: Restart and Stop at least 24 px apart', String(sp.x - (rs.x + rs.width) >= 24 || sp.y - (rs.y + rs.height) >= 24), 'true');
+      expect('model card: Stop marked as dangerous', String(await mp.locator('.nowpage [data-stack="stop"]').evaluate((b) => b.classList.contains('danger'))), 'true');
+      await mp.locator('.nowpage [data-stack="restart"]').click(); await mp.waitForTimeout(300);
+      expect('model card: Restart asks in a modal', String(await mp.locator('#ask').evaluate((d) => d.open && d.matches(':modal'))), 'true');
+      await mp.locator('#ask-no').click(); await mp.waitForTimeout(300);
       await mp.locator('.nowpage .mrow', { hasText: 'Dry Q5' }).locator('[data-stack="start"]').click(); await mp.waitForTimeout(300);
       expect('model card: asks before switching', String((await mp.locator('#ask').innerText()).includes('Dry Q5')), 'true');
-      await mp.locator('#ask-yes').click();
-      const ran = await waitUntil('model card: the job ran', async () => /Starting Dry Q5/.test((await (await fetch(`${DASH}/api/queue`)).json()).status ?? ''), 20_000);
-      if (!ran) console.log(`  stack posts: ${posts.join(' | ')}; queue status: ${(await (await fetch(`${DASH}/api/queue`)).json()).status}`);
+      // The dry run's model job ends at once, so the queue's "Starting" status may already be gone: check the answer's
+      // status and the job the queue wrote (Playwright's response.text() hung here on a POST nobody read).
+      const answer = mp.waitForResponse((r) => r.url().endsWith('/api/queue/stack'), { timeout: 20_000 });
+      await mp.locator('#ask-yes').click({ timeout: 10_000 });
+      const res = await answer.catch(() => null);
+      expect('model card: the queue took the start', res ? String(res.status()) : 'no answer', '200');
+      const jobsDir = path.join(env.tmp, 'harness', 'queue', 'jobs');
+      const jobArgs = fs.readdirSync(jobsDir).filter((f) => /^stack-start-.*\.args\.json$/.test(f)).map((f) => fs.readFileSync(path.join(jobsDir, f), 'utf8'));
+      expect('model card: a start job for Dry Q5', jobArgs.join(' '), '{"stack":"start","model":"dry-q5"}');
       await mp.close();
     }
 
@@ -383,7 +405,28 @@ function startEnv() {
     expect('old queued judge-fix: no retry or stop', String(await card('oldjudge').locator('[data-retry], [data-stop]').count()), '0');
     await shot('old-kinds-history', p.locator('.qpage'));
     await p.locator('[data-addtask]').first().click(); await p.waitForTimeout(800);
-    expect('form: only chain templates', (await p.locator('#at-tpl option').evaluateAll((os) => os.map((o) => o.value))).join(','), 'feature,feature-auto,change,bugfix,judge,judge-fix,investigate,quick');
+    expect('form: the four presets', (await p.locator('#at-tpl option').evaluateAll((os) => os.map((o) => o.value))).join(','), 'change,feature,visual-change,custom');
+    expect('form: the field is called Presets', (await p.locator('label[for="at-tpl"]').innerText()).trim(), 'Presets');
+    expect('form: Small change first and chosen', await p.locator('#at-tpl').inputValue(), 'change');
+    // The presets (plan 2026-12-19-presets-and-commit-step): what each fills in, auto Coders included.
+    // Operator 2026-12-19: Small change, Feature, Visual change, Custom; everything else goes.
+    for (const [k, want] of [['change', 'Coder (Local)'],
+      ['feature', 'Planner (Opus (cloud)) > Coder (Local) > Judge (Opus (cloud)) > Coder (Local)'],
+      ['visual-change', 'Planner (Opus (cloud)) > Coder (Local) > Visual Review (2 rounds) > Judge (Opus (cloud)) > Coder (Local)'],
+      ['custom', '']]) {
+      await p.selectOption('#at-tpl', k); await p.waitForTimeout(300);
+      if (await p.locator('#ask').evaluate((d) => d.open)) { await p.locator('#ask-yes').click(); await p.waitForTimeout(300); }
+      expect(`preset ${k}`, await chips(), want);
+    }
+    // A Commit step from the + menu, in no preset: nothing is added after it. A Planner added there starts on Opus.
+    await p.selectOption('#at-tpl', 'change'); await p.waitForTimeout(300);
+    await p.click('#at-plus'); await p.click('#at-menu [data-sadd="commit"]'); await p.waitForTimeout(300);
+    expect('commit step: added on its own', await chips(), 'Coder (Local) > Commit (Local)');
+    await p.click('#at-plus'); await p.click('#at-menu [data-sadd="planner"]'); await p.waitForTimeout(300);
+    expect('planner from the menu starts on Opus', await chips(), 'Coder (Local) > Commit (Local) > Planner (Opus (cloud))');
+    await p.keyboard.press('Escape'); await p.waitForTimeout(300);
+    if (await p.locator('#addtask').evaluate((d) => d.open)) { await p.keyboard.press('Escape'); await p.waitForTimeout(300); }
+    await p.locator('[data-addtask]').first().click(); await p.waitForTimeout(800);
     expect('form: no old-kind group or plan row', String(await p.locator('#at-tpl optgroup, #at-planrow').count()), '0');
     // Operator 2026-12-16: "Continues from" starts clean when the chain opens with a Planner, otherwise the newest
     // output; once the operator picks (or clears) it, changing the steps leaves it alone.
@@ -394,7 +437,7 @@ function startEnv() {
       const tpl = async (k) => { await p.selectOption('#at-tpl', k); await p.waitForTimeout(400); };
       await tpl('feature'); const f1 = await from();
       await tpl('change'); const c1 = await from();
-      await tpl('feature-auto'); const f2 = await from();
+      await tpl('visual-change'); const f2 = await from();
       await p.selectOption('#at-from', outs2[0].id); await p.waitForTimeout(300);
       await tpl('feature'); const f3 = await from();
       await p.click('#at-fromx'); await p.waitForTimeout(300);

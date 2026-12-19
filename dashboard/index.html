@@ -615,10 +615,11 @@
   .nowcard.rest { border-color: var(--line); background: var(--card); cursor: default; }
   .nc-title { font-family: var(--f-display); font-size: 22px; font-weight: 700; letter-spacing: -.01em; margin: 8px 0; }
   .mcard { margin-top: 12px; }
-  .mrow { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); min-height: 40px; }
+  .mrow { display: flex; align-items: center; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line); min-height: 48px; }
   .mrow:first-of-type { border-top: 0; }
   .mrow b { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .mcard .mact { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  .mcard .mact { display: flex; justify-content: space-between; gap: 32px; flex-wrap: wrap; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+  .btn2.danger { color: var(--fail); border-color: color-mix(in srgb, var(--fail) 45%, transparent); }
   .nc-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 14px; }
   .nc-stats .sv { font-size: 15px; margin: 4px 0 0; white-space: normal; }
   .nowpage .isec { display: flex; align-items: center; margin-top: 22px; }
@@ -666,7 +667,7 @@
   <div id="at-dirrow"><label class="flabel" for="at-dir">Project</label><select id="at-dir" name="dir"></select></div>
   <label class="flabel" for="at-text" id="at-textlabel">What should happen?</label>
   <textarea id="at-text" name="text" rows="5" placeholder="Describe the bug as you see it, or the change you want."></textarea>
-  <label class="flabel" for="at-tpl">Steps</label>
+  <label class="flabel" for="at-tpl">Presets</label>
   <select id="at-tpl" name="tpl" aria-describedby="at-kdesc"></select>
   <div class="kdesc" id="at-kdesc" aria-live="polite"></div>
   <div class="chain" id="at-chain" aria-label="Steps, in order. Drag a step to move it."></div>
@@ -2214,8 +2215,11 @@ function modelCardHtml(d) {
   const ms = stackd?.models ?? [];
   if (!ms.length) return "";
   const qv = d?.queue ?? {}, edit = !!(qv.canEdit && stackd?.canEdit), busy = qv.stackAction || qv.loading;
-  const rows = ms.map((m) => `<div class="mrow"><b title="${esc(m.name)}">${esc(m.name)}</b>${m.live ? pill("s-active", "live coder") : ""}${edit && !busy ? `<button class="btn2 small" data-stack="start" data-model="${esc(m.id)}" data-name="${esc(m.name)}">${m.live ? "Start" : "Make live coder"}</button>` : ""}</div>`).join("");
-  const act = edit && !busy ? `<div class="mact"><button class="btn2 small" data-stack="restart">Restart model</button><button class="btn2 small" data-stack="stop">Stop stack</button></div>` : "";
+  // The live coder offers Start only when it is not running (stopped from here, or not answering): operator 2026-12-19.
+  const down = qv.loaded === "stopped" || d?.modelUp === false;
+  const btn = (m) => !edit || busy || (m.live && !down) ? "" : `<button class="btn2 small" data-stack="start" data-model="${esc(m.id)}" data-name="${esc(m.name)}">${m.live ? "Start" : "Make live coder"}</button>`;
+  const rows = ms.map((m) => `<div class="mrow"><b title="${esc(m.name)}">${esc(m.name)}</b>${m.live ? pill("s-active", down ? "live coder, stopped" : "live coder") : ""}${btn(m)}</div>`).join("");
+  const act = edit && !busy && !down ? `<div class="mact"><button class="btn2 small" data-stack="restart">Restart model</button><button class="btn2 small danger" data-stack="stop">Stop stack</button></div>` : "";
   const st = busy ? `<div class="small muted" style="margin-top:8px">${esc(qv.status ?? "")}</div>` : d?.modelUp === false ? `<div class="small muted" style="margin-top:8px">Model not answering</div>` : "";
   return `<div class="isec">Model</div><div class="card mcard">${rows}${act}${st}</div>`;
 }
@@ -2592,15 +2596,14 @@ function nowHtml() {
 // A template fills the row of steps; the operator drags, removes and adds them. The rules (a Coder after a Judge or
 // Quick Review, the warnings, when the Planner asks) are the orchestrator's own chainlogic.ts, served as /chainlogic.js.
 const stp = (agent, model = "local") => agent === "approval" ? { agent } : { agent, model };
+// Presets (operator 2026-12-19: Small change, Feature, Visual change, Custom; the Planner on Opus). Plan
+// 2026-12-19-presets-and-commit-step. Anything else is built from Custom with the + menu.
+const VR2 = { agent: "visual-review", model: "opus", rounds: 2 };
 const TEMPLATES = [
-  ["feature", "Feature", [stp("planner", "deepseek"), stp("approval"), stp("coder"), stp("judge", "opus")], "The Planner asks its questions and writes a plan, you approve it, the Coder builds it, then a Judge checks the work and the Coder fixes what it finds."],
-  ["feature-auto", "Feature (auto)", [stp("planner", "deepseek"), stp("coder"), stp("judge", "opus")], "Feature with no stops: the Planner takes its own recommended answers and every step runs straight through."],
   ["change", "Small change", [stp("coder")], "The Coder makes the change directly."],
-  ["bugfix", "Bug fix", [stp("coder")], "The Coder finds the cause and makes the smallest fix, with a failing test first."],
-  ["judge", "Judge", [stp("judge", "opus")], "Opus reads the code for critical and major bugs (cloud, paid), then the Coder fixes what it finds and your findings. Pick the local model on the chip for a free, slower Judge that can play the product in a browser."],
-  ["judge-fix", "Judge & Fix", [stp("judge", "deepseek")], "DeepSeek reads the code for critical and major bugs (a few cents), then the Coder fixes them and your findings."],
-  ["investigate", "Investigate & Fix", [stp("investigate")], "Investigate reads the code for the bugs you report (on the PC's own model: free, and it can reproduce them and run tests): scope, likely causes, the smallest fix and how to test it. Then the Coder fixes them from its report."],
-  ["quick", "Quick review", [stp("quick-review")], "Quick Review checks the plan was met and runs the tests and the build, then the Coder fixes what it finds."],
+  ["feature", "Feature", [stp("planner", "opus"), stp("coder"), stp("judge", "opus")], "The Planner writes a plan on its own recommended answers, the Coder builds it, then a Judge checks the work and the Coder fixes what it finds. Add an Approval after the Planner to answer its questions and approve the plan first."],
+  ["visual-change", "Visual change", [stp("planner", "opus"), stp("coder"), VR2, stp("judge", "opus")], "Feature for something you look at: after the build, two Visual Review rounds compare screenshots with your reference images and the Coder fixes each round, then a Judge checks the code and the Coder fixes what it finds."],
+  ["custom", "Custom", [], "Build your own chain: add steps with +."],
 ];
 const tplName = (v) => TEMPLATES.find(([k]) => k === v)?.[1];
 const WARN_TEXT = {
@@ -2850,8 +2853,8 @@ async function submitAddTask(e) {
     if (!b) return;
     // A Judge or Quick Review brings its Coder (the operator can remove it); added at the end, so nothing follows it yet.
     const k = b.dataset.sadd;
-    // A new Judge starts on Opus (operator 2026-12-15); other agents on their first model.
-    const ns = stp(k, k === "judge" ? "opus" : Object.keys(regAgent(k)?.models ?? {})[0] ?? "local");
+    // A new Judge or Planner starts on Opus (operator 2026-12-15, 2026-12-19); other agents on their first model.
+    const ns = stp(k, k === "judge" || k === "planner" ? "opus" : Object.keys(regAgent(k)?.models ?? {})[0] ?? "local");
     if (k === "visual-review") ns.rounds = 2;   // its Coder is built into each round
     atSteps.push(...rules().withAutoCoders([ns]));
     $("#at-menu").hidden = true;

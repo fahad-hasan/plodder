@@ -118,6 +118,14 @@ describe("queue: chain tasks", () => {
     expect(q.add({ dir: proj, text: "Build it.", kind: "chain", steps: [] }, "me")).toBe("a chain needs at least one step");
   });
 
+  test("a Commit step is accepted, on the local model only, and gets no Coder after it (plan 2026-12-19-presets-and-commit-step)", () => {
+    const q = queue();
+    const t = q.add({ dir: proj, text: "Commit the mountains work.", kind: "chain", steps: [{ agent: "coder", model: "local" }, { agent: "commit", model: "local" }], autoCoders: true }, "me") as Task;
+    expect(typeof t).toBe("object");
+    expect(t.chain).toEqual([{ agent: "coder", model: "local" }, { agent: "commit", model: "local" }]);
+    expect(q.add({ dir: proj, text: "x", kind: "chain", steps: [{ agent: "commit", model: "opus" }] }, "me")).toBe("step 1: Commit has no opus model");
+  });
+
   test("add snapshots exactly the steps submitted; auto Coders only when asked", () => {
     const q = queue();
     const steps: Step[] = [{ agent: "planner", model: "deepseek" }, { agent: "approval" }, { agent: "judge", model: "deepseek" }];

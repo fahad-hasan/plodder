@@ -56,6 +56,7 @@
       "tools": ["read", "glob", "grep", "list", "shell", "harness_report"],
       "models": { "local": {} }
     },
+    {"key": "commit", "label": "Commit", "description": "Commits the project's work with git: stages it (no secrets or build output), writes the message from the request and the previous step, never pushes (no edits)", "prompt": "agents/commit.md", "steps": 30, "tools": ["shell", "read", "glob", "grep", "list"], "models": {"local": {}}},
     {
       "key": "visual-review", "label": "Visual Review",
       "description": "Compares screenshots of the product with the reference images and reports the biggest visible differences (read-only); a Coder fixes them each round",
