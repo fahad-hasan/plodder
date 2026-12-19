@@ -1,0 +1,55 @@
+{
+  "_notes": [
+    "Models for start_llm_remote.ps1 and the LLM tray icon. Edit and save; the tray rereads this file every time you open its menu.",
+    "id: short name used with -Model and in logs. name: what the tray menu shows.",
+    "repo + variant: passed to `unsloth studio run --model <repo>:<variant>`. The repo is also the model id the API serves and that OpenCode uses.",
+    "contextLength: tokens. Also written to opencode.json so OpenCode compacts before overflowing.",
+    "extraArgs: passed straight through to llama-server, last value wins (for example KV cache type, -ngl).",
+    "Only one model fits in 16 GB VRAM, so starting a different model stops the running one first.",
+    "speculativeType: passed as `--speculative-type` (auto|mtp|ngram|off ...). Leave it off unless you have tested it."
+  ],
+  "defaultModel": "qwen4-35b-a3b",
+  "unslothPort": 8888,
+  "opencodePort": 4096,
+  "tailscaleServe": true,
+  "models": [
+    {
+      "id": "qwen4-35b-a3b",
+      "name": "Qwen4 35B-A3B MoE (UD-IQ4_NL, 64k)",
+      "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+      "variant": "UD-IQ4_NL",
+      "contextLength": 65536,
+      "outputLimit": 32768,
+      "parallel": 1,
+      "speculativeType": "mtp",
+      "extraArgs": [
+        "--no-mmproj",
+        "--disable-tools",
+        "--spec-draft-n-max",
+        "2",
+        "--temperature",
+        "1.0",
+        "--top-p",
+        "0.95",
+        "--top-k",
+        "20",
+        "--min-p",
+        "0",
+        "--presence-penalty",
+        "0",
+        "--reasoning-effort",
+        "high",
+        "--reasoning-budget",
+        "16384",
+        "--reasoning-budget-message",
+        "Time to stop thinking. Give the final answer or make the tool call now."
+      ],
+      "_notes": "tuned: mirrors the main llm-stack.json entry qwen4-35b-a3b (per-model sampling + thinking budget).",
+      "path": "D:\\LLM Models\\models\\Qwen4-35B-A3B-GGUF\\UD-IQ4_NL\\Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf"
+    }
+  ],
+  "unslothEnv": {
+    "PAL_DISABLE_SDMA": "0",
+    "AMD_SERIALIZE_COPY": "0"
+  }
+}
