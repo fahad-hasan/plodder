@@ -146,9 +146,9 @@ The first run after a model starts is slower. The Q6's long prompts depend on RA
 experts from the RAM Windows reports free at start, and programs' working sets grow the longer the PC stays up. So
 every model start first empties them (`stack\trim.ps1`, through the task `PlodderTrim`; the stack log shows
 `RAM: working sets emptied, available X -> Y GB`). Without it, after a week of uptime, the Q6 read 24k prompts at
-800-900. If the log says `RAM: trim skipped`, run `stack\install.ps1` again. `-Suite full` also runs the quality suite and takes much longer. Its grader uses macOS's `sandbox-exec`, so on the PC
-every answer scores 0: run the quality suite from the Mac through a tunnel to port 8890 (`bench/bench.py quality`
-with `BENCH_BASE`).
+800-900. If the log says `RAM: trim skipped`, run `stack\install.ps1` again. `-Suite full` also runs the quality suite (11 tasks x 4, about 26 minutes on the IQ3) and takes much longer. It runs
+the model's answers against hidden tests: on the PC as plain Python, as every queue job already runs the model's code
+there (on a Mac inside `sandbox-exec`). Its tests: `py -3 -B bench\test\test_grade.py`.
 
 ## How changes arrive
 

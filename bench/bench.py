@@ -15,6 +15,7 @@ import json
 import os
 import random
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -60,7 +61,7 @@ def load_done(fname):
     done = set()
     p = os.path.join(RESULTS, fname)
     if os.path.exists(p):
-        for line in open(p):
+        for line in open(p, encoding="utf-8"):
             try:
                 done.add(json.loads(line)["key"])
             except Exception:
@@ -69,7 +70,7 @@ def load_done(fname):
 
 
 def append(fname, rec):
-    with open(os.path.join(RESULTS, fname), "a") as f:
+    with open(os.path.join(RESULTS, fname), "a", encoding="utf-8") as f:
         f.write(json.dumps(rec) + "\n")
 
 
@@ -89,10 +90,10 @@ def chat(model, messages, max_tokens, extra=None):
 # Filler text for the prompt tests, cut to a fixed length so the prompt size does not move when
 # tasks.py grows (it tripled on 12-05 and pushed "pp24k" to 67k tokens, past a 64k context).
 # ~3 characters per token: PP8K_CHARS ~8k tokens, PP24K_CHARS ~24k tokens.
-_SRC = open(os.path.join(HERE, "tasks.py")).read()
+_SRC = open(os.path.join(HERE, "tasks.py"), encoding="utf-8").read()
 PP8K_CHARS, PP24K_CHARS = 24000, 72000
 FILLER = (_SRC * (PP24K_CHARS // len(_SRC) + 1))[:PP24K_CHARS]
-EDIT_SRC = open(os.path.join(HERE, "reference", "solutions.py")).read()
+EDIT_SRC = open(os.path.join(HERE, "reference", "solutions.py"), encoding="utf-8").read()
 
 
 def speed(label, reps):
@@ -152,17 +153,27 @@ def extract_code(text):
 def grade(task_id, code):
     d = tempfile.mkdtemp(prefix="bench-")
     d = os.path.realpath(d)
-    with open(os.path.join(d, "solution.py"), "w") as f:
+    with open(os.path.join(d, "solution.py"), "w", encoding="utf-8") as f:
         f.write(code)
-    prof = os.path.join(d, "sandbox.sb")
-    with open(prof, "w") as f:
-        f.write(SANDBOX.format(d=d))
-    cmd = ["sandbox-exec", "-f", prof, sys.executable, "-I", "-B", os.path.join(HERE, "grade_runner.py"), HERE, d, task_id]
+    cmd = [sys.executable, "-I", "-B", os.path.join(HERE, "grade_runner.py"), HERE, d, task_id]
+    if shutil.which("sandbox-exec"):   # the Mac; the PC has none and runs it as is (plan 2026-12-20-bench-grader-windows)
+        prof = os.path.join(d, "sandbox.sb")
+        with open(prof, "w", encoding="utf-8") as f:
+            f.write(SANDBOX.format(d=d))
+        cmd = ["sandbox-exec", "-f", prof] + cmd
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=180, cwd=d)
+        p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180, cwd=d)
         return json.loads(p.stdout.strip().splitlines()[-1])
     except Exception as e:
         return {"passed": 0, "total": None, "errors": [f"grader: {type(e).__name__}: {e}"[:300]]}
+
+
+def save_reasoning(key, reasoning, content):
+    os.makedirs(os.path.join(RESULTS, "reasoning"), exist_ok=True)
+    p = os.path.join(RESULTS, "reasoning", key.replace("|", "_") + ".txt")
+    with open(p, "w", encoding="utf-8") as f:
+        f.write(reasoning + "\n\n===== ANSWER =====\n\n" + content)
+    return p
 
 
 def quality(label, samples, only):
@@ -190,9 +201,7 @@ def quality(label, samples, only):
                            tg_tps=(r.get("timings") or {}).get("predicted_per_second"))
                 if t["id"][0] in "hw":
                     # Keep hard-task reasoning so a cap hit can be told apart: a loop or long, real work.
-                    os.makedirs(os.path.join(RESULTS, "reasoning"), exist_ok=True)
-                    with open(os.path.join(RESULTS, "reasoning", key.replace("|", "_") + ".txt"), "w") as f:
-                        f.write(reasoning + "\n\n===== ANSWER =====\n\n" + content)
+                    save_reasoning(key, reasoning, content)
                     sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", reasoning) if len(s.strip()) > 30]
                     rec["dup_sentence_frac"] = round(1 - len(set(sents)) / len(sents), 3) if sents else 0.0
                     rec["budget_hit"] = "Time to stop thinking" in reasoning
@@ -211,7 +220,7 @@ def quality(label, samples, only):
 # ------------------------------------------------------------------ report
 def report():
     import collections
-    sp = [json.loads(l) for l in open(os.path.join(RESULTS, "speed.jsonl"))] if os.path.exists(os.path.join(RESULTS, "speed.jsonl")) else []
+    sp = [json.loads(l) for l in open(os.path.join(RESULTS, "speed.jsonl"), encoding="utf-8")] if os.path.exists(os.path.join(RESULTS, "speed.jsonl")) else []
     agg = collections.defaultdict(lambda: collections.defaultdict(list))
     for r in sp:
         v = r.get("pp_tps") or r.get("tg_tps")
@@ -227,7 +236,7 @@ def report():
         errs = sum(len(v) for k, v in d.items() if k.endswith("_errors"))
         print(f"  {lab:40s} " + "  ".join(cells) + (f"  errors={errs}" if errs else ""))
     qp = os.path.join(RESULTS, "quality.jsonl")
-    q = [json.loads(l) for l in open(qp)] if os.path.exists(qp) else []
+    q = [json.loads(l) for l in open(qp, encoding="utf-8")] if os.path.exists(qp) else []
     by = collections.defaultdict(list)
     for r in q:
         by[r["label"]].append(r)
