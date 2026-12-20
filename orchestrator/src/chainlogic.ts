@@ -134,6 +134,30 @@ export function checkReport(input: any): { findings: Finding[] } | { problems: s
   return problems.length ? { problems } : { findings };
 }
 
+// ---- harness_take_shots (plan 2026-12-20-visual-review-take-shots): the views a Visual Review asks the harness for ----
+/** A view name in the project's views file (.harness/shots.json): lowercase words joined by hyphens. */
+export const SHOT_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+export const MAX_SHOT_VIEWS = 12;
+export interface ShotView { name: string; show: string }
+
+/** Checks harness_take_shots' input: 1 to 12 views, each a name and in plain words what it shows; or what to fix. */
+export function checkShots(input: any): { views: ShotView[] } | { problems: string[] } {
+  let list = input?.views;
+  if (typeof list === "string") { try { list = JSON.parse(list); } catch { return { problems: ["views is text that is not a JSON list"] }; } }
+  if (!Array.isArray(list) || !list.length) return { problems: ["views must be a list of 1 to 12 views"] };
+  if (list.length > MAX_SHOT_VIEWS) return { problems: [`views: at most ${MAX_SHOT_VIEWS} in one request (got ${list.length})`] };
+  const problems: string[] = [], views: ShotView[] = [];
+  list.forEach((v: any, k: number) => {
+    const name = typeof v?.name === "string" ? v.name.trim() : "";
+    const show = typeof v?.show === "string" ? v.show.trim() : "";
+    if (!SHOT_NAME.test(name)) problems.push(`view ${k + 1}: name must be lowercase words joined by hyphens (got ${JSON.stringify(v?.name ?? null)})`);
+    if (!show) problems.push(`view ${k + 1}: show is empty (say in plain words what is in frame, the camera and the product's state)`);
+    views.push({ name, show });
+  });
+  if (new Set(views.map((v) => v.name)).size < views.length) problems.push("views: each name once");
+  return problems.length ? { problems } : { views };
+}
+
 /** The findings as NOTES lines countFindings reads back (`- [major] title (where): detail`), or `none`. */
 export function reportLines(findings: Finding[]): string {
   if (!findings.length) return "none";

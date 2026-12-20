@@ -48,10 +48,33 @@ const goodProbe = (frames = 2) => async (_url: string, outDir: string): Promise<
   ({ ok: true, errors: [], renderer: "ANGLE (AMD Radeon)", frames: Array.from({ length: frames }, (_, i) => ({ name: `step${i}`, file: `step${i}.png`, mean: 90, spread: 6, change: null })) });
 
 describe("the tool list", () => {
-  test("nine tools with short schemas (prompt cost on every turn: under 1.9k tokens for all)", () => {
-    expect(TOOLS.map((t) => t.name)).toEqual(["verify_plan", "run_checks", "playtest", "try", "checkpoint", "status", "set_tasks", "task_done", "report"]);
+  test("ten tools with short schemas (prompt cost on every turn: under 1.9k tokens for all)", () => {
+    expect(TOOLS.map((t) => t.name)).toEqual(["verify_plan", "run_checks", "playtest", "try", "checkpoint", "status", "set_tasks", "task_done", "report", "take_shots"]);
     expect(JSON.stringify(TOOLS).length / 4).toBeLessThan(1900);
     for (const t of TOOLS) expect(t.description.length).toBeLessThan(t.name === "playtest" ? 1200 : t.name === "try" ? 420 : 220);   // playtest carries the acceptance.json example (C1); try the step format
+  });
+});
+
+// Plan 2026-12-20-visual-review-take-shots: a Visual Review asks for screenshots; checked, not stored.
+describe("take_shots: views a Visual Review needs", () => {
+  test("take_shots checks its views and says to end the turn", async () => {
+    const r = await callTool("take_shots", { views: [{ name: "coast-start", show: "chase view at the start gantry" }] }, ctx());
+    expect(r.ok).toBe(true);
+    expect(r.text).toContain("1 view");
+    expect(r.text.toLowerCase()).toContain("end your turn");
+  });
+  test("bad views are refused with the field named", async () => {
+    const v = (name: string, show?: string) => ({ name, ...(show === undefined ? {} : { show }) });
+    for (const [args, word] of [
+      [{ views: [] }, "views"],
+      [{ views: Array.from({ length: 13 }, (_, k) => v(`v${k}`, "x")) }, "12"],
+      [{ views: [v("Coast Start", "x")] }, "name"],
+      [{ views: [v("coast-start")] }, "show"],
+    ] as [unknown, string][]) {
+      const r = await callTool("take_shots", args, ctx());
+      expect(r.ok).toBe(false);
+      expect(r.text).toContain(word);
+    }
   });
 });
 
@@ -273,7 +296,7 @@ describe("the MCP protocol (hand-written stdio JSON-RPC)", () => {
     expect(await handle({ jsonrpc: "2.0", id: 2, method: "initialize", params: { protocolVersion: "2025-11-25" } }, c)).toMatchObject({ result: { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "harness" } } });
     expect(await handle({ jsonrpc: "2.0", method: "notifications/initialized" }, c)).toBeNull();
     const list: any = await handle({ jsonrpc: "2.0", id: 3, method: "tools/list" }, c);
-    expect(list.result.tools.length).toBe(9);
+    expect(list.result.tools.length).toBe(10);
     expect(await handle({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "nope", arguments: {} } }, c)).toMatchObject({ error: { code: -32602 } });
     expect(await handle({ jsonrpc: "2.0", id: 5, method: "ping" }, c)).toEqual({ jsonrpc: "2.0", id: 5, result: {} });
   });
@@ -286,6 +309,7 @@ describe("the MCP protocol (hand-written stdio JSON-RPC)", () => {
     const calls: [string, any][] = [
       ["verify_plan", { plan: { tasks: [{ id: "t1", goal: "greet" }] } }], ["run_checks", {}], ["playtest", {}], ["checkpoint", { note: "greets" }],
       ["status", {}], ["set_tasks", { tasks: [{ id: "a", goal: "greet" }] }], ["task_done", { id: "a", note: "greets" }], ["report", { findings: [] }],
+      ["take_shots", { views: [{ name: "greet", show: "the greeting" }] }],
     ];
     const msgs = [
       { jsonrpc: "2.0", id: 1, method: "server/discover", params: {} },
@@ -302,7 +326,7 @@ describe("the MCP protocol (hand-written stdio JSON-RPC)", () => {
     const by = new Map(replies.map((r) => [r.id, r]));
     expect(by.get(1).error.code).toBe(-32601);
     expect(by.get(2).result.serverInfo.name).toBe("harness");
-    expect(by.get(3).result.tools.length).toBe(9);
+    expect(by.get(3).result.tools.length).toBe(10);
     calls.forEach(([name], i) => {
       const r = by.get(10 + i);
       expect(r.result.isError).toBe(false);

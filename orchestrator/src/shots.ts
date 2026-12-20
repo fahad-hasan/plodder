@@ -6,9 +6,10 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildForServe, isWebProject, serveStatic } from "./acceptance";
 import { killTree } from "./gate";
+import { SHOT_NAME } from "./chainlogic";
 
 export const VIEWS_FILE = ".harness/shots.json";
-const NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const NAME = SHOT_NAME;
 
 export const VIEWS_EXAMPLE = `{
   "viewport": { "width": 1280, "height": 800 },

@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { parseModelRef } from "../../stack/opencode";
 import { join } from "node:path";
 import { homedir } from "node:os";
-import { checkReport, type Finding } from "./chainlogic";
+import { checkReport, checkShots, type Finding, type ShotView } from "./chainlogic";
 
 export interface Session { id: string }
 // inputTokens sums every step's prompt (each step re-reads the conversation, so it overstates the work);
@@ -23,6 +23,8 @@ export interface Turn {
   tools?: ToolCall[];                          // the turn's tool calls, oldest first
   report?: Finding[];                          // the findings of the turn's last completed harness_report call
                                                // (plan 2026-12-17-review-report-tool)
+  shots?: ShotView[];                          // the views of the turn's last completed harness_take_shots call
+                                               // (plan 2026-12-20-visual-review-take-shots)
 }
 /** One tool call: its name, the file it names (read, edit, write) and when it started (ms). */
 export interface ToolCall { name: string; path?: string; at?: number }
@@ -67,6 +69,13 @@ export function reportOf(parts: any[]): Finding[] | undefined {
   const reps = parts.filter((p) => p?.type === "tool" && /^harness[_.]report$/.test(String(p?.name ?? p?.tool ?? "")) && (p?.state?.status ?? "completed") === "completed")
     .map((p) => checkReport(p?.state?.input ?? p?.input)).filter((r): r is { findings: Finding[] } => "findings" in r);
   return reps.at(-1)?.findings;
+}
+
+/** The views of the last completed harness_take_shots call among one message's parts, if any is valid. */
+export function shotsOf(parts: any[]): ShotView[] | undefined {
+  const reqs = parts.filter((p) => p?.type === "tool" && /^harness[_.]take_shots$/.test(String(p?.name ?? p?.tool ?? "")) && (p?.state?.status ?? "completed") === "completed")
+    .map((p) => checkShots(p?.state?.input ?? p?.input)).filter((r): r is { views: ShotView[] } => "views" in r);
+  return reqs.at(-1)?.views;
 }
 
 export function toolCall(p: any): ToolCall {
@@ -157,7 +166,7 @@ export class OpencodeClient implements Backend {
     let text = "", finish: string | undefined, inT = 0, outT = 0, reasonT = 0, tools = 0, ctx = 0;
     let error: { type: string; message: string } | undefined, first = true, lastContext = 0, compacted = false, endedBare = false;
     const calls: ToolCall[] = [];
-    let report: Finding[] | undefined;
+    let report: Finding[] | undefined, shots: ShotView[] | undefined;
     for (const m of msgs) {
       if (m.type === "user") break;
       if (m.type === "compaction") { compacted = true; continue; }
@@ -171,6 +180,7 @@ export class OpencodeClient implements Backend {
       const parts: any[] = m.content ?? [];
       const mine = parts.filter((p) => p.type === "tool").map(toolCall);
       if (!report) report = reportOf(parts);
+      if (!shots) shots = shotsOf(parts);
       calls.unshift(...mine);              // messages come newest first; parts within one are in order
       if (!text) {
         const t = parts.filter((p) => p.type === "text").map((p) => p.text).join("\n").trim();
@@ -183,7 +193,7 @@ export class OpencodeClient implements Backend {
       reasonT += m.tokens?.reasoning ?? 0;
     }
     return { text, finish: error ? "error" : finish, inputTokens: inT, outputTokens: outT, reasoningTokens: reasonT, toolCalls: tools, contextTokens: ctx,
-      lastContext, compacted, tools: calls, ...(report ? { report } : {}), ...(endedBare ? { endedBare } : {}), ...(error ? { error, overflow: isOverflow(error) } : {}) };
+      lastContext, compacted, tools: calls, ...(report ? { report } : {}), ...(shots ? { shots } : {}), ...(endedBare ? { endedBare } : {}), ...(error ? { error, overflow: isOverflow(error) } : {}) };
   }
 
   async poll(s: Session, ms: number): Promise<boolean> {

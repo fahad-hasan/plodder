@@ -8,7 +8,7 @@
 import { join, resolve } from "node:path";
 import { readdirSync, existsSync } from "node:fs";
 import { extractJson } from "./graph";
-import { checkReport } from "./chainlogic";
+import { checkReport, checkShots } from "./chainlogic";
 import { planCheck } from "./planner";
 import type { Probe } from "./acceptance";
 import {
@@ -59,6 +59,9 @@ export const TOOLS: ToolDef[] = [
     inputSchema: { type: "object", properties: { findings: { type: "array", items: { type: "object", properties: {
       severity: { type: "string", enum: ["critical", "major", "minor"] }, title: { type: "string", description: "What the user hits" },
       where: { type: "string", description: "file:line" }, detail: { type: "string", description: "Why, and what to change" } }, required: ["severity", "title"] } } }, required: ["findings"] } },
+  { name: "take_shots", description: "Visual Review only: ask for screenshots of views you need to compare with the references. A local agent takes them; the pictures come in your next message. End your turn after calling it.",
+    inputSchema: { type: "object", properties: { views: { type: "array", items: { type: "object", properties: {
+      name: { type: "string", description: "lowercase-hyphen name" }, show: { type: "string", description: "What is in frame, camera, state, which reference" } }, required: ["name", "show"] } } }, required: ["views"] } },
 ];
 
 export interface ToolContext { pointerFile: string; session?: string; probe?: Probe; now?: number; signal?: AbortSignal; checksCapMs?: number }
@@ -93,6 +96,13 @@ function nextDir(base: string): string {
 
 async function dispatch(name: string, args: any, ctx: ToolContext): Promise<ToolResult> {
   // A review's findings (plan 2026-12-17-review-report-tool): checked, not stored, no run needed; the chain reads the call from the session.
+  // A Visual Review's screenshot request (plan 2026-12-20-visual-review-take-shots): checked only; the chain reads the
+  // call from the session at the end of the turn and has a local agent take the pictures.
+  if (name === "take_shots") {
+    const r = checkShots(args);
+    if ("problems" in r) return { text: `Not requested; fix these and call take_shots again:\n- ${r.problems.join("\n- ")}`, ok: false, note: r.problems[0].slice(0, 120) };
+    return { text: `${r.views.length} view${r.views.length === 1 ? "" : "s"} requested. End your turn now: the pictures come in your next message.`, ok: true, note: `${r.views.length} view(s)` };
+  }
   if (name === "report") {
     const r = checkReport(args);
     if ("problems" in r) return { text: `Not recorded; fix these and call report again:\n- ${r.problems.join("\n- ")}`, ok: false, note: r.problems[0].slice(0, 120) };

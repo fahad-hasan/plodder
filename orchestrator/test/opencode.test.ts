@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { OpencodeClient, reportOf } from "../src/opencode";
+import { OpencodeClient, reportOf, shotsOf } from "../src/opencode";
 
 // The real lastTurn over a fixture copied from chain mxliwki0opx5 step 2 (plan 2026-12-14-reasoning-only-ending):
 // the newest message is reasoning only, with the model's tool call written inside it, finish "stop".
@@ -105,5 +105,15 @@ describe("reportOf", () => {
     expect(reportOf([part("read", { path: "a" })])).toBeUndefined();
     expect(reportOf([part("harness_report", { findings: [] }, "error")])).toBeUndefined();
     expect(reportOf([part("harness_report", { findings: [{ severity: "high", title: "x" }] })])).toBeUndefined();
+  });
+});
+
+describe("shotsOf (plan 2026-12-20-visual-review-take-shots)", () => {
+  const part = (name: string, input: unknown, status = "completed") => ({ type: "tool", name, state: { status, input } });
+  test("shotsOf reads the last valid take_shots call", () => {
+    const good = { views: [{ name: "coast-start", show: "chase view" }] };
+    expect(shotsOf([part("harness_take_shots", { views: [{ name: "Bad Name", show: "x" }] }), part("harness_take_shots", good)])).toEqual(good.views);
+    expect(shotsOf([part("harness_take_shots", good, "running")])).toBeUndefined();
+    expect(shotsOf([part("harness_report", { findings: [] })])).toBeUndefined();
   });
 });
