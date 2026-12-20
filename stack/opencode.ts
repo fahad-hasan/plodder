@@ -26,10 +26,12 @@ export function parseModelRef(ref: string): { providerID: string; id: string; va
   return { providerID: m.slice(0, slash), id: m.slice(slash + 1), ...(variant ? { variant } : {}) };
 }
 
-/** OpenCode's "strata" provider: the default model as "local", with its variants. Requests carry the name Strata
- *  serves the model under (id), so a Strata preset keeps its own name (plan 2026-12-20-strata-standard-setup). */
-export function opencodeProvider(s: Stack): any {
-  const m = s.models.find((x) => x.id === s.defaultModel)!;
+/** OpenCode's "strata" provider: a model (the default when none is named) as "local", with its variants. Requests
+ *  carry served, the name Strata serves that model under (stack/strata.ts servedNameOf), as the model id (plan
+ *  2026-12-20-strata-standard-setup). */
+export function opencodeProvider(s: Stack, served: string, modelId = s.defaultModel): any {
+  const m = s.models.find((x) => x.id === modelId);
+  if (!m) throw new Error(`no model "${modelId}" in stack.json`);
   const variants: Record<string, Record<string, unknown>> = {};
   for (const l of LEVELS) variants[l] = { reasoning_effort: l };
   for (const a of Object.values(s.agents)) {
@@ -38,7 +40,7 @@ export function opencodeProvider(s: Stack): any {
   }
   return {
     npm: "@ai-sdk/openai-compatible", name: "Strata (Local)", options: { baseURL: `http://localhost:${m.port}/v1`, apiKey: "none" },
-    models: { [MODEL]: { id: m.servedName, name: m.name, limit: { context: m.context, output: m.outputLimit }, attachment: m.vision,
+    models: { [MODEL]: { id: served, name: m.name, limit: { context: m.context, output: m.outputLimit }, attachment: m.vision,
       modalities: { input: m.vision ? ["text", "image"] : ["text"], output: ["text"] }, variants } },
   };
 }
@@ -47,9 +49,9 @@ export function opencodeProvider(s: Stack): any {
 export const effortMap = () => Object.fromEntries(LEVELS.map((l) => [l, `${PROVIDER}/${MODEL}#${l}`]));
 
 /** Everything apply-config and the model switch write into opencode.json from stack.json. */
-export function opencodeFragment(s: Stack) {
+export function opencodeFragment(s: Stack, served: string, modelId = s.defaultModel) {
   return {
-    provider: { [PROVIDER]: opencodeProvider(s) }, model: `${PROVIDER}/${MODEL}`,
+    provider: { [PROVIDER]: opencodeProvider(s, served, modelId) }, model: `${PROVIDER}/${MODEL}`,
     agents: Object.fromEntries(Object.keys(s.agents).map((id) => [id, agentModel(s, id)])), effort: effortMap(),
   };
 }

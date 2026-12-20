@@ -4,10 +4,10 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 export type Effort = "low" | "high" | "xhigh";
-/** A model is a Strata preset (plan 2026-12-20-strata-standard-setup): Strata writes and owns its launch settings;
- *  stack.json says which profile starts it, the name it serves under, and what OpenCode needs to know. */
+/** A model is a Strata preset (plan 2026-12-20-strata-standard-setup): Strata writes and owns its launch settings and
+ *  the name it serves under (stack/strata.ts reads it); stack.json says which profile starts it and what OpenCode needs. */
 export type StackModel = {
-  id: string; name: string; strataBase: string; servedName: string; port: number; context: number; outputLimit: number;
+  id: string; name: string; strataBase: string; port: number; context: number; outputLimit: number;
   vision: boolean; folder?: string;
 };
 export type Stack = {
@@ -29,7 +29,7 @@ const int: Rule = { need: true, check: wholeAbove0, msg: "must be a whole number
 const port: Rule = { need: true, check: (v) => Number.isInteger(v) && v >= 1 && v <= 65535, msg: "must be a whole number from 1 to 65535" };
 const MODEL: Record<string, Rule> = {
   id: { ...str, check: (v) => typeof v === "string" && /^[\w.-]+$/.test(v), msg: "must be letters, digits, . _ or -" },
-  name: str, strataBase: str, servedName: str, port, context: int, outputLimit: int,
+  name: str, strataBase: str, port, context: int, outputLimit: int,
   vision: { need: true, check: (v) => typeof v === "boolean", msg: "must be true or false" },
   folder: { check: (v) => typeof v === "string" && v.trim() !== "", msg: "must be text" },
 };

@@ -45,7 +45,7 @@ describe("strata on the dashboard", () => {
   test("Strata ports come from stack.json, a BOM allowed, each port once; a bad file gives none", () => {
     const d = mkdtempSync(join(tmpdir(), "ms-"));
     const f = join(d, "stack.json");
-    const m = (id: string, port: number) => ({ id, name: id, strataBase: `launch-${id}`, servedName: id, port, context: 65536, outputLimit: 8192, vision: false });
+    const m = (id: string, port: number) => ({ id, name: id, strataBase: `launch-${id}`, port, context: 65536, outputLimit: 8192, vision: false });
     writeFileSync(f, "\uFEFF" + JSON.stringify({ defaultModel: "s", ports: { opencode: 4096, dashboard: 4097 }, models: [m("s", 8890), m("t", 8890), m("u", 8080)] }));
     expect(strataPorts(f)).toEqual([8890, 8080]);
     writeFileSync(f, JSON.stringify({ defaultModel: "s", ports: { opencode: 4096, dashboard: 4097 }, models: [{ ...m("s", 8890), effrot: 1 }] }));

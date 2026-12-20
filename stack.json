@@ -4,65 +4,44 @@
     "A mistake (a misspelt key, a bad value) is shown in the tray and the dashboard and nothing is applied.",
     "defaultModel: the model Plodder starts. ports: OpenCode and the dashboard. tailscaleServe: serve OpenCode on the tailnet.",
     "models: one entry per model, all called 'local' in OpenCode (one runs at a time, so they share a port).",
-    "  Each model is a Strata preset set up with Strata's own CLI (strata launch --model-path ... --save-preset): Strata owns",
-    "  its launch settings (engine, drafter, effort, memory). Plodder never edits them (plan 2026-12-20-strata-standard-setup).",
-    "  name: shown everywhere. strataBase: the Strata profile that starts it. servedName: the model name Strata serves it",
-    "  under (OpenCode's requests use it). context, outputLimit: tokens, as OpenCode should see them. vision: images in.",
+    "  Each model is a Strata preset, set up with Strata's own CLI (strata launch ... --save-preset NAME): Strata owns its",
+    "  launch settings (engine, drafter, effort, memory) and the name it serves under; Plodder never edits them",
+    "  (plan 2026-12-20-strata-standard-setup). strataBase: the preset's profile, launch-<NAME as Strata spells it>.",
+    "  name: shown everywhere. context, outputLimit: tokens, as OpenCode should see them. vision: images in.",
     "agents: per-agent thinking: effort (low, high, xhigh) and thinking (a cap on thinking tokens). Unlisted agents use the preset's effort."
   ],
   "defaultModel": "qwen4-35b-a3b-strata-thinkingcap-iq3",
-  "ports": {
-    "opencode": 4096,
-    "dashboard": 4097
-  },
+  "ports": { "opencode": 4096, "dashboard": 4097 },
   "tailscaleServe": true,
   "models": [
     {
-      "id": "qwen4-35b-a3b-strata-thinkingcap-iq3",
-      "folder": "D:\\Models\\Qwen4_ThinkingCap_IQ3_XXS",
+      "id": "qwen4-35b-a3b-strata-thinkingcap-iq3", "folder": "D:\\Models\\Qwen4_ThinkingCap_IQ3_XXS",
       "name": "Qwen4 TC IQ3_XXS",
       "strataBase": "launch-gsq-rco-iq3_xxs-256k",
-      "servedName": "local",
       "port": 8890,
       "context": 262144,
       "outputLimit": 40960,
       "vision": true,
-      "_notes": "BottleCap ThinkingCap RCO-IQ3_XXS, live since 2026-12-19 (plan 2026-12-19-thinkingcap-iq3xxs). servedName 'local' is the hand-set name of the q4-lite config; the Strata preset replaces it (plan 2026-12-20-strata-standard-setup)."
+      "_notes": "BottleCap ThinkingCap RCO-IQ3_XXS, live since 2026-12-19 (plan 2026-12-19-thinkingcap-iq3xxs). Its launch file is the hand-made q4-lite one until the Strata preset replaces it (plan 2026-12-20-strata-standard-setup)."
     },
     {
-      "id": "qwen4-35b-a3b-strata-thinkingcap-q6",
-      "folder": "D:\\Models\\Qwen4_ThinkingCap_Q6_K",
+      "id": "qwen4-35b-a3b-strata-thinkingcap-q6", "folder": "D:\\Models\\Qwen4_ThinkingCap_Q6_K",
       "name": "Qwen4 TC Q6_K",
       "strataBase": "launch-tcap-q6-256k",
-      "servedName": "local",
       "port": 8890,
       "context": 262144,
       "outputLimit": 40960,
       "vision": true,
-      "_notes": "BottleCap ThinkingCap Q6_K (plan 2026-12-14-thinkingcap-trial). servedName as above."
+      "_notes": "BottleCap ThinkingCap Q6_K (plan 2026-12-14-thinkingcap-trial)."
     }
   ],
   "agents": {
     "_notes": "Keys: a generated local agent id from opencode\\agents.json (<key>-local) or a hidden harness agent. History: roles.json in git before 2026-12-19.",
-    "judge-local": {
-      "effort": "xhigh"
-    },
-    "harness-worker": {
-      "effort": "high",
-      "thinking": 6144
-    },
-    "harness-reviewer": {
-      "effort": "xhigh"
-    },
-    "harness-reviewer-quick": {
-      "effort": "low",
-      "thinking": 6144
-    },
-    "harness-judge": {
-      "effort": "xhigh"
-    }
+    "judge-local": { "effort": "xhigh" },
+    "harness-worker": { "effort": "high", "thinking": 6144 },
+    "harness-reviewer": { "effort": "xhigh" },
+    "harness-reviewer-quick": { "effort": "low", "thinking": 6144 },
+    "harness-judge": { "effort": "xhigh" }
   },
-  "tools": {
-    "cloudflared": "D:\\Tools\\cloudflared\\cloudflared.exe"
-  }
+  "tools": { "cloudflared": "D:\\Tools\\cloudflared\\cloudflared.exe" }
 }

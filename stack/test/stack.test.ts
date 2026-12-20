@@ -8,9 +8,8 @@ import { repoRoot } from "../paths";
 // Plan 2026-12-19-plodder-takeover-plan, Task 3: one stack.json; one plain line per problem.
 const REPO_STACK = join(repoRoot(), "stack.json");
 const Q6 = "qwen4-35b-a3b-strata-thinkingcap-q6", IQ3 = "qwen4-35b-a3b-strata-thinkingcap-iq3";
-const m = { id: Q6, name: "Qwen4 TC Q6_K", strataBase: "launch-tcap-q6-256k", servedName: "qwen4-35b-a3b-custom-thinkingcap-q6_k", port: 8890,
-  context: 262144, outputLimit: 40960, vision: true };
-const m2 = { ...m, id: IQ3, name: "Qwen4 TC IQ3_XXS", strataBase: "launch-gsq-rco-iq3_xxs-256k", servedName: "qwen4-35b-a3b-custom-thinkingcap-rco-iq3-xxs" };
+const m = { id: Q6, name: "Qwen4 TC Q6_K", strataBase: "launch-tcap-q6-256k", port: 8890, context: 262144, outputLimit: 40960, vision: true };
+const m2 = { ...m, id: IQ3, name: "Qwen4 TC IQ3_XXS", strataBase: "launch-gsq-rco-iq3_xxs-256k", port: 8891 };
 const ok = { defaultModel: Q6, ports: { opencode: 4096, dashboard: 4097 }, models: [m, m2], agents: { "harness-worker": { effort: "high", thinking: 6144 } } };
 const dir = mkdtempSync(join(tmpdir(), "stack-test-"));
 let n = 0;
@@ -43,10 +42,6 @@ describe("stack.json", () => {
     expect(errs({ ...ok, drafters: { dflash2: { pack: "p", vocab: "v" } } }))
       .toEqual(["drafters is Strata's own setting now: give it when the model is set up (strata launch --save-preset), not in stack.json"]);
   });
-  test("the name Strata serves the model under is needed", () => {
-    const { servedName, ...noName } = m;
-    expect(errs({ ...ok, models: [noName, m2] })).toEqual([`models[0] (${Q6}): servedName is missing`]);
-  });
   test("a default that is not a model", () => {
     expect(errs({ ...ok, defaultModel: "nope" })).toEqual(['defaultModel "nope" is not a model id']);
   });
@@ -77,18 +72,39 @@ describe("cli.ts", () => {
     return { code: p.exitCode, out: p.stdout.toString().trim() };
   };
   test("check: ok", () => expect(cli(["check"], fileWith(JSON.stringify(ok)))).toEqual({ code: 0, out: "ok" }));
-  // Plan 2026-12-20-strata-standard-setup: apply leaves Strata's launch files alone; it writes OpenCode's fragment only.
-  test("apply: writes the OpenCode fragment and no Strata file", () => {
-    const data = mkdtempSync(join(tmpdir(), "stack-data-")), launch = mkdtempSync(join(tmpdir(), "stack-launch-"));
-    const lf = join(launch, "tcap-q6-256k.json"), before = JSON.stringify({ exe: "component:strata", args: ["--x"] });
-    writeFileSync(lf, before);
-    const p = Bun.spawnSync([process.execPath, "run", join(repoRoot(), "stack", "cli.ts"), "apply", Q6],
+  // Plan 2026-12-20-strata-standard-setup: apply leaves Strata's launch files alone; it writes OpenCode's fragment for
+  // the model being started, with the name that model's launch file says Strata serves it under.
+  const launchDir = () => {
+    const d = mkdtempSync(join(tmpdir(), "stack-launch-"));
+    writeFileSync(join(d, "tcap-q6-256k.json"), JSON.stringify({ exe: "component:strata", model_name: "custom-q6" }));
+    writeFileSync(join(d, "gsq-rco-iq3_xxs-256k.json"), JSON.stringify({ exe: "component:strata", model_name: "custom-iq3" }));
+    return d;
+  };
+  const run = (args: string[], launch: string, data = mkdtempSync(join(tmpdir(), "stack-data-"))) => {
+    const p = Bun.spawnSync([process.execPath, "run", join(repoRoot(), "stack", "cli.ts"), ...args],
       { env: { ...process.env, PLODDER_STACK: fileWith(JSON.stringify(ok)), PLODDER_DATA: data, PLODDER_STRATA_LAUNCH: launch } });
-    expect(p.exitCode).toBe(0);
-    expect(readdirSync(launch)).toEqual(["tcap-q6-256k.json"]);
-    expect(readFileSync(lf, "utf8")).toBe(before);
-    const frag = JSON.parse(readFileSync(join(data, "generated", "opencode-stack.json"), "utf8"));
-    expect(frag.provider.strata.models.local.id).toBe(m.servedName);
+    return { code: p.exitCode, out: p.stdout.toString().trim(), data };
+  };
+  test("apply: the started model's served name, and no Strata file written", () => {
+    const launch = launchDir(), before = readFileSync(join(launch, "gsq-rco-iq3_xxs-256k.json"), "utf8");
+    const r = run(["apply", IQ3], launch);
+    expect(r.code).toBe(0);
+    expect(readdirSync(launch).sort()).toEqual(["gsq-rco-iq3_xxs-256k.json", "tcap-q6-256k.json"]);
+    expect(readFileSync(join(launch, "gsq-rco-iq3_xxs-256k.json"), "utf8")).toBe(before);
+    const local = JSON.parse(readFileSync(join(r.data, "generated", "opencode-stack.json"), "utf8")).provider.strata.models.local;
+    expect([local.id, local.name]).toEqual(["custom-iq3", "Qwen4 TC IQ3_XXS"]);
+  });
+  test("apply --dry: a model with no launch file is refused, nothing written", () => {
+    const launch = mkdtempSync(join(tmpdir(), "stack-launch-"));
+    const r = run(["apply", Q6, "--dry"], launch);
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(/^no Strata launch file for qwen4-35b-a3b-strata-thinkingcap-q6: /);
+  });
+  test("opencode: the default model, or the one named", () => {
+    const launch = launchDir();
+    const id = (args: string[]) => JSON.parse(run(args, launch).out).provider.strata.models.local.id;
+    expect(id(["opencode"])).toBe("custom-q6");
+    expect(id(["opencode", IQ3])).toBe("custom-iq3");
   });
   test("check: one line per problem, exit 1", () => {
     expect(cli(["check"], fileWith(JSON.stringify({ ...ok, defaultModel: "nope", models: [{ ...m, effrot: 1 }, m2] }))))

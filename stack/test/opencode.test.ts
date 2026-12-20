@@ -22,7 +22,7 @@ describe("parseModelRef", () => {
 });
 
 describe("opencodeProvider", () => {
-  const p = opencodeProvider(s);
+  const p = opencodeProvider(s, "served-x");
   const local = p.models.local;
   test("one model, local, named after the default model, on its port", () => {
     expect(Object.keys(p.models)).toEqual(["local"]);
@@ -33,11 +33,11 @@ describe("opencodeProvider", () => {
   });
   test("vision: images in", () => expect(local.modalities.input).toEqual(["text", "image"]));
   // Plan 2026-12-20-strata-standard-setup: OpenCode keeps "local"; requests carry the name Strata serves.
-  test("requests use the default model's served name", () => {
-    const d = s.models.find((x) => x.id === s.defaultModel)!;
-    expect(local.id).toBe(d.servedName);
-    const other = { ...s, models: s.models.map((x) => x.id === s.defaultModel ? { ...x, servedName: "qwen4-35b-a3b-custom-x" } : x) };
-    expect(opencodeProvider(other).models.local.id).toBe("qwen4-35b-a3b-custom-x");
+  test("requests use the served name given", () => expect(local.id).toBe("served-x"));
+  test("another model: its name, port and limits", () => {
+    const q6 = s.models.find((x) => x.id.endsWith("-q6"))!;
+    const p6 = opencodeProvider({ ...s, models: s.models.map((x) => x === q6 ? { ...x, port: 8899, context: 131072 } : x) }, "served-q6", q6.id);
+    expect([p6.models.local.id, p6.models.local.name, p6.options.baseURL, p6.models.local.limit.context]).toEqual(["served-q6", "Qwen4 TC Q6_K", "http://localhost:8899/v1", 131072]);
   });
   test("the three levels and each cap in use", () => {
     expect(local.variants).toEqual({
@@ -54,7 +54,7 @@ describe("opencodeProvider", () => {
 
 describe("opencodeFragment", () => {
   test("provider, default model, agent models and the effort map for chain steps", () => {
-    const f = opencodeFragment(s);
+    const f = opencodeFragment(s, "served-x");
     expect(f.model).toBe("strata/local");
     expect(f.provider.strata.models.local.variants.xhigh).toEqual({ reasoning_effort: "xhigh" });
     expect(f.agents["harness-judge"]).toBe("strata/local#xhigh");

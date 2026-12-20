@@ -95,8 +95,8 @@ function Get-StrataState($entry) {
     $r = Invoke-Strata @('runtime', 'status', '--profile', [string]$entry.strataBase, '--output', 'json')
     try { return [string](($r.Out -split "`n" | Select-Object -Last 1) | ConvertFrom-Json).state } catch { return '' }
 }
-# The loaded model: @{ Id; Name; Port }, or $null. Every model serves as "local" on a shared port, so Strata's own
-# state says which profile is up; when it cannot be read, the first model on the open port.
+# The loaded model: @{ Id; Name; Port }, or $null. Models share a port, so Strata's own state says which profile is
+# up; when it cannot be read, the first model on the open port.
 function Get-RunningModel {
     $sms = Get-StrataModels
     foreach ($m in $sms) {
@@ -161,8 +161,9 @@ function Set-JsonProperty($obj, [string]$name, $value) {
 # with its variants), the default and small model, and the local agents' variants. Other local providers (a
 # localhost baseURL) are removed: Strata is the only local backend. An agent left on a local model stack.json no
 # longer names runs on the plain default model. Returns $true when the file changed (OpenCode needs a restart).
-function Sync-OpencodeConfig {
-    $frag = (Invoke-StackCli @('opencode')) -join "`n" | ConvertFrom-Json
+function Sync-OpencodeConfig([string]$modelId) {
+    # The started model's fragment: its port, limits and the name Strata serves it under (the default model without one).
+    $frag = (Invoke-StackCli (@('opencode') + @($modelId | Where-Object { $_ }))) -join "`n" | ConvertFrom-Json
     $before = if (Test-Path $OpencodeJson) { [IO.File]::ReadAllText($OpencodeJson, [Text.Encoding]::UTF8) } else { '{ "$schema": "https://opencode.ai/config.json" }' }
     $oc = $before | ConvertFrom-Json
     if (-not $oc.PSObject.Properties['provider']) { Set-JsonProperty $oc 'provider' ([pscustomobject]@{}) }
@@ -195,7 +196,7 @@ function Sync-OpencodeConfig {
 
 function Start-Stack($entry, [bool]$force) {
     Start-Strata $entry $force
-    $configChanged = Sync-OpencodeConfig
+    $configChanged = Sync-OpencodeConfig ([string]$entry.id)
     $url = "http://127.0.0.1:$(Get-OpencodePort)"
     if (Test-OpencodeRunning) {
         if ($configChanged) {

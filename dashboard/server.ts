@@ -24,6 +24,7 @@ import { newVapidKeys, sendPush, validSub, type PushSub, type VapidKeys } from "
 import { dataPath, repoRoot, secretsDir } from "../stack/paths";
 import { readStack } from "../stack/stack";
 import { splitModelId } from "../stack/opencode";
+import { servedNameOf, strataLaunchDir } from "../stack/strata";
 
 const here = import.meta.dir;
 const startedAt = Date.now();
@@ -298,13 +299,15 @@ function parseSteps(messages: any[]): SessionSteps {
   steps.sort((a, b) => a.at - b.at);
   return { steps, live, models, cloud };
 }
-/** A served model id as a label from stack.json: every model is served as "local", so "local" is the default model's
- *  name (a name with brackets shows the first part of them as its short label); unknown ids show as they are. */
+/** A served model id as a label from stack.json: OpenCode calls the model "local" (the default model's name), and each
+ *  model's Strata name (its launch file's model_name, stack/strata.ts) is that model's name (a name with brackets shows
+ *  the first part of them as its short label); unknown ids show as they are. */
 let stackNames: { at: number; map: Map<string, string> } | null = null;
 function modelTags(ids: string[]): { id: string; label: string; name: string }[] {
   if (!stackNames || Date.now() - stackNames.at > 60_000) {
     const map = new Map<string, string>();
     const st = readStack(cfg.stackJson).stack, live = st?.models.find((m) => m.id === st.defaultModel);
+    for (const m of st?.models ?? []) try { map.set(servedNameOf(strataLaunchDir(), m), m.name); } catch {}
     if (live) map.set("local", live.name);
     stackNames = { at: Date.now(), map };
   }
