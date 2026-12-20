@@ -188,12 +188,24 @@ function Sync-OpencodeConfig([string]$modelId) {
     return $true
 }
 
+# OpenCode reads opencode.json only when it starts, so a config written since (opencode\apply-config.ps1: agents,
+# tools) needs a restart as well; a start time that cannot be read changes nothing.
+function Get-OpencodeStartTime {
+    try {
+        $owner = (Get-NetTCPConnection -LocalPort (Get-OpencodePort) -State Listen -ErrorAction Stop | Select-Object -First 1).OwningProcess
+        return (Get-Process -Id $owner -ErrorAction Stop).StartTime
+    } catch { return $null }
+}
+function Test-OpencodeConfigNewer($started) {
+    return [bool]($started -and (Test-Path $OpencodeJson) -and ((Get-Item $OpencodeJson).LastWriteTime -gt $started))
+}
+
 function Start-Stack($entry, [bool]$force) {
     Start-Strata $entry $force
     $configChanged = Sync-OpencodeConfig ([string]$entry.id)
     $url = "http://127.0.0.1:$(Get-OpencodePort)"
     if (Test-OpencodeRunning) {
-        if ($configChanged) {
+        if ($configChanged -or (Test-OpencodeConfigNewer (Get-OpencodeStartTime))) {
             # This runs in the desktop session (the LocalLLMStack task or -Direct), never as an SSH child.
             Write-Host "OpenCode service: restarting to pick up the new config..." -ForegroundColor Yellow
             & opencode service restart 2>&1 | Out-Null

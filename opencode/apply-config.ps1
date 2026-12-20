@@ -17,7 +17,8 @@
 # (agents\parts\web.md, local planner and research) is written whole to opencode\generated\<id>.md: run this script
 # again after editing either file.
 # stack\stack.ps1 writes the same provider and agent models on every model start and leaves everything else alone, so the two coexist.
-# Idempotent; backs up opencode.json once per day before changing it.
+# Idempotent; backs up opencode.json once per day before changing it. OpenCode reads it only when it starts: then run
+# stack\stack.ps1 (Start), which restarts OpenCode in the desktop session when this file is newer than the running one.
 # -InFile/-OutFile (test-agents.ps1): read the config from -InFile and write the result to -OutFile only, always, with
 # no backup; the generated prompts go beside -OutFile (<OutFile>.prompts), so nothing in the live config or under
 # opencode\generated changes. -InFile without -OutFile is refused, so a copy can never be written over the live file.

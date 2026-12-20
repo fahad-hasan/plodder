@@ -224,5 +224,13 @@ Check 'cli: the app first' (Get-StrataCmd "`"$app`"" $term) "$app\control\bin\st
 Check 'cli: no app, the newest terminal' (Get-StrataCmd '' $term) "$term\0.1.76\bin\strata.cmd"
 Check 'cli: an app folder without the CLI' (Get-StrataCmd $term $term) "$term\0.1.76\bin\strata.cmd"
 
+# OpenCode reads its config only when it starts: a config written after the running OpenCode started (apply-config's
+# agents and tools) needs a restart too (plan 2026-12-20-visual-review-take-shots, deploy).
+[IO.File]::WriteAllText($OpencodeJson, '{}')
+$written = (Get-Item $OpencodeJson).LastWriteTime
+Check 'stale: config written after OpenCode started' (Test-OpencodeConfigNewer $written.AddMinutes(-5)) $true
+Check 'stale: OpenCode started after the config' (Test-OpencodeConfigNewer $written.AddMinutes(5)) $false
+Check 'stale: start time unknown' (Test-OpencodeConfigNewer $null) $false
+
 Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
 if ($fails) { "$fails FAILED"; exit 1 } else { 'ALL OK'; exit 0 }
