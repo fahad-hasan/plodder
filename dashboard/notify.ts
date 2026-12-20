@@ -85,9 +85,9 @@ const sessBusy = (s: any) => (s?.time?.busy ?? 0) > (s?.time?.idle ?? 0);   // a
 /** Why a running step is quiet, and since when; null when it is working or not running. A wait the runner declared on
  *  a background job comes first; then an idle session; then a step that has not started a session. `sess` is the
  *  step's newest session from OpenCode's list. */
-export function quietOf(step: { status: string; sessions?: string[]; started?: number; waitingJobs?: { commands: string[]; since: number } }, sess: any): Quiet | null {
+export function quietOf(step: { status: string; sessions?: string[]; started?: number; waitingJobs?: { commands: string[]; since: number }; shotTaker?: { waitingJobs?: { commands: string[]; since: number } } }, sess: any): Quiet | null {
   if (step.status !== "running") return null;
-  const w = step.waitingJobs;
+  const w = step.shotTaker?.waitingJobs ?? step.waitingJobs;   // a Visual Review's shot taker waits on its own jobs
   if (w?.commands?.length) return { since: w.since, why: `the step finished its turn; the chain waits for the background job${w.commands.length === 1 ? "" : "s"} ${w.commands.map((c) => `\`${c}\``).join(", ")}` };
   if (!step.sessions?.length) return step.started ? { since: step.started, why: "the step has not started a session" } : null;
   if (sess && !sessBusy(sess) && sess.time?.idle) return { since: sess.time.idle, why: "the session is idle and the chain has not moved on" };

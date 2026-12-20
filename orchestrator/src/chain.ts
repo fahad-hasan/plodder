@@ -556,7 +556,8 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     const s = st.steps[i];
     const hasViews = existsSync(join(dir, VIEWS_FILE));
     if (!hasViews && !isWebProject(dir)) return "This project has no screenshot runner, so no pictures can be taken. Judge from what you have; a view that is missing can now be a finding.";
-    if (!s.shotTaker) { s.shotTaker = { n: (s.shotReqs ?? 0) + 1, sessions: [] }; save(); }
+    // Numbered past every earlier shot taker of the step (a retry resets shotReqs), so old pictures are never new ones.
+    if (!s.shotTaker) { s.shotTaker = { n: Math.max(s.shotReqs ?? 0, s.shotSessions?.length ?? 0) + 1, sessions: [] }; save(); }
     const out = join(cdir, `${i + 1}-shots-${s.shotTaker.n}`);
     const names = views.map((v) => v.name);
     const stamp = (f: string) => { try { const x = statSync(f); return [`${f}:${x.size}:${x.mtimeMs}`]; } catch { return []; } };
@@ -573,7 +574,8 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
       got.length ? "The screenshots you asked for (open them with the read tool):" : "The shot taker wrote no pictures (its report below).",
       ...(existsSync(join(out, "sheet.png")) ? [`- all views on one sheet: ${join(out, "sheet.png")}`] : []),
       ...names.map((n) => `- ${n}: ${existsSync(pic(n)) ? pic(n) : "(no picture)"}`),
-      "", `The shot taker's report:\n${r.text.trim()}`,
+      "", `The shot taker's report:\n${r.text.trim()}`, "",
+      "Then finish your review: call harness_report with all your findings and reply in the format your instructions ask for.",
     ].join("\n");
   }
 
@@ -727,7 +729,8 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     if (s.status === "failed") {
       // Retry: the step runs again. A turn still in flight is waited for; otherwise a fresh session.
       delete s.error;
-      if (!s.sent) { delete s.next; delete s.shotTaker; delete s.shotsRefused; Object.assign(s, { ended: false, turns: 0, idle: 0, shotReqs: 0 }); }
+      // A Visual Review whose shot taker was at work keeps its finished turn: the shot taker resumes (its own state).
+      if (!s.sent && !s.shotTaker) { delete s.next; delete s.shotsRefused; Object.assign(s, { ended: false, turns: 0, idle: 0, shotReqs: 0 }); }
     }
     const agent = chain.steps[i].agent;
     s.status = "running";

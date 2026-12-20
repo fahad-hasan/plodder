@@ -183,3 +183,11 @@ describe("liveSessionOf (plan 2026-12-20-visual-review-take-shots)", () => {
     expect(liveSessionOf({})).toBeUndefined();
   });
 });
+
+describe("quietOf names a shot taker's background job (plan 2026-12-20-visual-review-take-shots)", () => {
+  test("the shot taker's job wait comes first", () => {
+    const q = quietOf({ status: "running", sessions: ["r"], shotTaker: { sessions: ["t"], waitingJobs: { commands: ["bun shots"], since: 5 } } } as any, null);
+    expect(q?.since).toBe(5);
+    expect(q?.why).toContain("bun shots");
+  });
+});

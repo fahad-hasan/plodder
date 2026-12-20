@@ -565,7 +565,7 @@ describe("runChain", () => {
       const rev = b.prompts("visual-review-opus");
       expect(rev.length).toBe(2);
       expect(rev[1].session).toBe(rev[0].session);
-      for (const w of [join(out1(), "sheet.png"), join(out1(), "coast-start.png")]) expect(rev[1].text).toContain(w);
+      for (const w of [join(out1(), "sheet.png"), join(out1(), "coast-start.png"), "harness_report"]) expect(rev[1].text).toContain(w);
       expect(st.steps[0].findings).toBe(0);
       expect(st.steps[0].shotSessions).toEqual([shots[0].session]);
       expect(st.steps[0].shotTaker).toBeUndefined();
@@ -641,13 +641,45 @@ describe("runChain", () => {
       expect(rev[1].text).toContain("coast-start.png");
     });
 
+    test("a retry after the runner failed mid shot taker resumes it, keeping the review's turn", async () => {
+      project();
+      const f = chainFile([{ agent: "visual-review", model: "opus" }, coder]);
+      const b = new FakeBackend(root, shooter(true));
+      b.shots.set(1, [view]);
+      let thrown = false;
+      const w = b.wait.bind(b);
+      b.wait = async (s) => { if (!thrown && b.sessions.get(s.id)?.agent === "coder-local") { thrown = true; throw new Error("fetch failed"); } return w(s); };
+      let st = await runChain(f, { ...deps(b), effortModels: EFF });
+      expect(st.steps[0].status).toBe("failed");
+      st = await runChain(f, { ...deps(b), effortModels: EFF });
+      expect(st.result).toBe("done");
+      expect(b.calls.filter((c) => c.op === "create" && c.agent === "visual-review-opus").length).toBe(1);
+      expect(shotSessions(b).length).toBe(1);
+      expect(b.prompts("visual-review-opus").length).toBe(2);
+    });
+
+    test("pictures from an earlier attempt are never passed off as new", async () => {
+      project();
+      const f = chainFile([{ agent: "visual-review", model: "opus" }, coder]);
+      mkdirSync(out1(), { recursive: true });
+      writeFileSync(join(out1(), "coast-start.png"), "old");
+      writeFileSync(join(dirname(f), "state.json"), JSON.stringify({ step: 1, steps: [
+        { status: "failed", error: "x", sessions: ["old-review"], shotReqs: 1, shotSessions: ["old-shots"] }, { status: "pending", sessions: [] }] }));
+      const b = new FakeBackend(root, shooter(false));
+      b.shots.set(1, [view]);
+      await runChain(f, { ...deps(b), effortModels: EFF });
+      const msg = b.prompts("visual-review-opus")[1].text!;
+      expect(msg).toContain("wrote no pictures");
+      expect(msg).not.toContain(join(out1(), "coast-start.png"));
+    });
+
     test("a restart while the shot taker works resumes it", async () => {
       project();
       const f = chainFile([{ agent: "visual-review", model: "opus" }, coder]);
       mkdirSync(out1(), { recursive: true });
       writeFileSync(join(out1(), "coast-start.png"), "x");
       writeFileSync(join(dirname(f), "state.json"), JSON.stringify({ step: 1, steps: [
-        { status: "running", sessions: ["s1"], sent: true, ended: true, turns: 1, shotTaker: { n: 1, sessions: ["s2"], sent: true }, shotSessions: ["s2"] },
+        { status: "running", sessions: ["s1"], sent: false, ended: true, turns: 1, shotTaker: { n: 1, sessions: ["s2"], sent: true }, shotSessions: ["s2"] },
         { status: "pending", sessions: [] }] }));
       const b = new FakeBackend(root, shooter(true));
       b.sessions.set("s1", { agent: "visual-review-opus", title: "", replies: ["Asking for the start view."] });
