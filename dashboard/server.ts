@@ -18,7 +18,7 @@ import { thumbPng } from "./thumbs";
 import { compress } from "./gzip";
 import { parseServers, realOps, Runner } from "./servers";
 import { sshUserFor } from "./sshlink";
-import { DownWatch, taskNotes, type Note, type TaskSnap } from "./notify";
+import { DownWatch, StallWatch, quietOf, taskNotes, type Note, type StallIn, type TaskSnap } from "./notify";
 import { newVapidKeys, sendPush, validSub, type PushSub, type VapidKeys } from "./webpush";
 
 import { dataPath, repoRoot, secretsDir } from "../stack/paths";
@@ -976,7 +976,7 @@ async function handle(req: Request, bunServer: any): Promise<Response | undefine
     const per = await Promise.all(busy.map(sessionSteps));
     const working = busy.map((x, i) => ({ id: x.id, title: x.title ?? "", agent: x.agent ?? "", dir: x.location?.directory ?? x.directory ?? "",
       created: x.time?.created ?? 0, doing: per[i].live?.doing ?? "working", since: per[i].live?.since ?? null, steps: per[i].steps.length, harness: /^harness:/.test(x.title ?? "") }));
-    return json({ modelUp, ocUp, slot: slotsNow()[0] ?? null, nCtx: props?.nCtx ?? 65536, model: props?.alias ? props.alias.split("/").pop() : "", working, queue: { ...queue.view(), canEdit: who(req).canEdit }, now: Date.now() });
+    return json({ modelUp, ocUp, stalls: stalls.stuck(Date.now()), slot: slotsNow()[0] ?? null, nCtx: props?.nCtx ?? 65536, model: props?.alias ? props.alias.split("/").pop() : "", working, queue: { ...queue.view(), canEdit: who(req).canEdit }, now: Date.now() });
   }
   if (url.pathname === "/api/folders") {
     // Project folders a task can be added to: the direct children of each root.
@@ -1240,6 +1240,7 @@ const projectName = (dir: string) => { const f = basename(String(dir).replace(/\
 const shortT = (s: string) => { const one = String(s ?? "").split(/\n/)[0].trim(); return one.length > 70 ? one.slice(0, 69).replace(/\s+\S*$/, "") + "..." : one; };
 let lastSnaps: Map<string, TaskSnap> | null = null;
 const downs = new DownWatch(120_000);
+const stalls = new StallWatch();   // plan 2026-12-20-chain-stall-alert
 let notifying = false;
 async function notifyTick() {
   if (notifying) return;
@@ -1247,7 +1248,7 @@ async function notifyTick() {
   try {
     const now = Date.now(), notes: Note[] = [];
     if (!queueView.down) {
-      const snaps: TaskSnap[] = [];
+      const snaps: TaskSnap[] = [], quiet: StallIn[] = [];
       for (const t of (queueView.tasks ?? []).filter((x: any) => x.kind === "chain")) {
         const p = lastSnaps?.get(t.id);
         const live = ["running", "questions", "plan_ready"].includes(t.state) || (p && !["done", "failed", "cancelled"].includes(p.state)) || (!p && lastSnaps && now - (t.finished ?? 0) < 60_000);
@@ -1257,6 +1258,14 @@ async function notifyTick() {
           const c = await queueCall(`/chain?id=${encodeURIComponent(t.id)}`);
           const st = c.status === 200 ? c.data?.state : null;
           if (st?.steps) steps = st.steps.map((s: any, i: number) => ({ agent: t.chain?.[i]?.agent ?? "step", status: s.status, minutes: s.minutes, findings: s.findings, error: s.error }));
+          if (t.state === "running" && st?.steps) {
+            // A running step gone quiet (plan 2026-12-20-chain-stall-alert): the step's newest session from OpenCode.
+            const i = st.steps.findIndex((s: any) => s.status === "running");
+            const sid = i >= 0 ? st.steps[i].sessions?.at(-1) : undefined;
+            const sess = sid ? (await sessions(t.dir).catch(() => [])).find((x: any) => x.id === sid) : undefined;
+            quiet.push({ id: t.id, project: projectName(t.dir), title: shortT(t.title ?? t.text), step: i + 1, label: agentLabel(t.chain?.[i]?.agent ?? "step"),
+              quiet: i >= 0 && (!sid || sess) ? quietOf(st.steps[i], sess) : null });
+          }
         }
         const ended = ["done", "failed", "cancelled"].includes(t.state) && p && !["done", "failed", "cancelled"].includes(p.state);
         const cost = ended && t.state === "done" ? (await costOfTask(t).catch(() => null))?.cost ?? null : undefined;
@@ -1265,6 +1274,8 @@ async function notifyTick() {
       }
       notes.push(...taskNotes(lastSnaps, snaps, agentLabel));
       lastSnaps = new Map(snaps.map((x) => [x.id, x]));
+      for (const x of quiet) { const n = stalls.update(x, now, !!queueView.loading); if (n) notes.push(n); }
+      stalls.forget(new Set(quiet.map((x) => x.id)));
     }
     for (const [name, up, hold] of [["The model server", modelUp, !!queueView.loading], ["OpenCode", ocUp, false], ["The queue service", !queueView.down, false]] as const) {
       const n = downs.update(name, up, now, hold);

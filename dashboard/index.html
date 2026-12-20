@@ -2321,6 +2321,8 @@ function qSub(t) {
     if (pos === 0) return `<span class="warnt">next · ${esc(q.paused ? "queue paused" : String(q.status).replace(/^waiting: /, "").replace(/^running: .*/, "after the running task").replace(/^idle: nothing queued/, "starts after 1 min idle"))}</span>`;
     return `queued #${pos + 1} · ${t.priority} priority`;
   }
+  const stuck = nowd?.stalls?.[t.id];   // plan 2026-12-20-chain-stall-alert
+  if (t.state === "running" && stuck) return `<span class="warnt">stuck ${stuck.minutes} min · ${esc(stuck.why)}</span>`;
   if (t.state === "running") return `<span class="runt">${esc(chainNow(t))} · ${dur(Date.now() - (t.started ?? t.created))}</span>`;
   if (t.state === "questions") { const n = t.questions?.length ?? 0; return `<span class="warnt">${n} question${n === 1 ? "" : "s"} to answer</span>`; }
   if (t.state === "plan_ready") return `<span class="warnt">waits for your approval${t.step ? ` at step ${t.step}` : ""}</span>`;
@@ -2614,6 +2616,12 @@ function nowHtml() {
   const d = nowd, w = d?.working ?? [], s = d?.slot, q = qTasks().filter(qActive), edit = d?.queue?.canEdit;
   const mini = (k, v) => `<div><div class="sk">${esc(k)}</div><div class="sv">${esc(v)}</div></div>`;
   let h = "";
+  // A running chain gone quiet for 20 minutes (plan 2026-12-20-chain-stall-alert): said before anything else.
+  for (const [id, st] of Object.entries(d?.stalls ?? {})) {
+    const t = qTasks().find((x) => x.id === id);
+    if (t) h += `<div class="nowcard rest" data-qtask="${esc(id)}" role="button" tabindex="0"><div class="row nowrap"><span class="dot bad"></span><b class="grow">Chain stuck for ${st.minutes} min</b></div>
+      <div class="small muted" style="margin-top:6px">${esc(dname(t.dir))} · step ${st.step}: ${esc(st.why)}</div></div>`;
+  }
   if (w.length) {
     const x = w[0];
     h += `<div class="nowcard" data-sel="sess:${esc(x.id)}" role="button" tabindex="0"><div class="row nowrap"><span class="dot live"></span><b class="brandt grow">Plodding</b><span class="mono muted small">${dur(Date.now() - x.created)}</span></div>

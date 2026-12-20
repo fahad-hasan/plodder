@@ -705,6 +705,78 @@ describe("runChain", () => {
     expect(readFileSync(st.steps[0].output!, "utf8")).toContain("Suite: 296 passed. Done.");
   });
 
+  // plan 2026-12-20-chain-job-wait: a job that never ends (a dev server) no longer holds the step for 8 hours.
+  class JobBackend extends FakeBackend {
+    jobDone = false;                              // the job has reported back (OpenCode's synthetic message)
+    endOnStop = true;                             // the agent stops the job when asked
+    stops = 0;
+    seen: any[] = [];                             // waitingJobs as the state file showed it at each sleep
+    override async prompt(s: Session, text: string) {
+      if (/still running: `node server\.mjs`/.test(text)) { this.stops++; if (this.endOnStop) this.jobDone = true; }
+      return super.prompt(s, text);
+    }
+    override async messages(s: Session) {
+      if (!this.sessions.get(s.id)?.agent.startsWith("coder")) return super.messages(s, 200);
+      const bg = { type: "assistant", content: [{ type: "tool", name: "shell", state: { status: "completed", input: { command: "node server.mjs" }, metadata: { status: "running", shellID: "sh_9" } } }] };
+      if (this.jobDone) return [{ type: "idle" }, { type: "assistant", content: [] }, { type: "synthetic", metadata: { shellID: "sh_9" } }, bg];
+      return [{ type: "idle" }, { type: "assistant", content: [{ type: "text", text: "Done." }] }, bg];
+    }
+  }
+  const clocked = (b: JobBackend, f: string) => {
+    let t = 1_000_000;
+    return { ...deps(b), now: () => t, sleep: async (ms: number) => { t += ms; b.seen.push((JSON.parse(readFileSync(join(dirname(f), "state.json"), "utf8")) as any).steps[0].waitingJobs ?? null); } };
+  };
+
+  test("a background job still running 20 minutes after the turn ended gets one turn asking to stop it (plan 2026-12-20-chain-job-wait)", async () => {
+    const f = chainFile([coder]);
+    const b = new JobBackend(root, ({ text }) => (/still running/.test(text) ? "Stopped the server." : "Done."));
+    const st = await runChain(f, clocked(b, f));
+    expect(st.steps[0].status).toBe("done");
+    const p = b.prompts("coder-local");
+    expect(p).toHaveLength(2);
+    expect(p[1].text).toContain("still running: `node server.mjs`");
+    expect(p[1].text).toContain("If one is a result you are waiting for, say so and leave it running.");
+    const sleptMs = b.seen.length * 5_000;
+    expect(sleptMs).toBeGreaterThanOrEqual(20 * 60_000);       // not before the limit
+    expect(sleptMs).toBeLessThan(21 * 60_000);                  // and not long after it
+    const turns = readFileSync(join(dirname(f), "turns.jsonl"), "utf8");
+    expect(turns).toContain('"jobsAsked":["node server.mjs"]');
+  });
+
+  test("while it waits on a job the step says so in its state, and clears it when it moves on (plan 2026-12-20-chain-stall-alert)", async () => {
+    const f = chainFile([coder]);
+    const b = new JobBackend(root, ({ text }) => (/still running/.test(text) ? "Stopped the server." : "Done."));
+    const st = await runChain(f, clocked(b, f));
+    const w = b.seen.find((x) => x);
+    expect(w.commands).toEqual(["node server.mjs"]);
+    expect(typeof w.since).toBe("number");
+    expect((st.steps[0] as any).waitingJobs).toBeUndefined();
+  });
+
+  test("a job the agent says it is waiting for is waited on, and not asked about again (plan 2026-12-20-chain-job-wait)", async () => {
+    const f = chainFile([coder]);
+    const b = new JobBackend(root, ({ text }) => (/still running/.test(text) ? "Leaving it: that is the 25-minute suite I am waiting for." : "Done."));
+    b.endOnStop = false;
+    const d = clocked(b, f);
+    const sleep = d.sleep;
+    d.sleep = async (ms: number) => { await sleep(ms); if (b.seen.length === 600) b.jobDone = true; };   // the suite ends 50 min in
+    const st = await runChain(f, d);
+    expect(st.steps[0].status).toBe("done");
+    expect(b.stops).toBe(1);
+    expect(b.prompts("coder-local")).toHaveLength(2);
+    expect(b.seen.length).toBeGreaterThanOrEqual(600);
+  });
+
+  test("a job still running at the turn deadline is named in the step's output (plan 2026-12-20-chain-job-wait)", async () => {
+    const f = chainFile([coder]);
+    const b = new JobBackend(root, ({ text }) => (/still running/.test(text) ? "Keeping it running." : "Done."));
+    b.endOnStop = false;
+    const st = await runChain(f, clocked(b, f));
+    expect(st.steps[0].status).toBe("done");
+    expect(b.stops).toBe(1);
+    expect(readFileSync(st.steps[0].output!, "utf8")).toContain("Still running when the step ended: `node server.mjs`");
+  });
+
   test("an Investigate first gets the reported bugs as the operator's findings; its Coder fixes from the report (plan 2026-12-15-investigate-agent)", async () => {
     const f = chainFile([{ agent: "investigate", model: "local" }, coder], { request: "Villagers stall on hills." });
     const report = "## Bug 1: villagers stall\n- Suggested fix: entities.js:340\n\nNOTES\n- [minor] villagers stall: re-route wait -> slide (entities.js:340)";

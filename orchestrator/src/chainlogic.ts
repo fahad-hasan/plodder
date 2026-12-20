@@ -166,13 +166,20 @@ export function changedFiles(before: string[], after: string[]): string[] {
  *  as a synthetic message naming that shellID, and wakes the session for another turn. Messages newest first; tool
  *  parts in `content` (or `parts`). */
 export function pendingJobs(messages: any[]): string[] {
-  const started: string[] = [], back = new Set<string>();
+  return pendingJobInfo(messages).map((j) => j.id);
+}
+
+/** The same jobs with the command each one runs (plan 2026-12-20-chain-job-wait: the stop turn and the stall alert name
+ *  them). The command is "" when the tool part does not carry one. */
+export function pendingJobInfo(messages: any[]): { id: string; command: string }[] {
+  const started: { id: string; command: string }[] = [], back = new Set<string>();
   for (const m of messages ?? []) {
     if (m?.type === "synthetic") { const id = m.metadata?.shellID ?? m.metadata?.jobID; if (id) back.add(String(id)); continue; }
     for (const p of [...(m?.content ?? []), ...(m?.parts ?? [])]) {
       const md = p?.state?.metadata ?? p?.metadata;
-      if (p?.type === "tool" && md?.shellID && md.status === "running") started.push(String(md.shellID));
+      if (p?.type === "tool" && md?.shellID && md.status === "running")
+        started.push({ id: String(md.shellID), command: String(p?.state?.input?.command ?? p?.input?.command ?? "").replace(/\s+/g, " ").trim() });
     }
   }
-  return started.filter((id) => !back.has(id));
+  return started.filter((j) => !back.has(j.id));
 }

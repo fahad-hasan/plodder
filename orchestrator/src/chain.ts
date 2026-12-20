@@ -10,7 +10,7 @@
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { projectPlans, renameRetry } from "./chainfs";
-import { changedFiles, pendingJobs, countFindings, plannerMode, reportLines, turnDecision, type Effort, type Finding, type ModelKey, type Step } from "./chainlogic";
+import { changedFiles, pendingJobs, pendingJobInfo, countFindings, plannerMode, reportLines, turnDecision, type Effort, type Finding, type ModelKey, type Step } from "./chainlogic";
 import { OpencodeClient, type Backend, type Session } from "./opencode";
 import { judgePrompt } from "./orchestrator";
 import { GUIDES_DIR, declareKind, guidePart, projectKind } from "./guides";
@@ -30,6 +30,11 @@ export interface StepState {
   next?: string;        // the message the next turn sends (kept so a restart sends the same one)
   ended?: boolean;      // the current session's work ended "done"; only the bookkeeping is left
   task?: number;        // Task Coder: index of the plan task in progress
+  // plan 2026-12-20-chain-job-wait / -chain-stall-alert: the background jobs the idle session is waiting on (Plodder's
+  // stall alert reads it), the jobs the step was asked once to stop, and those still running when the step ended.
+  waitingJobs?: { commands: string[]; since: number };
+  jobsAsked?: string[];
+  leftJobs?: string[];
 }
 /** `step` is the 1-based number of the step in progress (the last one once the chain is done). */
 /** `msgSeen`: how many lines of messages.jsonl (the operator's messages from Plodder) a step has been given. */
@@ -56,6 +61,10 @@ const CLI = process.env.HARNESS_CHAIN_CLI ?? join(HERE, "cli.ts");
 const MAX_TURNS = 60;
 const TURN_TIMEOUT_MS = 8 * 3600_000;
 const CARRY_ON = "Use your best judgement and carry on.";
+/** How long an idle session may wait on background jobs it was not yet asked about (plan 2026-12-20-chain-job-wait). */
+export const JOB_IDLE_MS = 20 * 60_000;
+const STOP_JOBS = (cmds: string[]) => `These background jobs you started are still running: ${cmds.map((c) => `\`${c || "(no command shown)"}\``).join(", ")}. `
+  + "Stop the ones you no longer need, such as servers, and do not restart them. If one is a result you are waiting for, say so and leave it running.";
 // At an agent's step cap OpenCode ends the request on an assistant message, which Claude models (and others) refuse
 // (anomalyco/opencode#56250, open on 2.5.1). The step's work is in the session: one user message gets its answer.
 const CAP_REFUSED = /prefill|must end with a user message|ending with a model turn/i;
@@ -382,7 +391,29 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
         save();
       }
       await b.wait(ses, TURN_TIMEOUT_MS);
-      await settle(b, ses, deps.now() + TURN_TIMEOUT_MS, deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))), deps.now, () => pendingMessages().length > 0);
+      const asked = new Set(s.jobsAsked ?? []);
+      const onWait = (w: { commands: string[]; since: number } | null) => {
+        if (JSON.stringify(w) === JSON.stringify(s.waitingJobs ?? null)) return;
+        if (w) s.waitingJobs = w; else delete s.waitingJobs;
+        save();
+      };
+      const r = await settle(b, ses, deps.now() + TURN_TIMEOUT_MS, deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))), deps.now, () => pendingMessages().length > 0, asked, onWait);
+      if (r.ask?.length) {
+        // Jobs still running 20 minutes after the turn ended: one turn asks the agent to stop the ones it does not need.
+        const cmds = r.ask.map((j) => j.command);
+        s.jobsAsked = [...asked, ...r.ask.map((j) => j.id)];
+        appendFileSync(join(cdir, "turns.jsonl"), JSON.stringify({ at: new Date(deps.now()).toISOString(), step: i + 1, agent: step.agent, session: ses.id, jobsAsked: cmds }) + "\n");
+        say(`step ${i + 1}: background jobs still running ${JOB_IDLE_MS / 60_000} min after the turn ended, asking the agent: ${cmds.join(", ")}`);
+        Object.assign(s, { next: STOP_JOBS(cmds), sent: false });
+        save();
+        continue;
+      }
+      if (r.left?.length) {
+        s.leftJobs = r.left.map((j) => j.command);
+        appendFileSync(join(cdir, "turns.jsonl"), JSON.stringify({ at: new Date(deps.now()).toISOString(), step: i + 1, agent: step.agent, session: ses.id, leftRunning: s.leftJobs }) + "\n");
+        say(`step ${i + 1}: stopped waiting at the turn deadline; left running: ${s.leftJobs.join(", ")}`);
+        save();
+      }
       // The operator's messages sent while the step ran go in at this turn boundary, before the step's decision.
       const fresh = pendingMessages();
       if (fresh.length) {
@@ -412,7 +443,11 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
         save();
         return { fail: `model error: ${turn.error.message || turn.error.type || "unknown"}` };
       }
-      if (d.decision === "done") { s.ended = true; save(); return { text: turn.text, ...(report ? { report } : {}) }; }
+      if (d.decision === "done") {
+        s.ended = true; save();
+        const left = s.leftJobs?.length ? `\n\nStill running when the step ended: ${s.leftJobs.map((c) => `\`${c}\``).join(", ")}` : "";
+        return { text: turn.text + left, ...(report ? { report } : {}) };
+      }
       if (d.decision === "stuck") { save(); return { fail: "stuck: 3 continue turns in a row changed no file" }; }
       if (s.turns >= MAX_TURNS) { save(); return { fail: `stopped at the ${MAX_TURNS}-turn cap` }; }
       s.next = d.decision === "continue" ? "continue" : CARRY_ON;
@@ -652,21 +687,39 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
 /** A turn is not over while background shell jobs it started are still running: OpenCode wakes the session with each
  *  result, and the agent works on. Wait for the results, then for the turn they wake, until none is left (plan
  *  2026-12-15-background-shell-step-end: a finished step's Coder ran on for 30 min beside the next steps). */
-async function settle(b: Backend, s: Session, deadline: number, sleep: (ms: number) => Promise<void>, now: () => number, hasMessages: () => boolean = () => false): Promise<void> {
-  if (!b.messages) return;
-  let waited = false;
-  while (now() < deadline) {
-    const msgs = await b.messages(s, 200);
-    if (pendingJobs(msgs).length) {
-      // An operator message goes in while the session only waits on its jobs (plan 2026-12-18-chain-messages).
-      if (hasMessages() && msgs[0]?.type === "idle") return;
-      waited = true; await sleep(5_000); continue;
+type Job = { id: string; command: string };
+/** Waits while the session's background jobs run (plan 2026-12-15-background-shell-step-end). Returns early with `ask`:
+ *  jobs not in `asked` that kept the idle session waiting for JOB_IDLE_MS (plan 2026-12-20-chain-job-wait); with
+ *  `left`: jobs still running at the deadline. `onWait` reports what the idle session waits on (null: nothing). */
+async function settle(b: Backend, s: Session, deadline: number, sleep: (ms: number) => Promise<void>, now: () => number, hasMessages: () => boolean = () => false,
+  asked: Set<string> = new Set(), onWait: (w: { commands: string[]; since: number } | null) => void = () => {}): Promise<{ ask?: Job[]; left?: Job[] }> {
+  if (!b.messages) return {};
+  let waited = false, idleSince: number | undefined, jobs: Job[] = [];
+  try {
+    while (now() < deadline) {
+      const msgs = await b.messages(s, 200);
+      jobs = pendingJobInfo(msgs);
+      if (jobs.length) {
+        const idle = msgs[0]?.type === "idle";
+        // An operator message goes in while the session only waits on its jobs (plan 2026-12-18-chain-messages).
+        if (hasMessages() && idle) return {};
+        if (idle) {
+          idleSince ??= now();
+          onWait({ commands: jobs.map((j) => j.command), since: idleSince });
+          const fresh = jobs.filter((j) => !asked.has(j.id));
+          if (fresh.length && now() - idleSince >= JOB_IDLE_MS) return { ask: fresh };
+        } else { idleSince = undefined; onWait(null); }
+        waited = true; await sleep(5_000); continue;
+      }
+      jobs = [];
+      idleSince = undefined; onWait(null);
+      if (!waited) return {};
+      waited = false;
+      await sleep(2_000);                                     // the result has landed: let the turn it wakes start
+      await b.wait(s, Math.max(1_000, deadline - now()));     // and run to its end; it may start new jobs: look again
     }
-    if (!waited) return;
-    waited = false;
-    await sleep(2_000);                                     // the result has landed: let the turn it wakes start
-    await b.wait(s, Math.max(1_000, deadline - now()));     // and run to its end; it may start new jobs: look again
-  }
+    return jobs.length ? { left: jobs } : {};
+  } finally { onWait(null); }
 }
 
 async function stepCount(b: Backend, s: Session, cap: number | null): Promise<number> {

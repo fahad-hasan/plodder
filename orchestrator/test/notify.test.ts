@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { DownWatch, taskNotes, type TaskSnap } from "../../dashboard/notify";
+import { DownWatch, StallWatch, quietOf, taskNotes, type TaskSnap } from "../../dashboard/notify";
 
 // Plan 2026-12-14-plodder-notifications: each chain step done, the chain ending, errors, downs over 2 minutes.
 const label = (a: string) => ({ planner: "Planner", coder: "Coder", judge: "Judge", approval: "Approval" }[a] ?? a);
@@ -108,5 +108,69 @@ describe("downs", () => {
     expect(w.update("The model server", false, 300_000, true)).toBeNull();
     expect(w.update("The model server", false, 310_000)).toBeNull();
     expect(w.update("The model server", false, 430_000)?.title).toBe("The model server is down");
+  });
+});
+
+// Plan 2026-12-20-chain-stall-alert: a running step quiet for 20 minutes is said once, again hourly, and its recovery.
+describe("stalls", () => {
+  const MIN = 60_000;
+  const t0 = 1_000_000_000;
+  const running = (o: object = {}) => ({ status: "running", sessions: ["ses_1"], started: t0, ...o });
+  const idleSess = { id: "ses_1", time: { busy: t0, idle: t0 + MIN } };
+
+  test("why it is quiet: a declared wait on a background job comes first, with the commands", () => {
+    const q = quietOf(running({ waitingJobs: { commands: ["node server.mjs"], since: t0 + 2 * MIN } }), idleSess);
+    expect(q).toEqual({ since: t0 + 2 * MIN, why: "the step finished its turn; the chain waits for the background job `node server.mjs`" });
+  });
+
+  test("why it is quiet: an idle session, no session yet, or nothing when busy or not running", () => {
+    expect(quietOf(running(), idleSess)).toEqual({ since: t0 + MIN, why: "the session is idle and the chain has not moved on" });
+    expect(quietOf(running({ sessions: [] }), undefined)).toEqual({ since: t0, why: "the step has not started a session" });
+    expect(quietOf(running(), { id: "ses_1", time: { busy: t0 + 2 * MIN, idle: t0 + MIN } })).toBeNull();   // busy: working
+    expect(quietOf(running(), { id: "ses_1", time: { busy: t0 } })).toBeNull();                              // first turn: no idle mark yet
+    expect(quietOf({ ...running(), status: "done" }, idleSess)).toBeNull();
+  });
+
+  const inp = (quiet: { since: number; why: string } | null, step = 2) =>
+    ({ id: "t1", project: "racer", title: "Add two new tracks", step, label: "Coder", quiet });
+  const q = { since: t0, why: "the step finished its turn; the chain waits for the background job `node server.mjs`" };
+
+  test("said once at 20 minutes, with the reason, and not at 19", () => {
+    const w = new StallWatch();
+    expect(w.update(inp(q), t0 + 19 * MIN)).toBeNull();
+    const n = w.update(inp(q), t0 + 20 * MIN)!;
+    expect(n.title).toBe("racer: Coder stuck for 20 min");
+    expect(n.body).toBe("The step finished its turn; the chain waits for the background job `node server.mjs`. Add two new tracks");
+    expect(n.task).toBe("t1");
+    expect(w.update(inp(q), t0 + 30 * MIN)).toBeNull();
+  });
+
+  test("said again an hour later while it stays quiet", () => {
+    const w = new StallWatch();
+    w.update(inp(q), t0 + 20 * MIN);
+    expect(w.update(inp(q), t0 + 79 * MIN)).toBeNull();
+    expect(w.update(inp(q), t0 + 80 * MIN)?.title).toBe("racer: Coder stuck for 80 min");
+  });
+
+  test("moving again when it is no longer quiet, or the chain went on to another step; nothing if it was never said", () => {
+    const w = new StallWatch();
+    w.update(inp(q), t0 + 25 * MIN);
+    const n = w.update(inp(null), t0 + 31 * MIN)!;
+    expect(n.title).toBe("racer: Coder moving again");
+    expect(n.body).toBe("After 31 min. Add two new tracks");
+    expect(w.update(inp(null), t0 + 32 * MIN)).toBeNull();
+    w.update(inp(q), t0 + 40 * MIN);
+    expect(w.update(inp({ since: t0 + 41 * MIN, why: "x" }, 3), t0 + 42 * MIN)?.title).toBe("racer: Coder moving again");
+    expect(new StallWatch().update(inp(null), t0)).toBeNull();
+  });
+
+  test("a model load holds it, and stuck() lists what the Now page shows", () => {
+    const w = new StallWatch();
+    expect(w.update(inp(q), t0 + 25 * MIN, true)).toBeNull();
+    expect(w.stuck(t0 + 25 * MIN)).toEqual({});
+    w.update(inp(q), t0 + 26 * MIN);
+    expect(w.stuck(t0 + 27 * MIN)).toEqual({ t1: { minutes: 27, why: q.why, step: 2 } });
+    w.forget(new Set());
+    expect(w.stuck(t0 + 28 * MIN)).toEqual({});
   });
 });

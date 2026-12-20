@@ -71,3 +71,53 @@ export class DownWatch {
     return { title: `${name} is down`, body: `Not answering for ${mins((now - s) / 60_000)}.`, tag };
   }
 }
+
+/** Plan 2026-12-20-chain-stall-alert: a running step whose session went quiet. */
+export const STALL_QUIET_MS = 20 * 60_000;
+export const STALL_REPEAT_MS = 60 * 60_000;
+export interface Quiet { since: number; why: string }
+const sessBusy = (s: any) => (s?.time?.busy ?? 0) > (s?.time?.idle ?? 0);   // as server.ts isBusy: no idle mark yet is busy
+
+/** Why a running step is quiet, and since when; null when it is working or not running. A wait the runner declared on
+ *  a background job comes first; then an idle session; then a step that has not started a session. `sess` is the
+ *  step's newest session from OpenCode's list. */
+export function quietOf(step: { status: string; sessions?: string[]; started?: number; waitingJobs?: { commands: string[]; since: number } }, sess: any): Quiet | null {
+  if (step.status !== "running") return null;
+  const w = step.waitingJobs;
+  if (w?.commands?.length) return { since: w.since, why: `the step finished its turn; the chain waits for the background job${w.commands.length === 1 ? "" : "s"} ${w.commands.map((c) => `\`${c}\``).join(", ")}` };
+  if (!step.sessions?.length) return step.started ? { since: step.started, why: "the step has not started a session" } : null;
+  if (sess && !sessBusy(sess) && sess.time?.idle) return { since: sess.time.idle, why: "the session is idle and the chain has not moved on" };
+  return null;
+}
+
+export interface StallIn { id: string; project: string; title: string; step: number; label: string; quiet: Quiet | null }
+
+/** Stalls: quiet for quietMs is said once, again every repeatMs, and "moving again" when it ends or the chain moves to
+ *  another step. `hold` (the queue is loading a model) says nothing and changes nothing. */
+export class StallWatch {
+  private told = new Map<string, { at: number; step: number; since: number; why: string }>();
+  constructor(private quietMs = STALL_QUIET_MS, private repeatMs = STALL_REPEAT_MS) {}
+  update(t: StallIn, now: number, hold = false): Note | null {
+    if (hold) return null;
+    const k = this.told.get(t.id), tag = `${t.id}-stall`;
+    if (!t.quiet || (k && k.step !== t.step)) {
+      if (!k) return null;
+      this.told.delete(t.id);
+      return { title: `${t.project}: ${t.label} moving again`, body: `After ${mins((now - k.since) / 60_000)}. ${t.title}`, tag, task: t.id };
+    }
+    const q = now - t.quiet.since;
+    if (q < this.quietMs) return null;
+    if (k) { k.why = t.quiet.why; if (now - k.at < this.repeatMs) return null; }
+    this.told.set(t.id, { at: now, step: t.step, since: t.quiet.since, why: t.quiet.why });
+    const why = t.quiet.why.charAt(0).toUpperCase() + t.quiet.why.slice(1);
+    return { title: `${t.project}: ${t.label} stuck for ${mins(q / 60_000)}`, body: `${why}. ${t.title}`, tag, task: t.id };
+  }
+  /** The stalls said and not over, for the Now and Queue pages. */
+  stuck(now: number): Record<string, { minutes: number; why: string; step: number }> {
+    const out: Record<string, { minutes: number; why: string; step: number }> = {};
+    for (const [id, k] of this.told) out[id] = { minutes: Math.round((now - k.since) / 60_000), why: k.why, step: k.step };
+    return out;
+  }
+  /** Drops tasks no longer running (their end has its own notification). */
+  forget(running: Set<string>) { for (const id of [...this.told.keys()]) if (!running.has(id)) this.told.delete(id); }
+}
