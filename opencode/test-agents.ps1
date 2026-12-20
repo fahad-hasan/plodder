@@ -126,6 +126,9 @@ try {
                 $wantReport = $id -in $reviewIds
                 Check "$id report part $(if ($wantReport) { 'present' } else { 'absent' })" ((Get-Content $path -Raw).Contains($reportLine) -eq $wantReport)
                 Check "$id harness_report $(if ($wantReport) { 'allowed' } else { 'not allowed' })" ((Allowed $id 'harness_report') -eq $wantReport)
+                # Only the Visual Review asks the harness for screenshots (plan 2026-12-20-visual-review-take-shots).
+                $wantShots = $id -like 'visual-review-*'
+                Check "$id harness_take_shots $(if ($wantShots) { 'allowed' } else { 'not allowed' })" ((Allowed $id 'harness_take_shots') -eq $wantShots)
             }
         }
 

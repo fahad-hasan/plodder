@@ -61,7 +61,7 @@
       "key": "visual-review", "label": "Visual Review",
       "description": "Compares screenshots of the product with the reference images and reports the biggest visible differences (read-only); a Coder fixes them each round",
       "prompt": "agents/visual-review.md", "steps": 20,
-      "tools": ["read", "glob", "grep", "list", "harness_report"],
+      "tools": ["read", "glob", "grep", "list", "harness_report", "harness_take_shots"],
       "models": { "opus": {} }
     },
     {
