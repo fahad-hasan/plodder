@@ -63,8 +63,8 @@ try:
     limited(lambda: spec.loader.exec_module(mod))
 except BaseException as e:  # a solution that fails to import scores 0
     result["errors"].append(f"import: {type(e).__name__}: {e}"[:300])
-    print(json.dumps(result))
-    sys.exit(0)
+    print(json.dumps(result), flush=True)
+    os._exit(0)
 
 for i, t in enumerate(tests):
     try:

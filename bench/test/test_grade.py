@@ -30,6 +30,12 @@ class Grade(unittest.TestCase):
         self.assertEqual(g["errors"], [])
         self.assertEqual(g["passed"], g["total"])
 
+    def test_solution_printing_non_ascii_grades(self):
+        # The grader's stdout is a pipe: cp1252 on the PC unless Python runs in UTF-8 mode.
+        g = bench.grade("t1_duration", 'print("1h30m \u2192 5400 s")\n' + REF)
+        self.assertEqual(g["errors"], [])
+        self.assertEqual(g["passed"], g["total"])
+
     def test_hanging_solution_times_out(self):
         # Hangs on import: one 10 s limit (a hang in every test costs 10 s per test).
         t0 = time.time()

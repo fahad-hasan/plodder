@@ -15,7 +15,6 @@ import json
 import os
 import random
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -155,12 +154,13 @@ def grade(task_id, code):
     d = os.path.realpath(d)
     with open(os.path.join(d, "solution.py"), "w", encoding="utf-8") as f:
         f.write(code)
-    cmd = [sys.executable, "-I", "-B", os.path.join(HERE, "grade_runner.py"), HERE, d, task_id]
-    if shutil.which("sandbox-exec"):   # the Mac; the PC has none and runs it as is (plan 2026-12-20-bench-grader-windows)
+    # -X utf8: an answer that prints or writes non-ASCII must score the same on the PC (cp1252) as on the Mac.
+    cmd = [sys.executable, "-X", "utf8", "-I", "-B", os.path.join(HERE, "grade_runner.py"), HERE, d, task_id]
+    if sys.platform == "darwin":   # sandboxed on the Mac; the PC runs it as is (plan 2026-12-20-bench-grader-windows)
         prof = os.path.join(d, "sandbox.sb")
         with open(prof, "w", encoding="utf-8") as f:
             f.write(SANDBOX.format(d=d))
-        cmd = ["sandbox-exec", "-f", prof] + cmd
+        cmd = ["/usr/bin/sandbox-exec", "-f", prof] + cmd
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180, cwd=d)
         return json.loads(p.stdout.strip().splitlines()[-1])
