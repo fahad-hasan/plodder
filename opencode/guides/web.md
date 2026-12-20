@@ -12,7 +12,7 @@ Lines about accounts, sessions and stored data apply only when the product has t
 - Sessions: http-only cookies (Secure when served over https); passwords stored only as a salted hash; requests that change data are refused from other sites (SameSite cookie or a token); signing out ends the session on the server.
 - Every page shows its main action as a visible button or link; after a form, say what happened and where to go next; errors say what went wrong and how to fix it.
 - README: how to start it, and how to get two test users (sign-up or seeded accounts).
-- New code: modules with one job each and clear interfaces between them, tuning values and settings in one place, no hidden shared state, so the next feature touches few files. Do not restructure code that already works.
+- New code: modules with one job each and clear interfaces between them, tuning values and settings in one place, no hidden shared state, so the next feature touches few files. Do not restructure code that already works unless the operator explicitly asks for it.
 - Tests you write: one test file per module or feature, each setting up what it needs, so one file runs alone with the test runner's own filter. While fixing, rerun only that file; run the whole suite before you call it done.
 
 ## Check
