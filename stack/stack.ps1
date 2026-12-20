@@ -29,6 +29,7 @@ param(
 )
 
 . (Join-Path $PSScriptRoot 'Paths.ps1')
+. (Join-Path $PSScriptRoot 'trim.ps1')
 $env:BROWSER = 'none'   # dev servers (vite open: true) must not open tabs on the desktop (plan 2026-12-10-browser-none)
 $TaskName     = 'LocalLLMStack'
 $LogDir       = Join-Path (Get-PlodderData) 'logs'
@@ -127,6 +128,8 @@ function Start-Strata($entry, [bool]$force) {
     Stop-Strata
     # The launch file from stack.json (context, VRAM reserve, drafter, vision; stack/strata.ts).
     Invoke-StackCli @('apply', [string]$entry.id) | ForEach-Object { Write-Host "  stack: $_" -ForegroundColor $(if ($_ -like 'note:*') { 'Yellow' } else { 'DarkGray' }) }
+    # Working sets grown with uptime would shrink the RAM copy Strata sizes at start (stack\trim.ps1).
+    Write-Host (Invoke-RamTrim) -ForegroundColor DarkGray
     Write-Host "Strata: starting $($entry.name) (profile $($entry.strataBase), port $($entry.port)); a cold start can take 10-15 minutes..." -ForegroundColor Yellow
     $r = Invoke-Strata @('runtime', 'start', '--profile', [string]$entry.strataBase)
     if ($r.Out) { $r.Out -split "`n" | Select-Object -Last 15 | ForEach-Object { Write-Host "  strata: $_" -ForegroundColor DarkGray } }

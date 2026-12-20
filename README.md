@@ -135,12 +135,13 @@ go in `data\bench\`. What to expect (2026-12-20, after the model move):
 | Model | pp8k | pp24k | tg_edit |
 |---|---|---|---|
 | Qwen4 TC IQ3_XXS | about 1500 | about 1530 | about 215 |
-| Qwen4 TC Q6_K | about 600-700 | about 800-900 | about 115-135 |
+| Qwen4 TC Q6_K | about 1250-1350 | about 1650 | about 130-135 |
 
-The first run after a model starts is slower. The Q6's long prompts are limited by the SSD: with this PC's RAM, Strata
-keeps none of the experts a long prompt needs in RAM, so a 24k prompt reads about 21 GB from `D:\Models`, and after
-many long prompts in a row the drive can slow to a tenth of that (2026-12-20: pp24k 85 on one run). The learned expert
-profile is not the cause; Strata's stock profile measured no faster. `-Suite full` also runs the quality suite and takes much longer.
+The first run after a model starts is slower. The Q6's long prompts depend on RAM: Strata sizes its RAM copy of the
+experts from the RAM Windows reports free at start, and programs' working sets grow the longer the PC stays up. So
+every model start first empties them (`stack\trim.ps1`, through the task `PlodderTrim`; the stack log shows
+`RAM: working sets emptied, available X -> Y GB`). Without it, after a week of uptime, the Q6 read 24k prompts at
+800-900. If the log says `RAM: trim skipped`, run `stack\install.ps1` again. `-Suite full` also runs the quality suite and takes much longer.
 
 ## How changes arrive
 

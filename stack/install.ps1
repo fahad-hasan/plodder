@@ -3,6 +3,7 @@
 #   - registers the scheduled task "Plodder": at logon, in the desktop session, not elevated, runs the exe;
 #   - makes "Plodder" shortcuts in the Start menu and on the desktop, carrying the app id Plodder.App, so
 #     notifications and the taskbar name Plodder;
+#   - registers the task "PlodderTrim" (highest privileges, inline code): stack.ps1 runs it before a model starts;
 #   - starts it now (-NoStart: not).
 # install.ps1 -Uninstall stops it and removes the task, the shortcuts and the exe. Works over SSH (the task runs it
 # in the desktop session).
@@ -30,6 +31,7 @@ if ($Uninstall) {
     Stop-Plodder
     if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false }
     foreach ($l in $Links) { Remove-Item $l -ErrorAction SilentlyContinue }
+    if (Get-ScheduledTask -TaskName 'PlodderTrim' -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName 'PlodderTrim' -Confirm:$false }
     Start-Sleep 1; Remove-Item $Exe -ErrorAction SilentlyContinue
     "Plodder removed: task, shortcuts and $Exe."
     exit 0
@@ -52,6 +54,8 @@ Register-ScheduledTask -TaskName $TaskName -Force -Description "Plodder app (tra
     -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero)) `
     -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $user) | Out-Null
 "task $TaskName registered"
+. (Join-Path $PSScriptRoot 'trim.ps1'); Register-TrimTask   # empties working sets before a model starts
+"task PlodderTrim registered"
 
 # 3. Shortcuts with the app id (System.AppUserModel.ID, set through the shortcut's property store).
 Add-Type -TypeDefinition @'
