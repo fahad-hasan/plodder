@@ -1,24 +1,25 @@
 # Guide: game
 
-Read by the worker (Build) and the judge (Check), so both work to the same standard.
+The harness gives the Build part to the agents that build and the Check part to the agents that check, so both work to the same standard.
 
-## Build (worker)
+## Build
 
-- Input: decide once, in one place, what each input does and how the game's directions and coordinates map to what the player sees, and use that everywhere input, game state and drawing meet. Check the whole chain in a test that uses the game's real view (its camera or screen transform), not a formula you re-derive: apply an input, step the game, and assert where things end up on screen.
-- Time: in a real-time game every movement, timer and effect scales by the frame time, with large frame gaps clamped, so it plays the same at 60 and 144 frames per second.
-- Tune for the player: set pace and difficulty from what a player would experience (how long a round takes, how fast things move on screen, how much time there is to react), not only from tests passing.
-- Keep the loop whole: start, play, win, lose and restart work at the end of every milestone.
-- Budget: reuse what you can, and create nothing inside the frame loop.
-- Maintainable and extensible: split the code into modules with one job each and clear interfaces between them, keep tuning values and settings in one place, and avoid hidden shared state, so the next feature touches few files and each part can be tested on its own.
-- Tests: write them so each part can run on its own (it sets up what it needs, and the test command takes a part's name), so a fix reruns only the failing part; run the whole suite once before you call it done.
+- Directions: one module says what each input does and which way up, right and forward are on screen; input, movement and drawing all use it and none repeats a sign or axis.
+- Test that through the game's real camera or screen transform: apply an input, step the game, and assert the on-screen position moved the way the input says (the right key gives a larger screen x).
+- Time: in a real-time game everything runs on elapsed time (frame time or a fixed step), one frame's gap capped at about 0.1 s, so it plays the same at 60 and 144 frames per second.
+- Tune by playing a round: a new player can react in time, and doing nothing does not win.
+- Keep the loop whole: start, play, every ending the spec has, and restart work whenever you finish a milestone or task.
+- Frame rate: do not allocate every frame (objects, arrays, geometry, materials, textures, page elements); make them once and reuse them.
+- New code: modules with one job each and clear interfaces between them, tuning values and settings in one place, no hidden shared state, so the next feature touches few files. Do not restructure code that already works.
+- Tests you write: one test file per module or feature, each setting up what it needs, so one file runs alone with the test runner's own filter. While fixing, rerun only that file; run the whole suite before you call it done.
 
-## Check (judge)
+## Check
 
-Play it the way a player would, with the real keys, mouse or touch, and watch the screen.
+Play it the way a player would, with the real keys, mouse or touch, and look at screenshots.
 
-- Input first: try each input on its own and look: see it on the screen (a screenshot before and after), not a value read from the game's state. What happens on screen matches what the input says (its label, the help screen, the spec): a direction moves things that way as the player sees it, a click acts on what is under the pointer, a key shown on screen does what it is shown doing. A script written from the code shares the code's mistakes, so check each input by eye before you automate anything.
-- Feel: responses arrive when the player acts, at a pace the player can follow; no sudden jumps, a view that loses what the player controls, or things that pass through each other when they should not.
-- The loop: start, play a full round, win, lose, restart. Scores, timers, turns and lives count what the rules say; anything the game saves survives a reload.
-- Challenge: the game asks something of the player. If it can be won without trying, or lost without the player doing anything wrong, report it.
-- Look: what the spec asks for is on screen and readable at the default window size; nothing flickers, vanishes, or draws over something it should not.
-- Speed: a real-time game keeps its frame rate in the busiest moment, not only on the start screen.
+- Input first. For each input: screenshot, send that one real key, click or touch (hold a key about a second), screenshot again, read both, and say which way things moved on screen. That must match the input's label, help screen or spec: the right key moves things right as the player sees it, a click acts on what is under the pointer. Do not settle this from the game's state or code: they share the code's mistakes.
+- Feel: take 3 to 5 screenshots 200 ms apart while holding an input: the controlled thing moves a little each shot, stays in view, and stops at solid things.
+- The loop: start, play a round, reach each ending the spec has, restart. If you cannot reach an ending by playing, say so; that alone is not a bug. Scores, timers, turns and lives count what the rules say; anything the game saves survives a reload.
+- Challenge: send no input for a round: it must not win. Play sensibly: it must not be lost in the first seconds. If either fails, report it as a major.
+- Look: what the spec asks for is on screen and readable at the size it opens in; nothing flickers, vanishes, or draws over something it should not.
+- Speed: count requestAnimationFrame calls for 2 s in the busiest moment and report the number.
