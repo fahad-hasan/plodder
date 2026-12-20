@@ -26,7 +26,8 @@ export function parseModelRef(ref: string): { providerID: string; id: string; va
   return { providerID: m.slice(0, slash), id: m.slice(slash + 1), ...(variant ? { variant } : {}) };
 }
 
-/** OpenCode's "strata" provider: the default model as "local", with its variants. */
+/** OpenCode's "strata" provider: the default model as "local", with its variants. Requests carry the name Strata
+ *  serves the model under (id), so a Strata preset keeps its own name (plan 2026-12-20-strata-standard-setup). */
 export function opencodeProvider(s: Stack): any {
   const m = s.models.find((x) => x.id === s.defaultModel)!;
   const variants: Record<string, Record<string, unknown>> = {};
@@ -37,7 +38,7 @@ export function opencodeProvider(s: Stack): any {
   }
   return {
     npm: "@ai-sdk/openai-compatible", name: "Strata (Local)", options: { baseURL: `http://localhost:${m.port}/v1`, apiKey: "none" },
-    models: { [MODEL]: { name: m.name, limit: { context: m.context, output: m.outputLimit }, attachment: m.vision,
+    models: { [MODEL]: { id: m.servedName, name: m.name, limit: { context: m.context, output: m.outputLimit }, attachment: m.vision,
       modalities: { input: m.vision ? ["text", "image"] : ["text"], output: ["text"] }, variants } },
   };
 }

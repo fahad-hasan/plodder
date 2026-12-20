@@ -32,6 +32,13 @@ describe("opencodeProvider", () => {
     expect(local.limit).toEqual({ context: 262144, output: 40960 });
   });
   test("vision: images in", () => expect(local.modalities.input).toEqual(["text", "image"]));
+  // Plan 2026-12-20-strata-standard-setup: OpenCode keeps "local"; requests carry the name Strata serves.
+  test("requests use the default model's served name", () => {
+    const d = s.models.find((x) => x.id === s.defaultModel)!;
+    expect(local.id).toBe(d.servedName);
+    const other = { ...s, models: s.models.map((x) => x.id === s.defaultModel ? { ...x, servedName: "qwen4-35b-a3b-custom-x" } : x) };
+    expect(opencodeProvider(other).models.local.id).toBe("qwen4-35b-a3b-custom-x");
+  });
   test("the three levels and each cap in use", () => {
     expect(local.variants).toEqual({
       low: { reasoning_effort: "low" }, high: { reasoning_effort: "high" }, xhigh: { reasoning_effort: "xhigh" },

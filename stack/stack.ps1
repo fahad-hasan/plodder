@@ -1,6 +1,6 @@
 # stack.ps1: starts, restarts or stops Plodder's model stack from stack.json (plan 2026-12-19-plodder-takeover-plan,
 # Task 6; replaces start_llm_remote.ps1, Strata only). Idempotent:
-#   1. the Strata model  - stack.json's model, its launch file written from stack.json (stack/cli.ts apply)
+#   1. the Strata model  - stack.json's model: a Strata preset, started as Strata set it up
 #   2. OpenCode service  - on http://127.0.0.1:<ports.opencode>, its "strata" provider written from stack.json
 #   3. Tailscale serve   - the tailnet -> OpenCode (stack.json tailscaleServe)
 # Then prints the status of all three. Nothing restarts that is already right, unless -Action Restart.
@@ -122,11 +122,12 @@ function Stop-Strata {
 function Start-Strata($entry, [bool]$force) {
     $running = Get-RunningModel
     if (-not $force -and $running -and $running.Id -eq $entry.id) { Write-Host "Strata: already running $($entry.name)" -ForegroundColor Green; return }
-    # Build the launch file first, writing nothing: a value apply cannot use (an unsupported drafter, a misspelt
-    # strataBase) refuses the start here, while the running model still runs.
+    # Check the model first, writing nothing: a model stack.json cannot start refuses the start here, while the
+    # running model still runs.
     [void](Invoke-StackCli @('apply', [string]$entry.id, '--dry'))
     Stop-Strata
-    # The launch file from stack.json (context, VRAM reserve, drafter, vision; stack/strata.ts).
+    # OpenCode's fragment for this model. Strata's launch files are Strata's own (its preset); nothing here edits
+    # them (plan 2026-12-20-strata-standard-setup).
     Invoke-StackCli @('apply', [string]$entry.id) | ForEach-Object { Write-Host "  stack: $_" -ForegroundColor $(if ($_ -like 'note:*') { 'Yellow' } else { 'DarkGray' }) }
     # Working sets grown with uptime would shrink the RAM copy Strata sizes at start (stack\trim.ps1).
     Write-Host (Invoke-RamTrim) -ForegroundColor DarkGray

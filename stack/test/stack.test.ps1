@@ -112,13 +112,13 @@ Check 'sync: an unlisted agent on an old copy goes to the plain model' ([bool]$o
 Check 'sync: a cloud agent kept' $oc.agents.'planner-opus'.model 'anthropic/claude-opus-5-5'
 Check 'sync: second run, no change' (Sync-OpencodeConfig) $false
 
-# 9. Final review I1: a launch file apply cannot build (an unsupported drafter, a misspelt strataBase) refuses the
-#    start before anything is stopped, so the running model keeps running.
+# 9. Final review I1: a model apply refuses (not in stack.json, a bad stack.json) refuses the start before anything
+#    is stopped, so the running model keeps running.
 $script:state = @{ 'launch-q6' = 'ready'; 'launch-iq3' = 'stopped' }; $script:portOpen = $true; $script:calls = @(); $script:cli = @()
 function Get-RunningModel { return [pscustomobject]@{ Id = 'q6' } }
-function Invoke-StackCli([string[]]$Arguments) { $script:cli += ($Arguments -join ' '); if ($Arguments[0] -eq 'apply') { throw 'drafter mtp is not supported yet' }; return @() }
+function Invoke-StackCli([string[]]$Arguments) { $script:cli += ($Arguments -join ' '); if ($Arguments[0] -eq 'apply') { throw 'no model "iq3" in stack.json' }; return @() }
 try { Start-Strata $IQ $true; $err = '' } catch { $err = "$_" }
-Check 'apply fails: the start is refused' ([bool]($err -match 'not supported')) $true
+Check 'apply fails: the start is refused' ([bool]($err -match 'no model')) $true
 Check 'apply fails: the dry run came first' ($script:cli -join ' | ') 'apply iq3 --dry'
 Check 'apply fails: nothing stopped' ($script:calls -join ' | ') ''
 Check 'apply fails: Q6 still serving' $script:state['launch-q6'] 'ready'

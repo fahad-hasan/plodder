@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readStack } from "../stack";
@@ -8,10 +8,10 @@ import { repoRoot } from "../paths";
 // Plan 2026-12-19-plodder-takeover-plan, Task 3: one stack.json; one plain line per problem.
 const REPO_STACK = join(repoRoot(), "stack.json");
 const Q6 = "qwen4-35b-a3b-strata-thinkingcap-q6", IQ3 = "qwen4-35b-a3b-strata-thinkingcap-iq3";
-const m = { id: Q6, name: "Qwen4 TC Q6_K", strataBase: "launch-tcap-q6-256k", port: 8890, context: 262144, outputLimit: 40960,
-  effort: "xhigh", drafter: "dflash2", draftWindow: 5, draftConf: 0.65, vision: true, vramReserveMiB: 1536 };
-const m2 = { ...m, id: IQ3, name: "Qwen4 TC IQ3_XXS", strataBase: "launch-gsq-rco-iq3_xxs-256k", effort: "high" };
-const ok = { defaultModel: Q6, ports: { opencode: 4096, dashboard: 4097 }, models: [m, m2], drafters: { dflash2: { pack: "p", vocab: "v" } }, agents: { "harness-worker": { effort: "high", thinking: 6144 } } };
+const m = { id: Q6, name: "Qwen4 TC Q6_K", strataBase: "launch-tcap-q6-256k", servedName: "qwen4-35b-a3b-custom-thinkingcap-q6_k", port: 8890,
+  context: 262144, outputLimit: 40960, vision: true };
+const m2 = { ...m, id: IQ3, name: "Qwen4 TC IQ3_XXS", strataBase: "launch-gsq-rco-iq3_xxs-256k", servedName: "qwen4-35b-a3b-custom-thinkingcap-rco-iq3-xxs" };
+const ok = { defaultModel: Q6, ports: { opencode: 4096, dashboard: 4097 }, models: [m, m2], agents: { "harness-worker": { effort: "high", thinking: 6144 } } };
 const dir = mkdtempSync(join(tmpdir(), "stack-test-"));
 let n = 0;
 const fileWith = (text: string) => { const f = join(dir, `s${n++}.json`); writeFileSync(f, text); return f; };
@@ -35,11 +35,17 @@ describe("stack.json", () => {
   test("a misspelt key", () => {
     expect(errs({ ...ok, models: [{ ...m, effrot: "high" }, m2] })).toEqual([`models[0] (${Q6}): unknown key "effrot"`]);
   });
-  test("a bad effort", () => {
-    expect(errs(withModel({ effort: "max" }))).toEqual([`models[0] (${Q6}): effort must be low, high or xhigh`]);
+  // Plan 2026-12-20-strata-standard-setup: Strata's own settings live in the Strata preset, not in stack.json.
+  test("a setting Strata owns says where it lives now", () => {
+    const now = (k: string) => `models[0] (${Q6}): ${k} is Strata's own setting now: give it when the model is set up (strata launch --save-preset), not in stack.json`;
+    expect(errs(withModel({ effort: "xhigh", drafter: "dflash2", draftWindow: 5, draftConf: 0.65, draftTap: "block-input", vramReserveMiB: 1536 })))
+      .toEqual(["effort", "drafter", "draftWindow", "draftConf", "draftTap", "vramReserveMiB"].map(now));
+    expect(errs({ ...ok, drafters: { dflash2: { pack: "p", vocab: "v" } } }))
+      .toEqual(["drafters is Strata's own setting now: give it when the model is set up (strata launch --save-preset), not in stack.json"]);
   });
-  test("a bad drafter", () => {
-    expect(errs(withModel({ drafter: "eagle" }))).toEqual([`models[0] (${Q6}): drafter must be dflash2, mtp or off`]);
+  test("the name Strata serves the model under is needed", () => {
+    const { servedName, ...noName } = m;
+    expect(errs({ ...ok, models: [noName, m2] })).toEqual([`models[0] (${Q6}): servedName is missing`]);
   });
   test("a default that is not a model", () => {
     expect(errs({ ...ok, defaultModel: "nope" })).toEqual(['defaultModel "nope" is not a model id']);
@@ -71,21 +77,26 @@ describe("cli.ts", () => {
     return { code: p.exitCode, out: p.stdout.toString().trim() };
   };
   test("check: ok", () => expect(cli(["check"], fileWith(JSON.stringify(ok)))).toEqual({ code: 0, out: "ok" }));
+  // Plan 2026-12-20-strata-standard-setup: apply leaves Strata's launch files alone; it writes OpenCode's fragment only.
+  test("apply: writes the OpenCode fragment and no Strata file", () => {
+    const data = mkdtempSync(join(tmpdir(), "stack-data-")), launch = mkdtempSync(join(tmpdir(), "stack-launch-"));
+    const lf = join(launch, "tcap-q6-256k.json"), before = JSON.stringify({ exe: "component:strata", args: ["--x"] });
+    writeFileSync(lf, before);
+    const p = Bun.spawnSync([process.execPath, "run", join(repoRoot(), "stack", "cli.ts"), "apply", Q6],
+      { env: { ...process.env, PLODDER_STACK: fileWith(JSON.stringify(ok)), PLODDER_DATA: data, PLODDER_STRATA_LAUNCH: launch } });
+    expect(p.exitCode).toBe(0);
+    expect(readdirSync(launch)).toEqual(["tcap-q6-256k.json"]);
+    expect(readFileSync(lf, "utf8")).toBe(before);
+    const frag = JSON.parse(readFileSync(join(data, "generated", "opencode-stack.json"), "utf8"));
+    expect(frag.provider.strata.models.local.id).toBe(m.servedName);
+  });
   test("check: one line per problem, exit 1", () => {
     expect(cli(["check"], fileWith(JSON.stringify({ ...ok, defaultModel: "nope", models: [{ ...m, effrot: 1 }, m2] }))))
       .toEqual({ code: 1, out: `models[0] (${Q6}): unknown key "effrot"\ndefaultModel "nope" is not a model id` });
   });
 });
 
-describe("drafters", () => {
-  test("a dflash2 model needs the drafter files", () => {
-    const { drafters, ...noDrafters } = ok;
-    expect(errs(noDrafters)).toEqual([`models[0] (${Q6}): drafter dflash2 needs drafters.dflash2 (its pack and vocab files)`, `models[1] (${IQ3}): drafter dflash2 needs drafters.dflash2 (its pack and vocab files)`]);
-  });
-  test("an unknown drafter and a missing file", () => {
-    expect(errs({ ...ok, drafters: { dflash2: { pack: "p" }, eagle: {} } })).toEqual(["drafters.dflash2: vocab is missing", 'drafters: unknown drafter "eagle"']);
-  });
-  test("draftTap is one word", () => expect(errs(withModel({ draftTap: "block input" }))).toEqual([`models[0] (${Q6}): draftTap must be one word (e.g. block-input)`]));
+describe("agents", () => {
   // Final review I7: an agent id OpenCode does not have is refused (it would be skipped without a word on Restart).
   test("agents: an id not in opencode/agents.json is refused", () => {
     const repo = mkdtempSync(join(tmpdir(), "stack-agents-"));
