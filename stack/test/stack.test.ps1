@@ -215,5 +215,14 @@ Check 'commit: a quote in the key kept' ([bool]((& $git -C $repo log -1 --format
 $text = Get-Content $Script -Raw
 foreach ($w in 'unsloth', 'llama', '8080') { Check "no '$w' in stack.ps1" ([bool]($text -match $w)) $false }
 
+# 10. Plan 2026-12-20-strata-standard-setup: the CLI is the desktop app's (control\bin\strata.cmd); the newest
+#     %LOCALAPPDATA%\Strata\terminal folder only when the app has none (terminal\0.1.76 outlived app 0.2.35).
+$app = Join-Path $tmp 'app'; $term = Join-Path $tmp 'terminal'
+foreach ($d in "$app\control\bin", "$term\0.1.76\bin", "$term\0.1.9\bin") { New-Item -ItemType Directory -Force $d | Out-Null }
+foreach ($f in "$app\control\bin\strata.cmd", "$term\0.1.76\bin\strata.cmd", "$term\0.1.9\bin\strata.cmd") { Set-Content $f '' }
+Check 'cli: the app first' (Get-StrataCmd "`"$app`"" $term) "$app\control\bin\strata.cmd"
+Check 'cli: no app, the newest terminal' (Get-StrataCmd '' $term) "$term\0.1.76\bin\strata.cmd"
+Check 'cli: an app folder without the CLI' (Get-StrataCmd $term $term) "$term\0.1.76\bin\strata.cmd"
+
 Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
 if ($fails) { "$fails FAILED"; exit 1 } else { 'ALL OK'; exit 0 }

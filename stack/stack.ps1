@@ -78,8 +78,12 @@ function Get-StrataModels {
     foreach ($m in @($Stack.models)) { if ($m -and -not $seen.ContainsKey([string]$m.strataBase)) { $seen[[string]$m.strataBase] = $true; $out += $m } }
     return ,$out
 }
-function Get-StrataCmd {
-    $root = Join-Path $env:LOCALAPPDATA 'Strata\terminal'
+# The desktop app's CLI (it is what `strata update --app` updates); the newest %LOCALAPPDATA%\Strata\terminal
+# folder only without one: that folder is not updated with the app (0.1.76 under app 0.2.35, plan
+# 2026-12-20-strata-standard-setup) and its CLI writes the old run configs.
+function Get-StrataCmd([string]$appDir = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Strata' -ErrorAction SilentlyContinue).InstallLocation,
+                       [string]$root = (Join-Path $env:LOCALAPPDATA 'Strata\terminal')) {
+    if ($appDir) { $app = Join-Path $appDir.Trim('"') 'control\bin\strata.cmd'; if (Test-Path $app) { return $app } }
     $dir = Get-ChildItem $root -Directory -ErrorAction SilentlyContinue |
         Sort-Object { try { [version]$_.Name } catch { [version]'0.0' } } -Descending | Select-Object -First 1
     if (-not $dir) { throw "Strata is not installed (no $root)" }
