@@ -84,10 +84,11 @@ model used were deleted on 2026-12-20 (`_unused`). Stop the model first.
 
 ## Add a model
 
-Stop the model first (**Stop stack**). Strata's command is:
+Stop the model first (**Stop stack**). Strata's command is the desktop app's CLI (not the older one under
+`%LOCALAPPDATA%\Strata\terminal`, which the app does not update):
 
 ```
-$strata = (Get-ChildItem "$env:LOCALAPPDATA\Strata\terminal\*\bin\strata.cmd" | Select-Object -Last 1).FullName
+. D:\Code\plodder\stack\Paths.ps1; $strata = Get-StrataCmd
 ```
 
 1. Download into `D:\Models`:
@@ -96,14 +97,18 @@ $strata = (Get-ChildItem "$env:LOCALAPPDATA\Strata\terminal\*\bin\strata.cmd" | 
    (`Qwen4_<Name>_<Quant>`). `download_model.ps1 -Status` shows progress. Once a model has an entry with a
    `folder`, `-Model <id>` downloads straight into that folder.
 2. See what Strata makes of it (changes nothing): `& $strata scan D:\Models\<folder>`
-3. Let Strata prepare it and write its launch file, the way the IQ3 was added on 2026-12-19. `--model` names the
-   layout Strata knows that the files match (`& $strata launch --help` lists them; the IQ3 is `GSQ-RCO-IQ3_XXS`).
-   Add `--plan` first to see what it would do without changing anything:
-   `& $strata launch --model <layout> --model-path D:\Models\<folder> --custom-label <name> --data-dir D:\Models\_strata --context 256k --drafting dflash2 --effort high --tune skip --port 8890`
-   If Strata wants its own file names, make hard links under those names in a `strata-names\` folder (the IQ3
-   folder does this) and give that folder as `--model-path`. `--vision off` skips the 0.9 GB picture reader.
+3. Let Strata set it up as a preset: add it to `stack\presets.ps1` (an entry in its table and its `-Preset` list; `model` names the layout
+   Strata knows that the files match, `& $strata launch --help` lists them) and run
+   `powershell -File D:\Code\plodder\stack\presets.ps1 -Preset <name> -Plan` to see what Strata would do, then
+   without `-Plan` to set it up. Strata chooses the engine, drafting and memory plan; the script adds this PC's
+   tunings through Strata's own `--set` (VRAM reserve, RAM headroom; why is in the script). Setting up also starts
+   it: stop it with `& $strata launch --stop --preset <name>`. Never edit Strata's launch files by hand.
+   If Strata wants its own file names, make hard links under those names in a `strata-names\` folder (both
+   models' folders do this) and point the preset at that folder. Strata finds the picture reader (`mmproj-*.gguf`)
+   in the same folder.
 4. Add an entry to `models` in `stack.json`. Copy an existing one, set `id`, `name` and `folder`, and set
-   `strataBase` to `launch-<launch file name>` (the files are in `%LOCALAPPDATA%\Strata\launch`).
+   `strataBase` to `launch-<preset name>`.
+   After a Strata update, run `presets.ps1` again for each model, then Restart.
 5. **Activate** it in the tray, then run a Speed check.
 
 `& $strata models list` shows the models Strata knows and whether their files are present.
@@ -130,18 +135,20 @@ powershell -File D:\Code\plodder\bench\run.ps1 -Suite speed -Label <name>
 ```
 
 It measures the model that is running and names it in the results (run it only when no queue job is working; the tray asks first if one is) and prints `pp8k <n> tg_edit <n>` (prompt and generation tokens per second). Results
-go in `data\bench\`. What to expect (2026-12-20, after the model move):
+go in `data\bench\`. What to expect (2026-12-20, Strata presets, app 0.2.35):
 
-| Model | pp8k | pp24k | tg_edit |
-|---|---|---|---|
-| Qwen4 TC IQ3_XXS | about 1500 | about 1530 | about 215 |
-| Qwen4 TC Q6_K | about 1250-1350 | about 1650 | about 130-135 |
+| Model | pp8k | pp24k | tg_code | tg_edit |
+|---|---|---|---|---|
+| Qwen4 TC IQ3_XXS | about 1500 | about 1520 | about 140 | about 240 |
+| Qwen4 TC Q6_K | about 1300-1540 | about 1560 | about 85-94 | about 140 |
 
 The first run after a model starts is slower. The Q6's long prompts depend on RAM: Strata sizes its RAM copy of the
 experts from the RAM Windows reports free at start, and programs' working sets grow the longer the PC stays up. So
 every model start first empties them (`stack\trim.ps1`, through the task `PlodderTrim`; the stack log shows
 `RAM: working sets emptied, available X -> Y GB`). Without it, after a week of uptime, the Q6 read 24k prompts at
-800-900. If the log says `RAM: trim skipped`, run `stack\install.ps1` again. `-Suite full` also runs the quality suite and takes much longer.
+800-900. If the log says `RAM: trim skipped`, run `stack\install.ps1` again. `-Suite full` also runs the quality suite and takes much longer. Its grader uses macOS's `sandbox-exec`, so on the PC
+every answer scores 0: run the quality suite from the Mac through a tunnel to port 8890 (`bench/bench.py quality`
+with `BENCH_BASE`).
 
 ## How changes arrive
 

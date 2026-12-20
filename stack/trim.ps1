@@ -37,6 +37,11 @@ function Register-TrimTask([string]$Name = 'PlodderTrim') {
 
 # Returns one line. Never throws: a start goes on without the trim, slower on long prompts. -ViaTask uses the task
 # even when elevated (tests).
+# The trim task has finished this start's run: not running, run since $t0, and its result in. Windows can show it Ready
+# while LastTaskResult still reads 267009 (0x41301 SCHED_S_TASK_RUNNING); that is not a result yet.
+function Test-TrimTaskDone([string]$state, $info, [datetime]$t0) {
+    $state -ne 'Running' -and $info.LastRunTime -ge $t0.AddSeconds(-2) -and $info.LastTaskResult -ne 267009
+}
 function Invoke-RamTrim([string]$TaskName = 'PlodderTrim', [switch]$ViaTask) {
     try {
         $before = Get-AvailableGB
@@ -52,7 +57,7 @@ function Invoke-RamTrim([string]$TaskName = 'PlodderTrim', [switch]$ViaTask) {
             for ($i = 0; $i -lt 60 -and -not $done; $i++) {
                 Start-Sleep -Milliseconds 500
                 $info = Get-ScheduledTaskInfo -TaskName $TaskName
-                $done = (Get-ScheduledTask -TaskName $TaskName).State -ne 'Running' -and $info.LastRunTime -ge $t0.AddSeconds(-2)
+                $done = Test-TrimTaskDone ([string](Get-ScheduledTask -TaskName $TaskName).State) $info $t0
             }
             if (-not $done) { return "RAM: trim skipped (task $TaskName did not finish in 30 s)" }
             $code = $info.LastTaskResult

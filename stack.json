@@ -22,7 +22,7 @@
       "context": 262144,
       "outputLimit": 40960,
       "vision": true,
-      "_notes": "BottleCap ThinkingCap RCO-IQ3_XXS, live since 2026-12-19 (plan 2026-12-19-thinkingcap-iq3xxs). Its launch file is the hand-made q4-lite one until the Strata preset replaces it (plan 2026-12-20-strata-standard-setup)."
+      "_notes": "BottleCap ThinkingCap RCO-IQ3_XXS, live since 2026-12-19 (plan 2026-12-19-thinkingcap-iq3xxs). Strata preset since 2026-12-20: stack\\presets.ps1 (plan 2026-12-20-strata-standard-setup)."
     },
     {
       "id": "qwen4-35b-a3b-strata-thinkingcap-q6", "folder": "D:\\Models\\Qwen4_ThinkingCap_Q6_K",
@@ -32,7 +32,7 @@
       "context": 262144,
       "outputLimit": 40960,
       "vision": true,
-      "_notes": "BottleCap ThinkingCap Q6_K (plan 2026-12-14-thinkingcap-trial)."
+      "_notes": "BottleCap ThinkingCap Q6_K (plan 2026-12-14-thinkingcap-trial). Strata preset since 2026-12-20: stack\\presets.ps1."
     }
   ],
   "agents": {
