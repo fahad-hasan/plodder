@@ -3,7 +3,7 @@ import { appendFileSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, ex
 import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { runChain, type ChainFile, type ChainState } from "../src/chain";
-import type { Finding, Step } from "../src/chainlogic";
+import type { Finding, ShotView, Step } from "../src/chainlogic";
 import type { Backend, Session, Turn } from "../src/opencode";
 
 type Behaviour = (ctx: { agent: string; text: string; root: string; session: string }) => string;
@@ -15,6 +15,7 @@ class FakeBackend implements Backend {
   turnSteps: number[] = [];         // assistant messages per turn, by prompt number (default 1), through messages()
   bareTurns = new Set<number>();    // prompt numbers (1-based) whose turn ends in reasoning only (Turn.endedBare)
   reports = new Map<number, Finding[]>();   // prompt numbers (1-based) whose turn called harness_report (Turn.report)
+  shots = new Map<number, ShotView[]>();    // a Visual Review's own prompt numbers whose turn called harness_take_shots (Turn.shots)
   constructor(private root: string, private behave: Behaviour) {}
   models: (string | undefined)[] = [];   // the model each createSession asked for (plan 2026-12-15-coder-effort-dropdown)
   async createSession(_dir: string, agent: string, title: string, model?: string): Promise<Session> {
@@ -33,7 +34,12 @@ class FakeBackend implements Backend {
   async lastTurn(s: Session): Promise<Turn> {
     const text = this.sessions.get(s.id)?.replies.at(-1) ?? "";
     return { text, inputTokens: 100, outputTokens: 10, reasoningTokens: 0, toolCalls: 1, ...(this.bareTurns.has(this.prompts().length) ? { endedBare: true } : {}),
-      ...(this.reports.has(this.prompts().length) ? { report: this.reports.get(this.prompts().length) } : {}) };
+      ...(this.reports.has(this.prompts().length) ? { report: this.reports.get(this.prompts().length) } : {}),
+      ...(this.shotsFor(s) ? { shots: this.shotsFor(s) } : {}) };
+  }
+  private shotsFor(s: Session): ShotView[] | undefined {
+    const agent = this.sessions.get(s.id)?.agent ?? "";
+    return agent.startsWith("visual-review") ? this.shots.get(this.prompts(agent).length) : undefined;
   }
   async messages(_s: Session, _limit: number): Promise<any[]> {
     const n = this.turnSteps[this.prompts().length - 1] ?? 1;
@@ -526,6 +532,136 @@ describe("runChain", () => {
     expect(first).toContain(".harness/shots.json");
     expect(first).toContain("sheet.png");
     expect(first).not.toContain("Write .harness/shots.json");
+  });
+
+  // plan 2026-12-20-visual-review-take-shots: the Visual Review asks for views; a low-effort local Coder takes them.
+  describe("take_shots", () => {
+    const EFF = () => ({ low: "local/low", high: "local/high", xhigh: "local/xhigh" });
+    const view: ShotView = { name: "coast-start", show: "chase view at the gantry" };
+    const out1 = () => join(root, ".harness", "chains", "t1", "1-shots-1");
+    const outOf = (text: string) => /--out "([^"]+)"/.exec(text)?.[1];
+    const shooter = (write: boolean) => ({ agent, text }: { agent: string; text: string }) => {
+      if (agent === "coder-local" && text.includes("Take exactly these views")) {
+        const out = outOf(text)!;
+        if (write) { mkdirSync(out, { recursive: true }); writeFileSync(join(out, "coast-start.png"), "x"); writeFileSync(join(out, "sheet.png"), "x"); }
+        return "Took coast-start.";
+      }
+      return agent.startsWith("visual-review") ? "NOTES\nnone" : "Done.";
+    };
+    const project = () => { put(root, "index.html", "<canvas></canvas>"); put(root, ".harness/shots.json", JSON.stringify({ views: [{ name: "top" }] })); };
+    const shotSessions = (b: FakeBackend) => b.calls.filter((c) => c.op === "create" && c.agent === "coder-local" && c.text!.includes("Shot taker"));
+
+    test("a low-effort local Coder takes the views and the pictures go back into the same review session", async () => {
+      project();
+      const b = new FakeBackend(root, shooter(true));
+      b.shots.set(1, [view]);
+      const st = await runChain(chainFile([{ agent: "visual-review", model: "opus" }, coder]), { ...deps(b), effortModels: EFF });
+      expect(st.result).toBe("done");
+      const shots = shotSessions(b);
+      expect(shots.length).toBe(1);
+      expect(b.models[b.calls.filter((c) => c.op === "create").indexOf(shots[0])]).toBe("local/low");
+      const ask = b.prompts("coder-local")[0].text!;
+      for (const w of ["coast-start", "chase view at the gantry", `--out "${out1()}"`, "Change nothing else"]) expect(ask).toContain(w);
+      const rev = b.prompts("visual-review-opus");
+      expect(rev.length).toBe(2);
+      expect(rev[1].session).toBe(rev[0].session);
+      for (const w of [join(out1(), "sheet.png"), join(out1(), "coast-start.png")]) expect(rev[1].text).toContain(w);
+      expect(st.steps[0].findings).toBe(0);
+      expect(st.steps[0].shotSessions).toEqual([shots[0].session]);
+      expect(st.steps[0].shotTaker).toBeUndefined();
+    });
+
+    test("a 4th request gets no shot taker, and later requests are not answered", async () => {
+      project();
+      const b = new FakeBackend(root, shooter(true));
+      for (const n of [1, 2, 3, 4, 5]) b.shots.set(n, [view]);
+      const st = await runChain(chainFile([{ agent: "visual-review", model: "opus" }, coder]), { ...deps(b), effortModels: EFF });
+      expect(st.steps[0].status).toBe("done");
+      expect(shotSessions(b).length).toBe(3);
+      const rev = b.prompts("visual-review-opus");
+      expect(rev.length).toBe(5);
+      expect(rev[4].text).toContain("No more screenshots");
+    });
+
+    test("a shot taker with no low-effort model is reported to the review, which goes on", async () => {
+      project();
+      const b = new FakeBackend(root, shooter(true));
+      b.shots.set(1, [view]);
+      const st = await runChain(chainFile([{ agent: "visual-review", model: "opus" }, coder]), { ...deps(b), effortModels: () => ({ high: "local/high" }) });
+      expect(st.steps[0].status).toBe("done");
+      expect(b.prompts("visual-review-opus")[1].text).toContain("could not be taken");
+    });
+
+    test("a shot taker whose model errors is reported to the review, which goes on", async () => {
+      project();
+      const b = new FakeBackend(root, shooter(true));
+      b.shots.set(1, [view]);
+      const lt = b.lastTurn.bind(b);
+      b.lastTurn = async (s) => (b.sessions.get(s.id)?.agent === "coder-local" ? { ...(await lt(s)), text: "", finish: "error", error: { type: "api", message: "server down" } } : lt(s));
+      const st = await runChain(chainFile([{ agent: "visual-review", model: "opus" }, coder]), { ...deps(b), effortModels: EFF });
+      expect(st.steps[0].status).toBe("done");
+      const msg = b.prompts("visual-review-opus")[1].text!;
+      expect(msg).toContain("could not be taken");
+      expect(msg).toContain("server down");
+    });
+
+    test("no pictures written means the review hears none were found", async () => {
+      project();
+      const b = new FakeBackend(root, shooter(false));
+      b.shots.set(1, [view]);
+      await runChain(chainFile([{ agent: "visual-review", model: "opus" }, coder]), { ...deps(b), effortModels: EFF });
+      const msg = b.prompts("visual-review-opus")[1].text!;
+      expect(msg).toContain("wrote no pictures");
+      expect(msg).toContain("coast-start: (no picture)");
+    });
+
+    test("findings reported before the pictures do not count; the review after them decides", async () => {
+      project();
+      const b = new FakeBackend(root, shooter(true));
+      b.shots.set(1, [view]);
+      b.reports.set(1, [{ severity: "major", title: "Cannot see the start" }]);
+      const st = await runChain(chainFile([{ agent: "visual-review", model: "opus" }, coder]), { ...deps(b), effortModels: EFF });
+      expect(st.steps[0].findings).toBe(0);
+    });
+
+    test("an operator message sent during the request goes with the pictures, never to the shot taker", async () => {
+      project();
+      const f = chainFile([{ agent: "visual-review", model: "opus" }, coder]);
+      const behave = shooter(true);
+      const b = new FakeBackend(root, (c) => {
+        if (c.agent.startsWith("visual-review") && b.prompts("visual-review-opus").length === 1) appendFileSync(join(dirname(f), "messages.jsonl"), JSON.stringify({ at: "t", text: "Use the dusk sky." }) + "\n");
+        return behave(c);
+      });
+      b.shots.set(1, [view]);
+      await runChain(f, { ...deps(b), effortModels: EFF });
+      expect(b.prompts("coder-local")[0].text).not.toContain("dusk");
+      const rev = b.prompts("visual-review-opus");
+      expect(rev.length).toBe(2);
+      expect(rev[1].text).toContain("Use the dusk sky.");
+      expect(rev[1].text).toContain("coast-start.png");
+    });
+
+    test("a restart while the shot taker works resumes it", async () => {
+      project();
+      const f = chainFile([{ agent: "visual-review", model: "opus" }, coder]);
+      mkdirSync(out1(), { recursive: true });
+      writeFileSync(join(out1(), "coast-start.png"), "x");
+      writeFileSync(join(dirname(f), "state.json"), JSON.stringify({ step: 1, steps: [
+        { status: "running", sessions: ["s1"], sent: true, ended: true, turns: 1, shotTaker: { n: 1, sessions: ["s2"], sent: true }, shotSessions: ["s2"] },
+        { status: "pending", sessions: [] }] }));
+      const b = new FakeBackend(root, shooter(true));
+      b.sessions.set("s1", { agent: "visual-review-opus", title: "", replies: ["Asking for the start view."] });
+      b.sessions.set("s2", { agent: "coder-local", title: "", replies: ["Took coast-start."] });
+      b.shots.set(0, [view]);
+      const st = await runChain(f, { ...deps(b), effortModels: EFF });
+      expect(st.result).toBe("done");
+      expect(b.calls.filter((c) => c.op === "create").length).toBe(0);
+      expect(b.prompts("coder-local").length).toBe(0);
+      const rev = b.prompts("visual-review-opus");
+      expect(rev.length).toBe(1);
+      expect(rev[0].session).toBe("s1");
+      expect(rev[0].text).toContain(join(out1(), "coast-start.png"));
+    });
   });
 
   // plan 2026-12-19-screenshot-gallery-and-tool: every Coder can see its work, not only the one before a Visual Review.

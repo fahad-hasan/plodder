@@ -76,6 +76,10 @@ export class DownWatch {
 export const STALL_QUIET_MS = 20 * 60_000;
 export const STALL_REPEAT_MS = 60 * 60_000;
 export interface Quiet { since: number; why: string }
+/** The session a running step works in now: a Visual Review's shot taker while one works (plan
+ *  2026-12-20-visual-review-take-shots; the review's own session sits idle meanwhile), else the step's newest. */
+export const liveSessionOf = (step: { sessions?: string[]; shotTaker?: { sessions?: string[] } }): string | undefined =>
+  step.shotTaker?.sessions?.at(-1) ?? step.sessions?.at(-1);
 const sessBusy = (s: any) => (s?.time?.busy ?? 0) > (s?.time?.idle ?? 0);   // as server.ts isBusy: no idle mark yet is busy
 
 /** Why a running step is quiet, and since when; null when it is working or not running. A wait the runner declared on

@@ -10,8 +10,8 @@
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { projectPlans, renameRetry } from "./chainfs";
-import { changedFiles, pendingJobs, pendingJobInfo, countFindings, plannerMode, reportLines, turnDecision, type Effort, type Finding, type ModelKey, type Step } from "./chainlogic";
-import { OpencodeClient, type Backend, type Session } from "./opencode";
+import { changedFiles, pendingJobs, pendingJobInfo, countFindings, plannerMode, reportLines, turnDecision, type Effort, type Finding, type ModelKey, type ShotView, type Step } from "./chainlogic";
+import { OpencodeClient, type Backend, type Session, type Turn } from "./opencode";
 import { judgePrompt } from "./orchestrator";
 import { GUIDES_DIR, declareKind, guidePart, projectKind } from "./guides";
 import { VIEWS_EXAMPLE, VIEWS_FILE } from "./shots";
@@ -35,7 +35,15 @@ export interface StepState {
   waitingJobs?: { commands: string[]; since: number };
   jobsAsked?: string[];
   leftJobs?: string[];
+  // plan 2026-12-20-visual-review-take-shots: a Visual Review's screenshot requests served, whether a further one was
+  // refused, the shot taker in flight (its own turn state), and every shot-taker session (kept for cost and display).
+  shotReqs?: number;
+  shotsRefused?: boolean;
+  shotTaker?: TurnState & { n: number };
+  shotSessions?: string[];
 }
+/** What converse() keeps per session line: the step's own, or a shot taker's. */
+export type TurnState = Pick<StepState, "sessions" | "sent" | "next" | "ended" | "turns" | "idle" | "capAsked" | "jobsAsked" | "waitingJobs" | "leftJobs">;
 /** `step` is the 1-based number of the step in progress (the last one once the chain is done). */
 /** `msgSeen`: how many lines of messages.jsonl (the operator's messages from Plodder) a step has been given. */
 export interface ChainState { step: number; steps: StepState[]; result?: "done" | "failed" | "stopped" | "waiting"; planOfRecord?: string; stopped?: boolean; msgSeen?: number }
@@ -69,6 +77,10 @@ const STOP_JOBS = (cmds: string[]) => `These background jobs you started are sti
 // (anomalyco/opencode#56250, open on 2.5.1). The step's work is in the session: one user message gets its answer.
 const CAP_REFUSED = /prefill|must end with a user message|ending with a model turn/i;
 const ASK_REPORT = "Call harness_report now with your findings, worst first (an empty list if there are none), then reply in the format your instructions ask for.";
+// plan 2026-12-20-visual-review-take-shots
+const MAX_SHOT_REQS = 3;
+const SHOT_TAKER = "Take exactly these views: add or change them in .harness/shots.json (keep views that still work), run the command, open sheet.png and each picture, and fix a view's setup until its picture shows what its line asks. Change nothing else in the product. End with the path of each picture.";
+const NO_MORE_SHOTS = "No more screenshots in this review: judge from the pictures you have and report. A view that is still missing can now be a finding.";
 const AT_CAP = "You have reached your step limit: no more tools. Write your answer now from what you have found so far, in the format your instructions ask for.";
 
 /** The project's files as `path:size:mtimeMs` (direct2.ts). `.harness` is left out: the chain's own state lives there. */
@@ -254,6 +266,12 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
   /** A Coder whose next step is a Visual Review must leave it fresh screenshots to compare. Every other Coder on a web
    *  project is told how to see its work too (plan 2026-12-19-screenshot-gallery-and-tool): Coders wrote a new browser
    *  script for each look, and only the one before a Visual Review heard of the shots command. */
+  const viewsHelp = (hasViews: boolean) => {
+    const what = "It serves the project, runs each view on the GPU and saves <view>.png plus sheet.png (every view on one image: read that first). Add view names at the end to take only those.";
+    return hasViews
+      ? `${what} When a view no longer frames what it should, or one you will need again is missing, change ${VIEWS_FILE} and run it again; keep the views that still work.`
+      : `${what} Write ${VIEWS_FILE} first, in this format:\n${VIEWS_EXAMPLE}\nThe file stays in the project, so later rounds and chains reuse it.`;
+  };
   const shotsText = (i: number) => {
     if (!["coder", "task-coder"].includes(chain.steps[i].agent)) return "";
     const next = chain.steps.slice(i + 1).find((x) => x.agent !== "approval");
@@ -264,11 +282,8 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     // new screenshot script every round.
     const out = join(cdir, `${i + 1}-shots`), check = join(cdir, `${i + 1}-check`);
     const cmd = `bun "${CLI}" shots "${dir}" --out "${out}"`;
-    const what = "It serves the project, runs each view on the GPU and saves <view>.png plus sheet.png (every view on one image: read that first). Add view names at the end to take only those.";
+    const fileLine = viewsHelp(hasViews);
     const oneOff = `For a look the views file lacks, write one-off views to a JSON file (a list of views in the same format: name, setup, wait) and add --extra <that file>: they run with the file's prepare, several per page load, and ${VIEWS_FILE} is left as it is.${review ? ` Take those with --out "${check}" so they do not replace the review's pictures.` : ""}`;
-    const fileLine = hasViews
-      ? `${what} When a view no longer frames what it should, or one you will need again is missing, change ${VIEWS_FILE} and run it again; keep the views that still work.`
-      : `${what} Write ${VIEWS_FILE} first, in this format:\n${VIEWS_EXAMPLE}\nThe file stays in the project, so later rounds and chains reuse it.`;
     if (review) return [
       "A Visual Review follows this step and compares screenshots with the reference images. Before you finish, take fresh screenshots of the same kind of views as the references, and list their paths in your report.",
       `Take them with: ${cmd}`, fileLine, oneOff,
@@ -363,29 +378,40 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
   };
 
   /** One session's turns with direct2.ts's rules. A fresh session when nothing is in flight and no message is queued. */
-  async function converse(i: number, first: () => Promise<string>, cap: number | null): Promise<{ text: string; report?: Finding[] } | { fail: string }> {
+  /** A session line converse() drives instead of the step's own: a shot taker (plan 2026-12-20-visual-review-take-shots).
+   *  `snap` lists what counts as its work (tree() leaves out .harness, where the views file and pictures live). */
+  interface Slot { state: TurnState; agent: string; model: ModelKey; effort?: Effort; title: string; tag: string; snap: () => string[] }
+  type Said = { text: string; report?: Finding[]; shots?: ShotView[] };
+
+  async function converse(i: number, first: () => Promise<string>, cap: number | null, slot?: Slot): Promise<Said | { fail: string }> {
     const step = chain.steps[i] as Exclude<Step, { agent: "approval" }>;
-    const s = st.steps[i];
+    const own = !slot;
+    const s: TurnState = slot?.state ?? st.steps[i];
+    const who = slot ?? { agent: step.agent, model: step.model, effort: (step as { effort?: Effort }).effort, title: labelOf(step.agent), tag: step.agent, snap: () => tree(dir) };
+    // A Visual Review's screenshot request ends its turn; one refused request later, requests are no longer answered.
+    const wantsShots = (t: Turn) => own && step.agent === "visual-review" && !!t.shots && !st.steps[i].shotsRefused;
+    const said = (t: Turn, report = t.report): Said => ({ text: t.text, ...(report ? { report } : {}), ...(wantsShots(t) ? { shots: t.shots } : {}) });
     const b = deps.backend;
-    if (s.ended) { const t = await b.lastTurn({ id: s.sessions.at(-1)! }); return { text: t.text, ...(t.report ? { report: t.report } : {}) }; }
+    if (s.ended) return said(await b.lastTurn({ id: s.sessions.at(-1)! }));
     if (!s.sent && s.next === undefined) {
       // A local Coder step's effort (plan 2026-12-15-coder-effort-dropdown): the session runs on that effort's entry of
       // the live model; without its entry the step fails rather than run at another level.
-      const effort = step.model === "local" ? (step as { effort?: Effort }).effort : undefined;
+      const effort = who.model === "local" ? who.effort : undefined;
       const effortModel = effort ? (deps.effortModels ?? effortFile)()?.[effort] : undefined;
       if (effort && !effortModel) return { fail: `effort ${effort}: the local model has no effort entry (run opencode\\apply-config.ps1)` };
       const text = await first();
-      const ses = await b.createSession(dir, `${step.agent}-${step.model}`, `harness: chain ${chain.task} step ${i + 1} ${labelOf(step.agent)} (${modelLabel(step.model)}${effort ? `, effort ${effort}` : ""})`, effortModel);
+      const ses = await b.createSession(dir, `${who.agent}-${who.model}`, `harness: chain ${chain.task} step ${i + 1} ${who.title} (${modelLabel(who.model)}${effort ? `, effort ${effort}` : ""})`, effortModel);
       s.sessions.push(ses.id);
+      if (slot) (st.steps[i].shotSessions ??= []).push(ses.id);
       Object.assign(s, { turns: 0, idle: 0, next: text });
       save();
     }
     const ses: Session = { id: s.sessions.at(-1)! };
-    const turnF = join(cdir, `${i + 1}-${step.agent}.turn.json`);
+    const turnF = join(cdir, `${i + 1}-${who.tag}.turn.json`);
     let report: Finding[] | undefined;   // a harness_report call stays valid through the step's later "continue" turns
     while (true) {
       if (!s.sent) {
-        writeFileSync(turnF, JSON.stringify(tree(dir)));
+        writeFileSync(turnF, JSON.stringify(who.snap()));
         await b.prompt(ses, s.next!);
         s.sent = true;
         save();
@@ -397,12 +423,12 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
         if (w) s.waitingJobs = w; else delete s.waitingJobs;
         save();
       };
-      const r = await settle(b, ses, deps.now() + TURN_TIMEOUT_MS, deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))), deps.now, () => pendingMessages().length > 0, asked, onWait);
+      const r = await settle(b, ses, deps.now() + TURN_TIMEOUT_MS, deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))), deps.now, () => own && pendingMessages().length > 0, asked, onWait);
       if (r.ask?.length) {
         // Jobs still running 20 minutes after the turn ended: one turn asks the agent to stop the ones it does not need.
         const cmds = r.ask.map((j) => j.command);
         s.jobsAsked = [...asked, ...r.ask.map((j) => j.id)];
-        appendFileSync(join(cdir, "turns.jsonl"), JSON.stringify({ at: new Date(deps.now()).toISOString(), step: i + 1, agent: step.agent, session: ses.id, jobsAsked: cmds }) + "\n");
+        appendFileSync(join(cdir, "turns.jsonl"), JSON.stringify({ at: new Date(deps.now()).toISOString(), step: i + 1, agent: who.tag, session: ses.id, jobsAsked: cmds }) + "\n");
         say(`step ${i + 1}: background jobs still running ${JOB_IDLE_MS / 60_000} min after the turn ended, asking the agent: ${cmds.join(", ")}`);
         Object.assign(s, { next: STOP_JOBS(cmds), sent: false });
         save();
@@ -410,13 +436,14 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
       }
       if (r.left?.length) {
         s.leftJobs = r.left.map((j) => j.command);
-        appendFileSync(join(cdir, "turns.jsonl"), JSON.stringify({ at: new Date(deps.now()).toISOString(), step: i + 1, agent: step.agent, session: ses.id, leftRunning: s.leftJobs }) + "\n");
+        appendFileSync(join(cdir, "turns.jsonl"), JSON.stringify({ at: new Date(deps.now()).toISOString(), step: i + 1, agent: who.tag, session: ses.id, leftRunning: s.leftJobs }) + "\n");
         say(`step ${i + 1}: stopped waiting at the turn deadline; left running: ${s.leftJobs.join(", ")}`);
         save();
       }
-      // The operator's messages sent while the step ran go in at this turn boundary, before the step's decision.
-      const fresh = pendingMessages();
-      if (fresh.length) {
+      // The operator's messages sent while the step ran go in at this turn boundary, before the step's decision. A shot
+      // taker gets none; a Visual Review turn that asked for screenshots keeps them for the pictures message.
+      const fresh = own ? pendingMessages() : [];
+      if (fresh.length && !wantsShots(await b.lastTurn(ses))) {
         st.msgSeen = (st.msgSeen ?? 0) + fresh.length;
         Object.assign(s, { next: deliverText(fresh), sent: false });
         save();
@@ -425,13 +452,13 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
       const turn = await b.lastTurn(ses);
       if (turn.report) report = turn.report;
       const steps = await stepCount(b, ses, cap);
-      const before: string[] = existsSync(turnF) ? readJson(turnF) : tree(dir);
-      const changed = changedFiles(before, tree(dir)).length > 0;
+      const before: string[] = existsSync(turnF) ? readJson(turnF) : who.snap();
+      const changed = changedFiles(before, who.snap()).length > 0;
       s.turns = (s.turns ?? 0) + 1;
       const d = turnDecision({ steps, cap, text: turn.text, changed, idle: s.idle ?? 0, turns: s.turns, endedBare: turn.endedBare });
       s.idle = d.idle;
       s.sent = false;
-      appendFileSync(join(cdir, "turns.jsonl"), JSON.stringify({ at: new Date(deps.now()).toISOString(), step: i + 1, agent: step.agent, session: ses.id, turn: s.turns, steps, input: turn.inputTokens, out: turn.outputTokens, reasoning: turn.reasoningTokens, changed, decision: turn.error && !turn.overflow ? "error" : d.decision, ...(turn.error ? { error: turn.error } : {}), text: turn.text.slice(-400) }) + "\n");
+      appendFileSync(join(cdir, "turns.jsonl"), JSON.stringify({ at: new Date(deps.now()).toISOString(), step: i + 1, agent: who.tag, session: ses.id, turn: s.turns, steps, input: turn.inputTokens, out: turn.outputTokens, reasoning: turn.reasoningTokens, changed, decision: turn.error && !turn.overflow ? "error" : d.decision, ...(turn.error ? { error: turn.error } : {}), text: turn.text.slice(-400) }) + "\n");
       if (turn.error && !turn.overflow && cap !== null && steps >= cap && !s.capAsked && CAP_REFUSED.test(turn.error.message ?? "")) {
         s.capAsked = true;
         s.next = AT_CAP;
@@ -443,6 +470,7 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
         save();
         return { fail: `model error: ${turn.error.message || turn.error.type || "unknown"}` };
       }
+      if (wantsShots(turn)) { s.ended = true; save(); return said(turn, report); }
       if (d.decision === "done") {
         s.ended = true; save();
         const left = s.leftJobs?.length ? `\n\nStill running when the step ended: ${s.leftJobs.map((c) => `\`${c}\``).join(", ")}` : "";
@@ -479,7 +507,7 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     const cap = capOf(step.agent, step.model);
     const changes = startTree(i);
     const first = step.agent === "judge" ? (step.model === "local" ? () => localJudge(i) : () => cloudJudge(i)) : async () => stepInput(i);
-    let r = await converse(i, first, cap);
+    let r = await withShots(i, await converse(i, first, cap), first, cap);
     if ("fail" in r) return r;
     const label = labelOf(step.agent);
     if (isReview(step)) {
@@ -488,7 +516,7 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
       if (count(r) === null && !s.reportAsked) {
         Object.assign(s, { reportAsked: true, ended: false, next: ASK_REPORT });
         save();
-        r = await converse(i, first, cap);
+        r = await withShots(i, await converse(i, first, cap), first, cap);
         if ("fail" in r) return r;
       }
       const n = count(r);
@@ -501,6 +529,52 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
       finish(i, r.text, "answer", "Answer");
     }
     return "next";
+  }
+
+  /** A Visual Review turn that called take_shots (plan 2026-12-20-visual-review-take-shots): a low-effort local Coder
+   *  takes the views and the pictures go back into the same review session, with any operator message that came in.
+   *  Up to MAX_SHOT_REQS requests; one more is refused, and after that requests are not answered (converse). */
+  async function withShots(i: number, r: Said | { fail: string }, first: () => Promise<string>, cap: number | null): Promise<Said | { fail: string }> {
+    const s = st.steps[i];
+    while (!("fail" in r) && r.shots) {
+      let next: string;
+      if ((s.shotReqs ?? 0) >= MAX_SHOT_REQS) { next = NO_MORE_SHOTS; s.shotsRefused = true; }
+      else { next = await takeShots(i, r.shots); s.shotReqs = (s.shotReqs ?? 0) + 1; }
+      const fresh = pendingMessages();
+      if (fresh.length) st.msgSeen = (st.msgSeen ?? 0) + fresh.length;
+      // One save: the shot taker is done and the review's next message is set, so a restart sends it exactly once.
+      Object.assign(s, { ended: false, sent: false, capAsked: false, next: fresh.length ? `${deliverText(fresh)}\n\n${next}` : next });
+      delete s.shotTaker;
+      save();
+      r = await converse(i, first, cap);
+    }
+    return r;
+  }
+
+  /** Runs the shot taker for one request (resuming the one in flight) and returns the message for the review. */
+  async function takeShots(i: number, views: ShotView[]): Promise<string> {
+    const s = st.steps[i];
+    const hasViews = existsSync(join(dir, VIEWS_FILE));
+    if (!hasViews && !isWebProject(dir)) return "This project has no screenshot runner, so no pictures can be taken. Judge from what you have; a view that is missing can now be a finding.";
+    if (!s.shotTaker) { s.shotTaker = { n: (s.shotReqs ?? 0) + 1, sessions: [] }; save(); }
+    const out = join(cdir, `${i + 1}-shots-${s.shotTaker.n}`);
+    const names = views.map((v) => v.name);
+    const stamp = (f: string) => { try { const x = statSync(f); return [`${f}:${x.size}:${x.mtimeMs}`]; } catch { return []; } };
+    const snap = () => [...tree(dir), ...[join(dir, VIEWS_FILE), ...(existsSync(out) ? readdirSync(out).map((x) => join(out, x)) : [])].flatMap(stamp)];
+    const ask = async () => [
+      "VIEWS (asked for by the Visual Review):", ...views.map((v) => `- ${v.name}: ${v.show}`), "",
+      `Take them with: bun "${CLI}" shots "${dir}" --out "${out}" ${names.join(" ")}`, viewsHelp(hasViews), SHOT_TAKER,
+    ].join("\n");
+    const r = await converse(i, ask, capOf("coder", "local"), { state: s.shotTaker, agent: "coder", model: "local", effort: "low", title: "Shot taker", tag: "shot-taker", snap });
+    if ("fail" in r) return `The screenshots could not be taken: ${r.fail}. Judge from what you have; a view that is still missing can now be a finding.`;
+    const pic = (n: string) => join(out, `${n}.png`);
+    const got = names.filter((n) => existsSync(pic(n)));
+    return [
+      got.length ? "The screenshots you asked for (open them with the read tool):" : "The shot taker wrote no pictures (its report below).",
+      ...(existsSync(join(out, "sheet.png")) ? [`- all views on one sheet: ${join(out, "sheet.png")}`] : []),
+      ...names.map((n) => `- ${n}: ${existsSync(pic(n)) ? pic(n) : "(no picture)"}`),
+      "", `The shot taker's report:\n${r.text.trim()}`,
+    ].join("\n");
   }
 
   /** The plan a Judge checks against (plan 2026-12-15-judge-own-request): the chain's own plan (made by a Planner
@@ -653,7 +727,7 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     if (s.status === "failed") {
       // Retry: the step runs again. A turn still in flight is waited for; otherwise a fresh session.
       delete s.error;
-      if (!s.sent) { delete s.next; Object.assign(s, { ended: false, turns: 0, idle: 0 }); }
+      if (!s.sent) { delete s.next; delete s.shotTaker; delete s.shotsRefused; Object.assign(s, { ended: false, turns: 0, idle: 0, shotReqs: 0 }); }
     }
     const agent = chain.steps[i].agent;
     s.status = "running";

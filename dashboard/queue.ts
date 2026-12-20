@@ -205,7 +205,7 @@ export function createQueue(d: QueueDeps) {
   /** A chain job ended: the chain's state.json says how (chain.ts exits 0 unless the chain failed or crashed). */
   function chainDone(t: Task, exit: number, tail: string) {
     const st = chainState(t);
-    const sessions = st?.steps?.flatMap((s) => s?.sessions ?? []) ?? [];
+    const sessions = st?.steps?.flatMap((s) => [...(s?.sessions ?? []), ...(s?.shotSessions ?? [])]) ?? [];
     const base = { pid: undefined, sessions, ...(st ? { step: st.step } : {}) };
     if (!st || (exit !== 0 && st.result !== "failed")) return touch(t, { ...base, state: "failed", finished: Date.now(), error: `the chain runner ended without a result (exit ${exit})\n${tail}` });
     const m = chainTaskState(st);

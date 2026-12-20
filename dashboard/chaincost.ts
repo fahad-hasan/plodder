@@ -9,8 +9,9 @@ export function chainCost(ids: string[], sumOf: (id: string) => { cloud: number 
 /** A chain's sessions for its cost: every step's sessions from its state.json, in step order (so a running step's
  *  session counts while it runs), then any the queue task lists that the state lacks. The task's own list is set only
  *  when a launch ends. */
-export function chainSessionIds(state: { steps?: { sessions?: string[] }[] } | null | undefined, taskSessions: string[] | undefined): string[] {
-  const ids = (state?.steps ?? []).flatMap((s) => s?.sessions ?? []);
+export function chainSessionIds(state: { steps?: { sessions?: string[]; shotSessions?: string[] }[] } | null | undefined, taskSessions: string[] | undefined): string[] {
+  // A Visual Review's shot-taker sessions (plan 2026-12-20-visual-review-take-shots) follow the step's own.
+  const ids = (state?.steps ?? []).flatMap((s) => [...(s?.sessions ?? []), ...(s?.shotSessions ?? [])]);
   for (const id of taskSessions ?? []) ids.push(id);
   return [...new Set(ids)];
 }

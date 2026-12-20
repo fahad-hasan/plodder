@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { DownWatch, StallWatch, quietOf, taskNotes, type TaskSnap } from "../../dashboard/notify";
+import { DownWatch, StallWatch, quietOf, taskNotes, type TaskSnap, liveSessionOf } from "../../dashboard/notify";
 
 // Plan 2026-12-14-plodder-notifications: each chain step done, the chain ending, errors, downs over 2 minutes.
 const label = (a: string) => ({ planner: "Planner", coder: "Coder", judge: "Judge", approval: "Approval" }[a] ?? a);
@@ -172,5 +172,14 @@ describe("stalls", () => {
     expect(w.stuck(t0 + 27 * MIN)).toEqual({ t1: { minutes: 27, why: q.why, step: 2 } });
     w.forget(new Set());
     expect(w.stuck(t0 + 28 * MIN)).toEqual({});
+  });
+});
+
+describe("liveSessionOf (plan 2026-12-20-visual-review-take-shots)", () => {
+  test("the shot taker's session while one works, else the step's newest", () => {
+    expect(liveSessionOf({ sessions: ["r"], shotTaker: { sessions: ["t"] } })).toBe("t");
+    expect(liveSessionOf({ sessions: ["r"], shotTaker: { sessions: [] } })).toBe("r");
+    expect(liveSessionOf({ sessions: ["q", "r"] })).toBe("r");
+    expect(liveSessionOf({})).toBeUndefined();
   });
 });

@@ -28,6 +28,10 @@ describe("chainSessionIds (final fix wave)", () => {
     expect(chainSessionIds(state as any, [])).toEqual(["a", "b", "c"]);
     expect(chainSessionIds(state as any, ["a", "z"])).toEqual(["a", "b", "c", "z"]);
   });
+  test("a Visual Review's shot-taker sessions count too, after the step's own (plan 2026-12-20-visual-review-take-shots)", () => {
+    const state = { steps: [{ status: "done", sessions: ["r"], shotSessions: ["t1", "t2"] }, { status: "pending", sessions: [] }] };
+    expect(chainSessionIds(state as any, [])).toEqual(["r", "t1", "t2"]);
+  });
   test("no state: the task's own list", () => {
     expect(chainSessionIds(null, ["x"])).toEqual(["x"]);
     expect(chainSessionIds(undefined, undefined)).toEqual([]);

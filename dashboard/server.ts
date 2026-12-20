@@ -18,7 +18,7 @@ import { thumbPng } from "./thumbs";
 import { compress } from "./gzip";
 import { parseServers, realOps, Runner } from "./servers";
 import { sshUserFor } from "./sshlink";
-import { DownWatch, StallWatch, quietOf, taskNotes, type Note, type StallIn, type TaskSnap } from "./notify";
+import { DownWatch, StallWatch, liveSessionOf, quietOf, taskNotes, type Note, type StallIn, type TaskSnap } from "./notify";
 import { newVapidKeys, sendPush, validSub, type PushSub, type VapidKeys } from "./webpush";
 
 import { dataPath, repoRoot, secretsDir } from "../stack/paths";
@@ -1264,7 +1264,7 @@ async function notifyTick() {
           if (t.state === "running" && st?.steps) {
             // A running step gone quiet (plan 2026-12-20-chain-stall-alert): the step's newest session from OpenCode.
             const i = st.steps.findIndex((s: any) => s.status === "running");
-            const sid = i >= 0 ? st.steps[i].sessions?.at(-1) : undefined;
+            const sid = i >= 0 ? liveSessionOf(st.steps[i]) : undefined;
             const sess = sid ? (await sessions(t.dir).catch(() => [])).find((x: any) => x.id === sid) : undefined;
             quiet.push({ id: t.id, project: projectName(t.dir), title: shortT(t.title ?? t.text), step: i + 1, label: agentLabel(t.chain?.[i]?.agent ?? "step"),
               quiet: i >= 0 && (!sid || sess) ? quietOf(st.steps[i], sess) : null });
