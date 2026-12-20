@@ -429,7 +429,8 @@ function Invoke-Action([string]$Action, [string]$Model) {
             $running = Get-RunningModel
             $entry = if ($Model) { Get-ModelEntry $Model } elseif ($Action -eq 'Start' -and $running -and $running.Id) { Get-ModelEntry $running.Id } else { Get-ModelEntry '' }
             $force = $Action -eq 'Restart'
-            if (-not $force -and (Test-StackUp $entry.id)) {
+            # A config newer than the running OpenCode (apply-config) still goes through the task, which restarts it.
+            if (-not $force -and (Test-StackUp $entry.id) -and -not (Test-OpencodeConfigNewer (Get-OpencodeStartTime))) {
                 Write-Host "Everything is already running with $($entry.name)." -ForegroundColor Green
                 Save-StackCommit
                 if ($AutoStartAtLogon) { Register-StackTask }
