@@ -14,8 +14,8 @@ const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 
-const PW = process.env.PLAYWRIGHT_CORE || '/Users/me/.npm/_npx/9833c18b2d85bc59/node_modules/playwright-core';
-const CHROME = process.env.CHROME_PATH || '/Users/me/Library/Caches/ms-playwright/chromium_headless_shell-1248/chrome-headless-shell-mac-arm64/chrome-headless-shell';
+const PW = process.env.PLAYWRIGHT_CORE || path.join(os.homedir(), '.npm/_npx/9833c18b2d85bc59/node_modules/playwright-core');
+const CHROME = process.env.CHROME_PATH || path.join(os.homedir(), 'Library/Caches/ms-playwright/chromium_headless_shell-1248/chrome-headless-shell-mac-arm64/chrome-headless-shell');
 const OUT = process.env.DRYRUN_SHOTS || path.join(os.tmpdir(), `plodder-dryrun-ui-${Date.now()}`);
 const BUN = process.env.BUN || 'bun';
 const REPO = path.resolve(__dirname, '..', '..');

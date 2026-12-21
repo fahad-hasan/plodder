@@ -1,7 +1,7 @@
 // Screenshots from the project's views file (plan 2026-12-16-shots-runner).
 import { describe, test, expect, beforeEach, afterEach } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readFileSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { validateViews, takeShots, shotsReport, nodeShots, VIEWS_FILE, type ShotsResult } from "../src/shots";
 import { serveStatic } from "../src/acceptance";
@@ -88,8 +88,8 @@ describe("shotsReport", () => {
 });
 
 // The real runner (acceptance/shots.cjs) in a real headless browser, when one is installed here.
-const PW = process.env.PLAYWRIGHT_CORE || "/Users/me/.npm/_npx/9833c18b2d85bc59/node_modules/playwright-core";
-const CHROME = process.env.CHROME_PATH || "/Users/me/Library/Caches/ms-playwright/chromium_headless_shell-1248/chrome-headless-shell-mac-arm64/chrome-headless-shell";
+const PW = process.env.PLAYWRIGHT_CORE || join(homedir(), ".npm/_npx/9833c18b2d85bc59/node_modules/playwright-core");
+const CHROME = process.env.CHROME_PATH || join(homedir(), "Library/Caches/ms-playwright/chromium_headless_shell-1248/chrome-headless-shell-mac-arm64/chrome-headless-shell");
 const haveBrowser = existsSync(PW) && existsSync(CHROME);
 describe.skipIf(!haveBrowser)("shots.cjs in a browser", () => {
   test("prepare once, each view's setup, a picture per view and a sheet; a failing view is named and the rest still run", async () => {

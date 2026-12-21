@@ -15,6 +15,6 @@ for i in range(3):
     except Exception as e:
         print(f"  {i} FAIL {str(e)[:80]} {time.time()-t:.0f}s", flush=True); break
 rec = {"extra": sys.argv[1], "ok": ok, "stable": ok == 3, "ts": time.time()}
-open("/Users/me/Code/personal-projects/pc-setup/bench/results/direct.jsonl", "a").write(json.dumps(rec) + "\n")
+open(__import__("os").environ.get("BENCH_RESULTS", "results") + "/direct.jsonl", "a").write(json.dumps(rec) + "\n")
 print("  =>", "STABLE" if ok == 3 else "CRASH")
 PY
