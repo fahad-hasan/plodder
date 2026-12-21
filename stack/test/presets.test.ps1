@@ -37,5 +37,21 @@ foreach ($w in '--set vram-reserve-mib=1280', '--effort high', '--model GSQ-RCO-
 # 4. -Plan only shows it.
 Check 'plan: --plan passed' ([bool]((ArgsOf 'tcap-q6-k' -Plan) -match '--plan')) $true
 
+# 5. Any other model (setup.ps1): Strata chooses the rest; none of this PC's tunings.
+& powershell -NoProfile -ExecutionPolicy Bypass -File $script -Preset 'my q4' -Family fam -Model Q4 -ModelPath 'E:\M x\a.gguf' -Port 8080 -Strata $fake | Out-Null
+$a = (Get-Content $log -Raw).Trim()
+foreach ($w in '--family fam', '--model Q4', '--custom-label "my q4"', '--save-preset "my q4"', '--port 8080', '--access local', '--model-path "E:\M x\a.gguf"') {
+    Check "other: $w" ([bool]($a -match [regex]::Escape($w))) $true
+}
+foreach ($w in 'vram-reserve', 'HEADROOM', '--drafting', '--context', '--data-dir') { Check "other: no $w" ([bool]($a -match [regex]::Escape($w))) $false }
+& powershell -NoProfile -ExecutionPolicy Bypass -File $script -Preset 'official' -Model Q4 -Strata $fake | Out-Null
+$a = (Get-Content $log -Raw).Trim()
+Check 'official: no --model-path' ([bool]($a -match '--model-path')) $false
+Check 'official: saved' ([bool]($a -match '--save-preset official')) $true
+$ErrorActionPreference = 'Continue'
+$out = & powershell -NoProfile -ExecutionPolicy Bypass -File $script -Preset 'nope' -Strata $fake 2>&1 | Out-String
+$ErrorActionPreference = 'Stop'
+Check 'unknown without -Model: refused' ($LASTEXITCODE -ne 0 -and $out -match 'give -Model') $true
+
 Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
 if ($fails) { "$fails FAILED"; exit 1 } else { 'ALL OK'; exit 0 }

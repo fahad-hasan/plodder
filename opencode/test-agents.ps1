@@ -63,13 +63,14 @@ try {
         $agents = $out.agents
         $ids = @($agents.PSObject.Properties.Name)
 
-        # investigate-* (plan 2026-12-15-investigate-agent) and visual-review-opus (plan 2026-12-14-art-review-agent) joined later.
+        # investigate-* (plan 2026-12-15-investigate-agent), visual-review-opus (plan 2026-12-14-art-review-agent) and
+        # commit-local (plan 2026-12-19-presets-and-commit-step) joined later.
         $generated = 'planner-local', 'planner-opus', 'planner-deepseek', 'coder-local', 'task-coder-local', 'judge-local',
                      'judge-opus', 'judge-deepseek', 'investigate-local', 'investigate-opus', 'investigate-deepseek',
-                     'quick-review-local', 'visual-review-opus', 'research-local', 'research-deepseek', 'general-local'
+                     'quick-review-local', 'commit-local', 'visual-review-opus', 'research-local', 'research-deepseek', 'general-local'
         $hidden = 'harness-worker', 'harness-reviewer', 'harness-reviewer-quick', 'harness-judge'
         $expected = @($generated + $hidden)
-        Check "20 agent ids exactly (got: $($ids -join ', '))" (($ids.Count -eq 20) -and -not (Compare-Object ($ids | Sort-Object) ($expected | Sort-Object)))
+        Check "21 agent ids exactly (got: $($ids -join ', '))" (($ids.Count -eq 21) -and -not (Compare-Object ($ids | Sort-Object) ($expected | Sort-Object)))
 
         function Allowed($id, $action) {
             $a = $agents.$id
@@ -179,6 +180,22 @@ try {
         Check "refused: $($c[0]) (exit $($r.code))" (($r.code -ne 0) -and $r.text.Contains("ERR: $($c[2])"))
     }
     Check 'decoy config untouched by the refused runs' ((Get-FileHash $decoy -Algorithm SHA256).Hash -eq $decoyHash)
+
+    # No cloud key (plan 2026-12-21-plodder-setup-plan): with the cloud providers gone, apply-config still makes every
+    # local agent and leaves the cloud ones out; agent-ids.json beside -OutFile lists what it made.
+    $noKey = Get-Content $inFile -Raw | ConvertFrom-Json
+    foreach ($p in 'anthropic', 'openrouter') { if ($noKey.provider.PSObject.Properties[$p]) { $noKey.provider.PSObject.Properties.Remove($p) } }
+    $noKeyIn = Join-Path $work 'nokey-in.json'; $noKeyOut = Join-Path $work 'nokey-out.json'
+    [IO.File]::WriteAllText($noKeyIn, ($noKey | ConvertTo-Json -Depth 30), (New-Object Text.UTF8Encoding $false))
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $apply -InFile $noKeyIn -OutFile $noKeyOut | Out-Null
+    Check 'no cloud key: exit code 0' ($LASTEXITCODE -eq 0)
+    $nkIds = @((Get-Content $noKeyOut -Raw | ConvertFrom-Json).agents.PSObject.Properties.Name)
+    $cloudIds = @($nkIds | Where-Object { $_ -match '-(opus|deepseek)$' })
+    Check "no cloud key: no cloud agent (got: $($cloudIds -join ', '))" ($cloudIds.Count -eq 0)
+    $localWant = @($ids | Where-Object { $_ -notmatch '-(opus|deepseek)$' })
+    Check "no cloud key: every local agent ($($nkIds.Count) of $($localWant.Count))" (-not (Compare-Object ($localWant | Sort-Object) ($nkIds | Sort-Object)))
+    $idList = @((Get-Content "$noKeyOut.agent-ids.json" -Raw | ConvertFrom-Json) | ForEach-Object { $_ })   # 5.1 returns the array as one object
+    Check "agent-ids.json beside -OutFile lists them ($($idList.Count))" (-not (Compare-Object $idList $nkIds))
 } catch {
     # The message is not printed: it could quote the config.
     Check "test ran without an error (line $($_.InvocationInfo.ScriptLineNumber), $($_.Exception.GetType().Name))" $false

@@ -54,6 +54,8 @@ $promptDir = if ($OutFile) { "$OutFile.prompts" } else { Join-Path $PSScriptRoot
 # The live model's effort entries for chain steps that pick a level (plan 2026-12-15-coder-effort-dropdown): a keyless
 # map chain.ts reads, since it never reads opencode.json. Beside -OutFile in test mode.
 $effortFile = if ($OutFile) { "$OutFile.effort.json" } else { Join-Path $PSScriptRoot 'local-effort.json' }
+# The generated agent ids (no keys), for the dashboard: a template uses a cloud agent only when it exists.
+$idsFile = if ($OutFile) { "$OutFile.agent-ids.json" } else { Join-Path $PSScriptRoot 'generated\agent-ids.json' }
 
 function Rule($action, $effect = 'allow', $resource = '*') { [ordered]@{ action = $action; resource = $resource; effect = $effect } }
 function Allow([string[]]$actions) { @(Rule '*' 'deny') + @($actions | ForEach-Object { Rule $_ }) }
@@ -148,12 +150,20 @@ $batchPart = Join-Path $PSScriptRoot 'agents\parts\batch.md'
 # (plan 2026-12-17-review-report-tool).
 $reportPart = Join-Path $PSScriptRoot 'agents\parts\report.md'
 $agents = [ordered]@{}
+$skipped = @()
 foreach ($a in $reg.agents) {
     foreach ($mp in $a.models.PSObject.Properties) {
         $mk = $mp.Name; $o = $mp.Value; $model = $reg.models.$mk
         $id = "$($a.key)-$mk"
         if (-not $model) { throw "agents.json: $id`: unknown model '$mk' (known: $($reg.models.PSObject.Properties.Name -join ', '))" }
         if ($agents.Contains($id)) { throw "agents.json: $id is defined twice" }
+        # A cloud model whose provider opencode.json lacks (no key: apply-cloud.ps1 leaves it out) is skipped, so a user
+        # with no cloud key, or one, still gets every other agent (plan 2026-12-21-plodder-setup-plan, Revision 1).
+        if ($model.cloud) {
+            $cid = if (Has $o 'id') { [string]$o.id } elseif (Has $model 'id') { [string]$model.id } else { '' }
+            $cprov = ($cid -split '/', 2)[0]
+            if ($cprov -and -not ($oc.provider -and $oc.provider.PSObject.Properties[$cprov])) { $skipped += $id; continue }
+        }
         $prompt = if (Has $o 'prompt') { $o.prompt } else { $a.prompt }
         $steps = if (Has $o 'steps') { $o.steps } else { $a.steps }
         $tools = @(if (Has $o 'tools') { $o.tools } else { $a.tools })
@@ -187,6 +197,7 @@ foreach ($a in $reg.agents) {
         $agents[$id] = $e
     }
 }
+if ($skipped.Count) { Write-Host "left out (their cloud provider has no key): $($skipped -join ', ')" }
 $hiddenIds = @($reg.hidden)
 if (Compare-Object $hiddenIds @($hiddenAgents.Keys)) { throw "agents.json: hidden lists $($hiddenIds -join ', '); apply-config.ps1 defines $($hiddenAgents.Keys -join ', ')" }
 foreach ($k in $hiddenAgents.Keys) { if ($agents.Contains($k)) { throw "agents.json: $k is both generated and hidden" }; $agents[$k] = $hiddenAgents[$k] }
@@ -243,6 +254,9 @@ if ($prompts.Count) {
 }
 $effortJson = $EffortMap | ConvertTo-Json
 if (-not (Test-Path $effortFile) -or (Read-Text $effortFile) -ne $effortJson) { [IO.File]::WriteAllText($effortFile, $effortJson, $utf8) }
+$idsJson = ConvertTo-Json @($agents.Keys) -Compress
+New-Item -ItemType Directory (Split-Path $idsFile) -Force | Out-Null
+if (-not (Test-Path $idsFile) -or (Read-Text $idsFile) -ne $idsJson) { [IO.File]::WriteAllText($idsFile, $idsJson, $utf8) }
 $after = $oc | ConvertTo-Json -Depth 20
 if ($OutFile) { [IO.File]::WriteAllText($OutFile, $after, $utf8); Write-Host "written to $OutFile (no backup, live config untouched)"; exit 0 }
 if (($before | ConvertFrom-Json | ConvertTo-Json -Depth 20) -eq $after) { Write-Host 'opencode.json: already up to date'; exit 0 }
