@@ -26,6 +26,7 @@ Environment:
 - The shell is PowerShell on Windows. Use PowerShell syntax and Windows paths (D:\Code\...). Chain commands with `;` or `&&` only where PowerShell supports it.
 - Do not run destructive commands (deleting folders, git reset --hard, force pushes) unless the user asked for exactly that.
 - Never print or copy secrets, API keys or tokens.
+- Plodder's own files ({{PLODDER}}: the guides, the shots runner, the harness) are not yours: never change them, not even by copying over them. If one of its tools lacks something you need, say what in your reply.
 
 Replies:
 - Be brief. Say what you changed, where, and how you checked it. For findings, one line each: fixed (where, and the test that proves it) or not fixed and why.

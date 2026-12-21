@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { runChain, type ChainFile, type ChainState } from "../src/chain";
 import type { Finding, ShotView, Step } from "../src/chainlogic";
 import type { Backend, Session, Turn } from "../src/opencode";
+import { realGit } from "../src/harnessguard";
 
 type Behaviour = (ctx: { agent: string; text: string; root: string; session: string }) => string;
 
@@ -1349,5 +1350,71 @@ describe("build guide", () => {
     const b = new FakeBackend(root, () => "Finished.");
     await runChain(chainFile([{ agent: "task-coder", model: "local" }]), gdeps(b));
     expect(b.prompts()[0].text).toContain("- Time: scale by frame time.");
+  });
+});
+
+// plan 2026-12-21-plodder-public-plan, Task 2: what an agent turn changes in the harness checkout is put back.
+describe("harness guard", () => {
+  let hroot: string;
+  const hgit = (...a: string[]) => { const r = realGit(a, hroot); if (r.code) throw new Error(r.err); return r.out; };
+  beforeEach(() => {
+    hroot = mkdtempSync(join(tmpdir(), "chain-harness-"));
+    hgit("init", "-q"); hgit("config", "user.email", "t@example.com"); hgit("config", "user.name", "t");
+    put(hroot, "acceptance/shots.cjs", "v1\n");
+    hgit("add", "-A"); hgit("commit", "-q", "-m", "base");
+  });
+  afterEach(() => rmSync(hroot, { recursive: true, force: true }));
+  const gd = (b: Backend) => ({ ...deps(b), harnessRoot: hroot });
+  const lines = (f: string) => readFileSync(join(dirname(f), "turns.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+
+  test("a coder turn's edit to a harness file is put back, the agent's version kept, and the step still ends", async () => {
+    const b = new FakeBackend(root, ({ agent }) => { if (agent === "coder-local") put(hroot, "acceptance/shots.cjs", "agent\n"); return "Done."; });
+    const f = chainFile([coder]);
+    const st = await runChain(f, gd(b));
+    expect(st.result).toBe("done");
+    expect(readFileSync(join(hroot, "acceptance/shots.cjs"), "utf8")).toBe("v1\n");
+    const hit = lines(f).find((l) => l.harnessRestored);
+    expect(hit.harnessRestored).toEqual(["acceptance/shots.cjs"]);
+    expect(readFileSync(join(hit.evidence, "files", "acceptance/shots.cjs"), "utf8")).toBe("agent\n");
+    expect(stateOf(f).steps[0].harnessSnap).toBeUndefined();
+  });
+
+  test("off without a harness root (tests, tools), and off when the project is the harness itself", async () => {
+    const edit = ({ agent }: { agent: string }) => { if (agent === "coder-local") put(hroot, "acceptance/shots.cjs", "agent\n"); return "Done."; };
+    await runChain(chainFile([coder]), deps(new FakeBackend(root, edit)));
+    expect(readFileSync(join(hroot, "acceptance/shots.cjs"), "utf8")).toBe("agent\n");
+    hgit("checkout", "--", "acceptance/shots.cjs");
+    rmSync(join(root, ".harness"), { recursive: true, force: true });   // a fresh chain, aimed at the harness itself
+    const st = await runChain(chainFile([coder], { dir: hroot }), gd(new FakeBackend(hroot, edit)));
+    expect(st.result).toBe("done");
+    expect(readFileSync(join(hroot, "acceptance/shots.cjs"), "utf8")).toBe("agent\n");
+  });
+
+  test("a restart checks the in-flight turn against the snapshot taken before it was sent", async () => {
+    const b1 = new FakeBackend(root, () => "Done.");
+    const f = chainFile([coder]);
+    await runChain(f, gd(b1));
+    // The same chain, re-run as if it had stopped mid-turn: the saved snapshot is the clean tree; the agent edited since.
+    setState(f, (s) => { const x = s.steps[0] as any; x.status = "running"; x.sent = true; x.ended = false; x.turns = 0; x.harnessSnap = { head: hgit("rev-parse", "HEAD").trim(), dirty: {}, watched: {}, untracked: [] }; s.step = 1; delete (s as any).result; });
+    put(hroot, "acceptance/shots.cjs", "agent\n");
+    const b2 = new FakeBackend(root, () => "Done.");
+    b2.sessions.set("s1", { agent: "coder-local", title: "t", replies: ["Done."] });
+    await runChain(f, gd(b2));
+    expect(readFileSync(join(hroot, "acceptance/shots.cjs"), "utf8")).toBe("v1\n");
+  });
+
+  test("a shot taker's harness edit is put back and the review is told its pictures may come from changed files", async () => {
+    put(root, "index.html", "<canvas></canvas>"); put(root, ".harness/shots.json", JSON.stringify({ views: [{ name: "top" }] }));
+    const b = new FakeBackend(root, ({ agent, text }) => {
+      if (agent === "coder-local" && text.includes("Take exactly these views")) { put(hroot, "acceptance/shots.cjs", "dpr\n"); return "Took it."; }
+      return agent.startsWith("visual-review") ? "NOTES\nnone" : "Done.";
+    });
+    b.shots.set(1, [{ name: "top", show: "the top view" }]);
+    const st = await runChain(chainFile([{ agent: "visual-review", model: "opus" }]), { ...gd(b), effortModels: () => ({ low: "local/low", high: "local/high", xhigh: "local/xhigh" }) });
+    expect(st.result).toBe("done");
+    expect(readFileSync(join(hroot, "acceptance/shots.cjs"), "utf8")).toBe("v1\n");
+    const pics = b.prompts("visual-review-opus")[1].text!;
+    expect(pics).toContain("acceptance/shots.cjs");
+    expect(pics).toContain("undone");
   });
 });

@@ -16,6 +16,7 @@ import { judgePrompt } from "./orchestrator";
 import { GUIDES_DIR, declareKind, guidePart, projectKind } from "./guides";
 import { VIEWS_EXAMPLE, VIEWS_FILE } from "./shots";
 import { isWebProject } from "./acceptance";
+import { checkHarness, harnessDiffers, realGit, snapHarness, type GitRun, type HarnessSnap } from "./harnessguard";
 
 export interface ChainFile { task: string; dir: string; request: string; images: string[]; input?: string; steps: Step[] }
 export interface StepState {
@@ -41,9 +42,13 @@ export interface StepState {
   shotsRefused?: boolean;
   shotTaker?: TurnState & { n: number };
   shotSessions?: string[];
+  // plan 2026-12-21-plodder-public-plan: the harness as it was before the turn in flight (saved with `sent`, so a
+  // restart checks against it), and the harness files this session line's turns changed and had put back.
+  harnessSnap?: HarnessSnap;
+  harnessRestored?: string[];
 }
 /** What converse() keeps per session line: the step's own, or a shot taker's. */
-export type TurnState = Pick<StepState, "sessions" | "sent" | "next" | "ended" | "turns" | "idle" | "capAsked" | "jobsAsked" | "waitingJobs" | "leftJobs">;
+export type TurnState = Pick<StepState, "sessions" | "sent" | "next" | "ended" | "turns" | "idle" | "capAsked" | "jobsAsked" | "waitingJobs" | "leftJobs" | "harnessSnap" | "harnessRestored">;
 /** `step` is the 1-based number of the step in progress (the last one once the chain is done). */
 /** `msgSeen`: how many lines of messages.jsonl (the operator's messages from Plodder) a step has been given. */
 export interface ChainState { step: number; steps: StepState[]; result?: "done" | "failed" | "stopped" | "waiting"; planOfRecord?: string; stopped?: boolean; msgSeen?: number }
@@ -54,6 +59,9 @@ export interface ChainDeps {
   effortModels?: () => Partial<Record<Effort, string>> | null;
   /** The product-type guides (opencode/guides); a test's own folder. */
   guidesDir?: string;
+  /** The harness checkout to guard against agent edits (plan 2026-12-21-plodder-public-plan); off when not given. */
+  harnessRoot?: string;
+  git?: GitRun;
 }
 
 const HERE = import.meta.dir;
@@ -79,7 +87,7 @@ const CAP_REFUSED = /prefill|must end with a user message|ending with a model tu
 const ASK_REPORT = "Call harness_report now with your findings, worst first (an empty list if there are none), then reply in the format your instructions ask for.";
 // plan 2026-12-20-visual-review-take-shots
 const MAX_SHOT_REQS = 3;
-const SHOT_TAKER = "Take exactly these views: add or change them in .harness/shots.json (keep views that still work), run the command, open sheet.png and each picture, and fix a view's setup until its picture shows what its line asks. Change nothing else in the product. End with the path of each picture.";
+const SHOT_TAKER = "Take exactly these views: add or change them in .harness/shots.json (keep views that still work), run the command, open sheet.png and each picture, and fix a view's setup until its picture shows what its line asks. Change nothing else in the product, and never Plodder's own files (the runner the command uses): if the runner cannot take a view, say what it lacks in your report. End with the path of each picture.";
 const NO_MORE_SHOTS = "No more screenshots in this review: judge from the pictures you have and report. A view that is still missing can now be a finding.";
 const AT_CAP = "You have reached your step limit: no more tools. Write your answer now from what you have found so far, in the format your instructions ask for.";
 
@@ -160,6 +168,16 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
   };
   // Local time, as queue_job.ps1 stamps its own lines in the same log (UTC here mixed the two: 2026-12-14).
   const say = (line: string) => console.log(`${new Date(deps.now()).toTimeString().slice(0, 8)} ${line}`);
+
+  // ---- harness guard (plan 2026-12-21-plodder-public-plan): off without a root, and when the project is the harness ----
+  const inside = (p: string, r: string) => { const a = resolve(p), b = resolve(r); const eq = process.platform === "win32" ? (x: string, y: string) => x.toLowerCase() === y.toLowerCase() : (x: string, y: string) => x === y; return eq(a, b) || eq(a.slice(0, b.length + 1), b + sep); };
+  const guardRoot = deps.harnessRoot && !inside(dir, deps.harnessRoot) ? deps.harnessRoot : undefined;
+  const gitRun = deps.git ?? realGit;
+  const snapDir = join(cdir, "harness-snap");
+  if (guardRoot) {
+    const left = harnessDiffers(guardRoot, gitRun);
+    if (left.length) say(`harness: files that differ from git at chain start (an earlier run's?): ${left.join(", ")}`);
+  }
 
   // ---- registry ----
   const agentOf = (key: string) => {
@@ -377,6 +395,22 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     return () => changedFiles(readJson(f), tree(dir)).map((p) => relative(dir, p));
   };
 
+  /** After a turn: what it changed in the harness goes back; the agent's version is kept beside the chain. */
+  function guardTurn(i: number, s: TurnState, tag: string, session: string) {
+    let k = 1;
+    const ev = (n: number) => join(cdir, `${i + 1}-${tag}-harness-edits-${n}`);
+    while (existsSync(ev(k))) k++;
+    const g = checkHarness(guardRoot!, gitRun, s.harnessSnap!, snapDir, ev(k));
+    delete s.harnessSnap;
+    if ("error" in g) say(`step ${i + 1}: harness guard: ${g.error}`);
+    else if (g.restored.length || g.untracked.length || g.headMoved) {
+      appendFileSync(join(cdir, "turns.jsonl"), JSON.stringify({ at: new Date(deps.now()).toISOString(), step: i + 1, agent: tag, session, harnessRestored: g.restored, ...(g.untracked.length ? { harnessUntracked: g.untracked } : {}), ...(g.headMoved ? { harnessHeadMoved: g.headMoved } : {}), evidence: ev(k) }) + "\n");
+      say(`step ${i + 1}: the ${tag} changed Plodder's own files; put back: ${g.restored.join(", ") || "none"}${g.untracked.length ? `; new files left in place: ${g.untracked.join(", ")}` : ""}${g.headMoved ? `; HEAD moved ${g.headMoved}` : ""} (its version: ${ev(k)})`);
+      if (g.restored.length) s.harnessRestored = [...(s.harnessRestored ?? []), ...g.restored];
+    }
+    save();
+  }
+
   /** One session's turns with direct2.ts's rules. A fresh session when nothing is in flight and no message is queued. */
   /** A session line converse() drives instead of the step's own: a shot taker (plan 2026-12-20-visual-review-take-shots).
    *  `snap` lists what counts as its work (tree() leaves out .harness, where the views file and pictures live). */
@@ -412,6 +446,11 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     while (true) {
       if (!s.sent) {
         writeFileSync(turnF, JSON.stringify(who.snap()));
+        if (guardRoot) {
+          const g = snapHarness(guardRoot, gitRun, snapDir);
+          if (g && !("error" in g)) s.harnessSnap = g;
+          else { delete s.harnessSnap; if (g) say(`step ${i + 1}: harness guard off for this turn: ${g.error}`); }
+        }
         await b.prompt(ses, s.next!);
         s.sent = true;
         save();
@@ -424,6 +463,7 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
         save();
       };
       const r = await settle(b, ses, deps.now() + TURN_TIMEOUT_MS, deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))), deps.now, () => own && pendingMessages().length > 0, asked, onWait);
+      if (guardRoot && s.harnessSnap) guardTurn(i, s, who.tag, ses.id);
       if (r.ask?.length) {
         // Jobs still running 20 minutes after the turn ended: one turn asks the agent to stop the ones it does not need.
         const cmds = r.ask.map((j) => j.command);
@@ -574,6 +614,7 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
       got.length ? "The screenshots you asked for (open them with the read tool):" : "The shot taker wrote no pictures (its report below).",
       ...(existsSync(join(out, "sheet.png")) ? [`- all views on one sheet: ${join(out, "sheet.png")}`] : []),
       ...names.map((n) => `- ${n}: ${existsSync(pic(n)) ? pic(n) : "(no picture)"}`),
+      ...(s.shotTaker?.harnessRestored?.length ? ["", `Note: the shot taker changed Plodder's own files (${s.shotTaker.harnessRestored.join(", ")}); those changes were undone, so these pictures may have been taken with changed Plodder files.`] : []),
       "", `The shot taker's report:\n${r.text.trim()}`, "",
       "Then finish your review: call harness_report with all your findings and reply in the format your instructions ask for.",
     ].join("\n");
@@ -814,6 +855,7 @@ async function main() {
     backend: new OpencodeClient(),
     spawn: (argv, cwd) => Bun.spawn(argv, { cwd, stdout: "inherit", stderr: "inherit" }).exited,
     now: () => Date.now(),
+    harnessRoot: join(HERE, "..", ".."),
   });
   console.log(`chain ${st.result} at step ${st.step}`);
   process.exit(st.result === "failed" ? 1 : 0);
