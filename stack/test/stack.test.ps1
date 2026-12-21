@@ -148,7 +148,7 @@ $nb = "Qwen4 $([char]0x00B7) $([char]0x00DC)ber"
 $croot = Join-Path $tmp 'cliroot'; New-Item -ItemType Directory (Join-Path $croot 'stack'), (Join-Path $croot 'opencode') | Out-Null
 $srcRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 Copy-Item (Join-Path $srcRoot 'stack\*.ts') (Join-Path $croot 'stack'); Copy-Item (Join-Path $srcRoot 'opencode\agents.json') (Join-Path $croot 'opencode')
-$sj = [IO.File]::ReadAllText((Join-Path $srcRoot 'stack.json')) | ConvertFrom-Json
+$sj = [IO.File]::ReadAllText((Join-Path $srcRoot 'stack.example.json')) | ConvertFrom-Json
 ($sj.models | Where-Object { $_.id -eq $sj.defaultModel }).name = $nb
 [IO.File]::WriteAllText((Join-Path $croot 'stack.json'), ($sj | ConvertTo-Json -Depth 20), (New-Object Text.UTF8Encoding $false))
 . (Join-Path $PSScriptRoot '..\Paths.ps1')   # the real Invoke-StackCli again
