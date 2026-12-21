@@ -14,6 +14,7 @@ import { changedFiles, pendingJobs, pendingJobInfo, countFindings, plannerMode, 
 import { OpencodeClient, type Backend, type Session, type Turn } from "./opencode";
 import { judgePrompt } from "./orchestrator";
 import { GUIDES_DIR, declareKind, guidePart, projectKind } from "./guides";
+import { repoMap } from "./repomap";
 import { VIEWS_EXAMPLE, VIEWS_FILE } from "./shots";
 import { isWebProject } from "./acceptance";
 import { checkHarness, harnessDiffers, realGit, snapHarness, type GitRun, type HarnessSnap } from "./harnessguard";
@@ -368,6 +369,11 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
   // mostly skipped.
   const guide = (part: "Build" | "Check") => guidePart(deps.guidesDir ?? GUIDES_DIR, projectKind(dir), part);
   const isCoder = (i: number) => chain.steps[i].agent === "coder" || chain.steps[i].agent === "task-coder";
+  /** Where things are, so a Coder opens the right files first; read from disk when the session starts. */
+  const mapText = () => {
+    const m = repoMap(dir);
+    return m && `REPO MAP (the source files and the main functions and classes in each, as this step starts):\n${m}`;
+  };
   // A Planner opening a chain with no input is a fresh start: the project's latest plan and the chains after it are
   // not its work, and its prompt revises any plan it is given (mxpxvohcduhi re-planned two earlier bug chains;
   // operator 2026-12-16). A Planner after a Judge, or continuing another chain's output, still gets both.
@@ -375,7 +381,7 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
   const stepInput = (i: number) => [
     requestText(), blocksText(inputBlocks(i)), freshPlanner(i) ? "" : newerText(),
     st.planOfRecord && !freshPlanner(i) ? `Plan of record: ${st.planOfRecord}` : "", noteText(i), imagesText(), shotsText(i),
-    isCoder(i) ? guide("Build") : "",
+    isCoder(i) ? mapText() : "", isCoder(i) ? guide("Build") : "",
   ].filter(Boolean).join("\n\n");
   const earlierFindings = (i: number) => {
     const b = reviewsBefore(i).flatMap(blockOf);

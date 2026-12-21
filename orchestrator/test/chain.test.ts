@@ -1353,6 +1353,42 @@ describe("build guide", () => {
   });
 });
 
+// Operator 2026-12-22: Coders opened about 9 code files before their first edit and changed about 5 of them.
+describe("repo map for Coders", () => {
+  const MAP = "REPO MAP";
+  const plan = () => {
+    put(root, ".harness/plans/2026-12-12/plan.json", JSON.stringify({ summary: "s", requirements: [], tasks: [{ id: "t1", goal: "Make the page", done_when: "page exists" }] }));
+    put(root, ".harness/plans/2026-12-12/plan.md", "# Plan");
+  };
+
+  test("a Coder's and a Task Coder's first message carry the project's map", async () => {
+    put(root, "src/car.js", "export function buildCar(def) {}\nfunction addWheels() {}\n");
+    plan();
+    for (const agent of ["coder", "task-coder"] as const) {
+      rmSync(join(root, ".harness", "chains"), { recursive: true, force: true });
+      const b = new FakeBackend(root, () => "Done.");
+      await runChain(chainFile([{ agent, model: "local" }]), deps(b));
+      const first = b.prompts()[0].text!;
+      expect(first).toContain(MAP);
+      expect(first).toContain("src/car.js: buildCar, addWheels");
+    }
+  });
+
+  test("the map is the project as the step finds it: a later Coder sees the files an earlier one made", async () => {
+    const b = new FakeBackend(root, ({ root }) => { put(root, "src/late.js", "export function late() {}\n"); return "Done."; });
+    await runChain(chainFile([coder, coder]), deps(b));
+    expect(b.prompts()[0].text).not.toContain(MAP);          // an empty project has no map
+    expect(b.prompts()[1].text).toContain("src/late.js: late");
+  });
+
+  test("a Quick Review gets no map", async () => {
+    put(root, "src/car.js", "export function buildCar(def) {}\n");
+    const b = new FakeBackend(root, () => "NOTES\nnone");
+    await runChain(chainFile([{ agent: "quick-review", model: "local" }]), deps(b));
+    expect(b.prompts()[0].text).not.toContain(MAP);
+  });
+});
+
 // plan 2026-12-21-plodder-public-plan, Task 2: what an agent turn changes in the harness checkout is put back.
 describe("harness guard", () => {
   let hroot: string;
