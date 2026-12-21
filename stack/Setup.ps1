@@ -25,7 +25,9 @@ function Get-SetupCommandPath([string]$Name) {
 }
 function Get-SetupTask([string]$Name) { Get-ScheduledTask -TaskName $Name -ErrorAction SilentlyContinue }
 function Get-SetupStrataCmd { try { Get-StrataCmd } catch { $null } }
-function Get-SetupOpencodeVersion([string]$Exe) { try { ((& $Exe --version 2>$null) | Select-Object -First 1) -replace '^v', '' } catch { '' } }
+function Get-SetupOpencodeVersion([string]$Exe) { try { ConvertTo-OpencodeVersion ((& $Exe --version 2>$null) | Select-Object -First 1) } catch { '' } }
+# "opencode v2.5.1", "v2.5.1" or "2.5.1" -> "2.5.1".
+function ConvertTo-OpencodeVersion([string]$Text) { if ($Text -match '(\d+\.\d+\.\d+)') { $Matches[1] } else { $Text.Trim() } }
 function Invoke-SetupNative([string]$Exe, [string[]]$Arguments, [string]$Dir) {
     $keep = Get-Location
     try {

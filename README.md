@@ -26,38 +26,38 @@ secrets, speed checks, the settings history) is in `data\`. Git ignores both.
 
 ## What you need
 
-- Git for Windows, and Node.js (for the screenshot runner).
-- Bun at `%USERPROFILE%\.local\bin\bun.cmd`, and OpenCode 2.5.1 at `%USERPROFILE%\.local\bin\opencode.exe`.
-- The Strata desktop app, and a model it can serve (see [Add a model](#add-a-model)).
-- Optional:
-  - A Brave Search API key: without one, the agents have no web search.
-  - An Anthropic or OpenRouter key: the default chains run the Planner, Visual Review and Judge on Claude. Each key file goes in `data\secrets\` (`anthropic.key`, `openrouter.key`; see `cloud-models.json`).
-  - Tailscale, to reach the dashboard from your phone.
-  - cloudflared, for the dashboard's Share links.
+- Windows 10 or 11 with a graphics card Strata supports, and Git to clone Plodder.
+- `setup.ps1` finds or installs the rest, asking first:
+  - Node.js, OpenCode 2.5.1 (to `%USERPROFILE%\.local\bin`, its download checked against GitHub's sha256) and
+    `bun.cmd` beside it, which runs the Bun built into `opencode.exe`;
+  - the screenshot runner (Playwright and Chromium, in `acceptance\`);
+  - the Strata desktop app: setup links its download page, since it is not on winget;
+  - a model: setup offers the models and presets Strata has (download one in the Strata app first).
+- Optional, each asked once:
+  - Tailscale, to reach the dashboard from your phone;
+  - cloudflared, for the dashboard's Share links;
+  - Python, for Python projects' tests and the speed bench;
+  - a Brave Search API key: without one, the agents have no web search;
+  - an Anthropic or OpenRouter key, for the Opus and DeepSeek steps. Without either, every chain runs on the local
+    model: the presets put the Planner and Judge on it and leave Visual Review out (it needs Opus).
 
 ## First run
 
 In PowerShell, in the folder you cloned Plodder into:
 
-1. Make your settings: run `powershell -File stack\stack.ps1 -Action List` once. That copies `stack.example.json` to
-   `stack.json`. Then edit `stack.json`:
-   - `projectsRoot`: the folder whose subfolders are your projects;
-   - `models`: your Strata presets (see [Add a model](#add-a-model));
-   - `defaultModel`.
-2. Install the screenshot runner: `cd acceptance; npm ci; npx playwright install chromium; cd ..`
-3. Write OpenCode's config: `powershell -File opencode\apply-config.ps1`
-4. Install the tray app and its tasks: `powershell -File stack\install.ps1`
-5. Start the model and OpenCode: `powershell -File stack\stack.ps1 -Action Start -AutoStartAtLogon`
-6. Not scripted yet: the services the tray expects as scheduled tasks. Register each one to run at logon, not
-   elevated, as `powershell -NoProfile -ExecutionPolicy Bypass -File <script>`:
+```
+powershell -ExecutionPolicy Bypass -File setup.ps1
+```
 
-   | Task | Script |
-   |---|---|
-   | `HarnessDashboard` | `dashboard\start.ps1` |
-   | `PlodderQueue` | `dashboard\start-queue.ps1` |
-   | `HarnessSerp` | `serp\start.ps1` (key: `BRAVE_API_KEY=...` in `data\.env`) |
+It shows what is there and what is missing, installs what you agree to, asks for the folder that holds your projects,
+the model, the optional tools and the keys (typed hidden, never shown), then registers Plodder's services and starts
+everything. Then open http://127.0.0.1:4097, pick a project, and add a task.
 
-7. Open http://127.0.0.1:4097, pick a project, and add a task.
+- `setup.ps1 -Check` only shows the table; it changes nothing.
+- `setup.ps1 -Yes` takes every default and asks for no key.
+- Run it again any time: what is set up stays as it is, and only what is missing is asked about. Settings go in
+  `stack.json` (made from `stack.example.json`); keys go in `data\secrets\` and `data\.env`.
+- From an SSH session nobody is logged in to the desktop, so the services start at the next logon.
 
 ## The tray and the dashboard
 
@@ -121,18 +121,21 @@ Stop the model first (**Stop stack**). Strata's command is the desktop app's CLI
    `download_model.ps1 -Status` shows progress. Once a model has an entry with a `folder`, `-Model <id>`
    downloads straight into that folder.
 2. See what Strata makes of it (changes nothing): `& $strata scan <model folder>`
-3. Let Strata set it up as a preset. Add it to `stack\presets.ps1`: an entry in its table and its `-Preset` list.
-   `model` names the layout Strata knows that the files match; `& $strata launch --help` lists them.
-   - Run `powershell -File stack\presets.ps1 -Preset <name> -Plan` to see what Strata would do, then run it again
-     without `-Plan` to set it up.
-   - Strata chooses the engine, drafting and memory plan. The script adds the development PC's tunings through
-     Strata's own `--set` (VRAM reserve, RAM headroom; the script says why). Check them for your card.
+3. Let Strata set it up as a preset. While Plodder has no working model, `setup.ps1` does this for you: it offers
+   the presets you made in the Strata app and the models you downloaded there. For a second model, by hand:
+   - `powershell -File stack\presets.ps1 -Preset <name> -Family <family> -Model <size> [-ModelPath <file>] -Plan`
+     shows what Strata would do; run it again without `-Plan` to set it up. `-Family` and `-Model` are as
+     `& $strata models list --json` gives them (`base_family`, `base_model`); `-ModelPath` is for your own files.
+   - Strata chooses the engine, drafting, context and memory plan. The development PC's two presets
+     (`-Preset tcap-iq3-xxs`, `-Preset tcap-q6-k`) add its own tunings through Strata's `--set` (VRAM reserve, RAM
+     headroom; the script says why): use them as examples for your card.
    - Setting up also starts the model: stop it with `& $strata launch --stop --preset <name>`.
    - Never edit Strata's launch files by hand.
    - If Strata wants its own file names, make hard links under those names in a `strata-names\` folder and point
      the preset at that folder. Strata finds the picture reader (`mmproj-*.gguf`) in the same folder.
-4. Add an entry to `models` in `stack.json`. Copy an existing one, set `id`, `name` and `folder`, and set
-   `strataBase` to `launch-<preset name>`.
+4. Add an entry to `models` in `stack.json`. Copy an existing one, set `id` and `name`, and set `strataBase` to
+   `launch-<name of Strata's launch file>` (in `%LOCALAPPDATA%\Strata\launch`; for a preset `my-q4` it is
+   `launch-my-q4`). `folder` is optional.
    After a Strata update, run `presets.ps1` again for each model, then Restart.
 5. **Activate** it in the tray, then run a Speed check.
 

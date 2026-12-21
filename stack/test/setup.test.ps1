@@ -45,6 +45,8 @@ $shown = (Show-SetupTable $items 6>&1 | Out-String) + ($items | Out-String)
 Check 'the table never shows a key' ($shown.Contains($secretKey)) $false
 Check 'the table lists every item' ($shown -match 'Screenshot runner') $true
 
+foreach ($t in 'opencode v2.5.1', 'v2.5.1', '2.5.1') { Check "version from '$t'" (ConvertTo-OpencodeVersion $t) '2.5.1' }
+
 # ---- 2. winget ----
 $script:calls = @()
 function Invoke-SetupNative([string]$Exe, [string[]]$Arguments, [string]$Dir) { $script:calls += , (@($Exe) + $Arguments); [pscustomobject]@{ Code = 0; Out = @() } }
