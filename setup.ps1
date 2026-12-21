@@ -12,6 +12,7 @@ param([switch]$Check, [switch]$Yes)
 $Root = $PSScriptRoot
 . (Join-Path $Root 'stack\Paths.ps1')
 . (Join-Path $Root 'stack\Setup.ps1')
+. (Join-Path $Root 'dashboard\stack_default.ps1')   # Set-DefaultModel: checks the id, keeps a copy
 $script:SetupYes = [bool]$Yes
 $ps = Join-Path $PSHOME 'powershell.exe'
 function Say([string]$t, [string]$c = 'Gray') { Write-Host $t -ForegroundColor $c }
@@ -24,7 +25,7 @@ Show-SetupTable $items
 if ($Check) { exit $(if (@($items | Where-Object { $_.Required -and -not $_.Found }).Count) { 1 } else { 0 }) }
 
 $results = @{}
-Initialize-StackFile $Root | Out-Null
+$freshStack = Initialize-StackFile $Root
 $sj = Join-Path $Root 'stack.json'; $example = Join-Path $Root 'stack.example.json'
 
 # ---- 1. Required tools -----------------------------------------------------------------------------------------
@@ -54,9 +55,10 @@ if (-not (ById $items 'strata').Found) {
     $results.strata = if (Get-SetupStrataCmd) { 'installed' } else { 'skipped:no Strata, so no local model' }
 }
 
-# ---- 2. Where your projects are --------------------------------------------------------------------------------
-Say ''
+# ---- 2. Where your projects are (asked while it is not an existing folder) --------------------------------------
 $cur = [string](Get-StackObject $Root).projectsRoot
+if ($freshStack -or -not ($cur -and (Test-Path -LiteralPath $cur -PathType Container))) {
+Say ''
 $def = if ($cur -and (Test-Path -LiteralPath $cur -PathType Container)) { $cur } else { Split-Path $Root -Parent }
 do {
     $ans = Read-Choice 'Folder that holds your projects' $def
@@ -64,6 +66,7 @@ do {
     if (-not $ok) { Say "  There is no folder $ans. Make it first, or give another." 'Yellow' }
 } until ($ok -or $script:SetupYes)
 if ($ok) { $results.projects = Set-StackValue $sj 'projectsRoot' (ConvertTo-JsonText $ans.TrimEnd('\')) }
+}
 
 # ---- 3. The model ----------------------------------------------------------------------------------------------
 if (-not (ById $items 'model').Found) {
@@ -72,9 +75,8 @@ if (-not (ById $items 'model').Found) {
     $ready = @(Get-ReadyModels $Root)
     if ($ready.Count) {
         Say 'Models set up in Strata:'; for ($k = 0; $k -lt $ready.Count; $k++) { Say "  $($k + 1). $($ready[$k].name)" }
-        $n = Read-Choice 'Which model should Plodder start?' '1'
-        $pick = $ready[[Math]::Max(0, [int]$n - 1)]
-        $results.model = 'saved:' + $pick.id + ' ' + (Set-StackValue $sj 'defaultModel' (ConvertTo-JsonText $pick.id))
+        $pick = $ready[(Read-Index 'Which model should Plodder start?' $ready.Count) - 1]
+        $results.model = 'saved:' + $pick.id + ' ' + (Set-DefaultModel $sj $pick.id)
     } elseif (-not $strata) { $results.model = 'skipped:no Strata' }
     else {
         $choices = @(Get-ModelChoices $strata)
@@ -84,8 +86,7 @@ if (-not (ById $items 'model').Found) {
         } else {
             Say 'Models Strata has:'
             for ($k = 0; $k -lt $choices.Count; $k++) { Say ("  {0}. {1}{2}" -f ($k + 1), $choices[$k].Label, $(if ($choices[$k].Kind -eq 'preset') { ' (your preset)' } else { '' })) }
-            $n = Read-Choice 'Which model should Plodder use?' '1'
-            $c = $choices[[Math]::Max(0, [Math]::Min($choices.Count, [int]$n) - 1)]
+            $c = $choices[(Read-Index 'Which model should Plodder use?' $choices.Count) - 1]
             Say "Setting up $($c.Label) in Strata. This starts it once; a first start can take 10-15 minutes." 'Yellow'
             $since = Get-Date
             if ($c.Kind -eq 'preset') { $r = Invoke-SetupNative $strata @('launch', '--preset', $c.Preset, '--no-tui', '--yes') }
@@ -101,7 +102,7 @@ if (-not (ById $items 'model').Found) {
             else {
                 $entry = New-ModelEntry $c $slug
                 [void](Add-StackModel $sj $example $entry)
-                [void](Set-StackValue $sj 'defaultModel' (ConvertTo-JsonText $entry.id))
+                [void](Set-DefaultModel $sj $entry.id)
                 $results.model = "saved:$($entry.id)"
             }
         }
@@ -123,9 +124,12 @@ foreach ($id in $ask.Keys) {
 # Serving OpenCode on the tailnet needs Tailscale installed and signed in; otherwise every Start would fail on it.
 $ts = Get-SetupCommandPath 'tailscale'
 $tsUp = $ts -and ((Invoke-SetupNative $ts @('status')).Code -eq 0)
+# A stack.json made in this run is changed without asking; your own only when you say so.
 if (-not $tsUp -and (Get-StackObject $Root).tailscaleServe) {
-    [void](Set-StackValue $sj 'tailscaleServe' 'false')
-    Say $(if ($ts) { 'Tailscale is not signed in: sign in (tailscale up), then set "tailscaleServe": true in stack.json.' } else { 'tailscaleServe set to false (no Tailscale).' })
+    if ($freshStack -or (Read-YesNo 'Tailscale is not installed or not signed in, and stack.json serves OpenCode on it (tailscaleServe), so Start would fail. Turn that off?' $false)) {
+        [void](Set-StackValue $sj 'tailscaleServe' 'false')
+        Say $(if ($ts) { 'tailscaleServe is off. After you sign in (tailscale up), set "tailscaleServe": true in stack.json.' } else { 'tailscaleServe is off (no Tailscale).' })
+    }
 }
 
 # ---- 5. Keys (typed hidden, never shown) --------------------------------------------------------------------------
@@ -149,10 +153,23 @@ if (Read-YesNo "Register Plodder's services and start everything now?" $true) {
         New-Item -ItemType Directory -Force (Split-Path $ocJson) | Out-Null
         [IO.File]::WriteAllText($ocJson, '{ "$schema": "https://opencode.ai/config.json" }', $script:Utf8NoBom)
     }
-    if ($keyChanged) { $r = Invoke-SetupNative $ps @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $Root 'opencode\apply-cloud.ps1')); Say "Cloud models: $(Last $r)" }
-    $r = Invoke-SetupNative $ps @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $Root 'opencode\apply-config.ps1'))
-    $results.agents = if ($r.Code -eq 0) { 'ok' } else { "failed:apply-config: $(Last $r)" }
-    Say "Agents: $(Last $r)"
+    $dashPort = (Get-StackObject $Root).ports.dashboard; if (-not $dashPort) { $dashPort = 4097 }
+    $jobs = @(Get-RunningJobs $dashPort)
+    $desk = Get-CimInstance Win32_Process -Filter "Name = 'explorer.exe'" -ErrorAction SilentlyContinue | Where-Object { (Invoke-CimMethod -InputObject $_ -MethodName GetOwner -ErrorAction SilentlyContinue).User -eq $env:USERNAME }
+    if ($jobs.Count) {
+        # Writing opencode.json or starting makes OpenCode restart, which would end the job (cloud-models.json _help).
+        Say "A queue job is running ($($jobs -join ', ')): OpenCode's config and the model are left alone. Run setup again when the queue is idle." 'Yellow'
+        $results.agents = 'skipped:a queue job is running'
+    } else {
+        if ($keyChanged -or @(Get-CloudToApply $Root $ocJson).Count) {
+            $r = Invoke-SetupNative $ps @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $Root 'opencode\apply-cloud.ps1'))
+            $results.cloud = if ($r.Code -eq 0) { 'ok' } else { "failed:apply-cloud: $(Last $r)" }
+            Say "Cloud models: $(Last $r)"
+        }
+        $r = Invoke-SetupNative $ps @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $Root 'opencode\apply-config.ps1'))
+        $results.agents = if ($r.Code -eq 0) { 'ok' } else { "failed:apply-config: $(Last $r)" }
+        Say "Agents: $(Last $r)"
+    }
     $serp = Join-Path $Root 'serp'
     if (-not (Test-Path -LiteralPath (Join-Path $serp 'node_modules'))) {
         $npm = Get-SetupCommandPath 'npm.cmd'
@@ -165,17 +182,21 @@ if (Read-YesNo "Register Plodder's services and start everything now?" $true) {
     }
     $reg = Register-PlodderServices $Root
     foreach ($k in $reg.Keys) { if ($reg[$k] -like 'different:*') { Say "Task $k is already there with another action; left as it is: $($reg[$k].Substring(10))" 'Yellow' } }
+    $new = @($reg.Keys | Where-Object { $reg[$_] -eq 'registered' })
+    $results.services = if ($new.Count) { 'registered:' + ($new -join ', ') } else { 'ok' }
     $def = (Get-StackObject $Root).defaultModel
-    if (@(Get-ReadyModels $Root | Where-Object { $_.id -eq $def }).Count) {
+    # The tray starts the stack at logon (task Plodder), so Start here registers no logon trigger of its own.
+    if ($jobs.Count) { $results.start = 'skipped:a queue job is running' }
+    elseif (-not $desk) { $results.start = 'skipped:nobody is logged in to the desktop; the tray starts it at logon' }
+    elseif (@(Get-ReadyModels $Root | Where-Object { $_.id -eq $def }).Count) {
         Say 'Starting the model and OpenCode (a cold start can take 10-15 minutes)...' 'Yellow'
-        $r = Invoke-SetupNative $ps @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $Root 'stack\stack.ps1'), '-Action', 'Start', '-AutoStartAtLogon')
+        $r = Invoke-SetupNative $ps @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $Root 'stack\stack.ps1'), '-Action', 'Start')
         $results.start = if ($r.Code -eq 0) { 'ok' } else { "failed:$(Last $r)" }
     } else { $results.start = 'skipped:no model set up yet' }
     foreach ($t in 'Plodder', 'HarnessDashboard', 'PlodderQueue', 'HarnessSerp') {
         $task = Get-SetupTask $t
         if ($task -and $task.State -ne 'Running') { try { Start-ScheduledTask -TaskName $t } catch { } }
     }
-    $desk = Get-CimInstance Win32_Process -Filter "Name = 'explorer.exe'" -ErrorAction SilentlyContinue | Where-Object { (Invoke-CimMethod -InputObject $_ -MethodName GetOwner -ErrorAction SilentlyContinue).User -eq $env:USERNAME }
     if (-not $desk) { Say "Nobody is logged in to the desktop as $($env:USERNAME), so the services start at the next logon." 'Yellow' }
     else {
         $ports = (Get-StackObject $Root).ports
@@ -187,7 +208,6 @@ if (Read-YesNo "Register Plodder's services and start everything now?" $true) {
             $results["port-$k"] = if ($up) { 'ok' } else { "failed:nothing on port $($want[$k]) (see data\logs)" }
         }
     }
-    $results.services = 'ok'
 }
 
 # ---- 7. Summary ---------------------------------------------------------------------------------------------------
@@ -195,7 +215,7 @@ Say ''
 Say 'Summary' 'Cyan'
 $after = Get-SetupItems $Root
 Show-SetupTable $after $results
-foreach ($k in $results.Keys | Where-Object { $_ -like 'port-*' -or $_ -in 'projects', 'agents', 'app', 'start' }) {
+foreach ($k in $results.Keys | Where-Object { $_ -like 'port-*' -or $_ -in 'projects', 'cloud', 'agents', 'app', 'start' }) {
     $v = $results[$k]; Say ('  {0,-38} {1}' -f $k, $v) $(if ($v -like 'failed*') { 'Red' } else { 'Gray' })
 }
 $dash = (Get-StackObject $Root).ports.dashboard; if (-not $dash) { $dash = 4097 }

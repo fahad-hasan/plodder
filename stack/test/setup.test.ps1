@@ -178,6 +178,32 @@ Check 'other action: reported, not replaced' $r.HarnessSerp 'different:-File "C:
 Check 'one registration' $script:registered.Count 1
 Check 'the path with a space is quoted' ($script:registered[0] -like "PlodderQueue|powershell.exe|*-File `"$root\dashboard\start-queue.ps1`"") $true
 
+# ---- 12. review fixes (Fable 2026-12-21) ----
+# A number from a list: asks again until it is one of them; -Yes takes 1.
+$script:answers = New-Object Collections.Queue; foreach ($x in 'abc', '3', '0', '2') { $script:answers.Enqueue($x) }
+Check 'a bad number is asked again' (Read-Index 'Which?' 2) 2
+$script:SetupYes = $true; Check '-Yes: the first' (Read-Index 'Which?' 2) 1; $script:SetupYes = $false
+# A running queue job: setup leaves OpenCode and the model alone.
+function Get-SetupQueue([int]$Port) { [pscustomobject]@{ tasks = @([pscustomobject]@{ state = 'done'; title = 'a' }, [pscustomobject]@{ state = 'running'; title = 'Add dark mode' }) } }
+Check 'a running job is seen' (Get-RunningJobs 4097) 'Add dark mode'
+function Get-SetupQueue([int]$Port) { throw 'no dashboard' }
+Check 'no dashboard: no job' (@(Get-RunningJobs 4097).Count) 0
+# Cloud providers to write: a key and no provider in opencode.json yet (the key may predate this run).
+$oc = Join-Path $tmp 'opencode.json'
+[IO.File]::WriteAllText($oc, '{ "$schema": "https://opencode.ai/config.json" }')
+[IO.File]::WriteAllText((Join-Path $root 'data\secrets\anthropic.key'), $secretKey)
+Remove-Item (Join-Path $root 'data\secrets\openrouter.key') -ErrorAction SilentlyContinue
+Check 'stub: the keyed provider is missing' ((Get-CloudToApply $root $oc) -join ',') 'anthropic'
+[IO.File]::WriteAllText($oc, '{ "provider": { "anthropic": { "name": "x" } } }')
+Check 'provider there: nothing to apply' (@(Get-CloudToApply $root $oc).Count) 0
+# One ready model is counted as one (5.1 unrolls a single object).
+Set-Content (Join-Path $env:PLODDER_STRATA_LAUNCH 'my-q4.json') '{"model_name":"m"}'
+Copy-Item (Join-Path $root 'stack.example.json') $sj -Force
+[void](Add-StackModel $sj (Join-Path $root 'stack.example.json') $entry)
+Check 'one ready model' (@(Get-ReadyModels $root).Count) 1
+$by = @{}; foreach ($i in (Get-SetupItems $root)) { $by[$i.Id] = $i }
+Check 'model note with one ready model' $by.model.Note "defaultModel 'qwen4-35b-a3b-strata-thinkingcap-iq3' is not set up in Strata"
+
 Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item Env:\PLODDER_STRATA_LAUNCH -ErrorAction SilentlyContinue
 if ($fails) { "$fails FAILED"; exit 1 } else { 'ALL OK'; exit 0 }

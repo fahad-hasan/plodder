@@ -40,6 +40,7 @@ function Read-SetupLine([string]$Prompt) { Read-Host $Prompt }
 function Read-SetupSecret([string]$Prompt) { Read-Host $Prompt -AsSecureString }
 function Get-SetupRelease([string]$Version) { Invoke-RestMethod "https://api.github.com/repos/$($script:OpencodeRepo)/releases/tags/v$Version" -TimeoutSec 60 }
 function Invoke-SetupDownload([string]$Url, [string]$File) { Invoke-WebRequest $Url -OutFile $File -UseBasicParsing -TimeoutSec 600 }
+function Get-SetupQueue([int]$Port) { Invoke-RestMethod "http://127.0.0.1:$Port/api/queue" -TimeoutSec 5 }
 function Register-SetupTask([string]$Name, [string]$Exe, [string]$Arguments) {
     $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
     Register-ScheduledTask -TaskName $Name -Description "Plodder. Registered by setup.ps1" `
@@ -62,6 +63,28 @@ function Read-YesNo([string]$Question, [bool]$Default) {
     $a = Read-SetupLine ("$Question " + $(if ($Default) { '[Y/n]' } else { '[y/N]' }))
     if ([string]::IsNullOrWhiteSpace($a)) { return $Default }
     return ($a.Trim() -match '^(y|yes)$')
+}
+
+# A number from 1 to $Count; asked again until it is one. -Yes takes 1.
+function Read-Index([string]$Question, [int]$Count) {
+    while ($true) {
+        $a = Read-Choice $Question '1'
+        if ($a -match '^\d+$' -and [int]$a -ge 1 -and [int]$a -le $Count) { return [int]$a }
+        Write-Host "  Give a number from 1 to $Count." -ForegroundColor Yellow
+    }
+}
+# The titles of queue jobs running now (none when the dashboard is not up, as on a fresh PC).
+function Get-RunningJobs([int]$Port) {
+    try { @((Get-SetupQueue $Port).tasks | Where-Object { $_.state -eq 'running' } | ForEach-Object { [string]$_.title }) } catch { @() }
+}
+# The cloud providers with a key whose provider opencode.json lacks: apply-cloud.ps1 should write them (the key
+# may have been put there by hand, or typed in a run that did not get to apply it).
+function Get-CloudToApply([string]$Root, [string]$OpencodeJson) {
+    $have = @()
+    try { $have = @(([IO.File]::ReadAllText($OpencodeJson) | ConvertFrom-Json).provider.PSObject.Properties | ForEach-Object { $_.Name }) } catch { }
+    $names = @()
+    try { $names = @(([IO.File]::ReadAllText((Join-Path $Root 'cloud-models.json')) | ConvertFrom-Json).providers.PSObject.Properties | ForEach-Object { $_.Name }) } catch { }
+    @($names | Where-Object { (Test-FileHasText (Get-KeyFile $Root $_)) -and $have -notcontains $_ })
 }
 
 # ---- the inventory ----------------------------------------------------------------------------------------------
@@ -120,7 +143,7 @@ function Get-SetupItems([string]$Root) {
     $acc = Join-Path $Root 'acceptance'
     $accOk = (Test-Path -LiteralPath (Join-Path $acc 'node_modules\playwright')) -and [bool](Get-ChildItem -LiteralPath (Join-Path $acc 'browsers') -Directory -Filter 'chromium*' -ErrorAction SilentlyContinue)
     $items += New-SetupItem 'acceptance' 'Screenshot runner (Playwright)' $true $accOk ''
-    $ready = Get-ReadyModels $Root
+    $ready = @(Get-ReadyModels $Root)
     $def = (Get-StackObject $Root).defaultModel
     $modelOk = [bool]($ready | Where-Object { $_.id -eq $def })
     $items += New-SetupItem 'model' 'A local model' $true $modelOk $(if ($modelOk) { $def } elseif ($ready.Count) { "defaultModel '$def' is not set up in Strata" } else { 'none set up yet' })

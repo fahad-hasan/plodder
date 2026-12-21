@@ -151,6 +151,7 @@ $batchPart = Join-Path $PSScriptRoot 'agents\parts\batch.md'
 $reportPart = Join-Path $PSScriptRoot 'agents\parts\report.md'
 $agents = [ordered]@{}
 $skipped = @()
+$cloudProviders = @(try { (Read-Text (Join-Path $Root 'cloud-models.json') | ConvertFrom-Json).providers.PSObject.Properties | ForEach-Object { $_.Name } } catch { })
 foreach ($a in $reg.agents) {
     foreach ($mp in $a.models.PSObject.Properties) {
         $mk = $mp.Name; $o = $mp.Value; $model = $reg.models.$mk
@@ -162,7 +163,8 @@ foreach ($a in $reg.agents) {
         if ($model.cloud) {
             $cid = if (Has $o 'id') { [string]$o.id } elseif (Has $model 'id') { [string]$model.id } else { '' }
             $cprov = ($cid -split '/', 2)[0]
-            if ($cprov -and -not ($oc.provider -and $oc.provider.PSObject.Properties[$cprov])) { $skipped += $id; continue }
+            # Only a provider cloud-models.json describes: a misspelt one still stops below.
+            if ($cprov -and $cloudProviders -contains $cprov -and -not ($oc.provider -and $oc.provider.PSObject.Properties[$cprov])) { $skipped += $id; continue }
         }
         $prompt = if (Has $o 'prompt') { $o.prompt } else { $a.prompt }
         $steps = if (Has $o 'steps') { $o.steps } else { $a.steps }
