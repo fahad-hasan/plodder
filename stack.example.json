@@ -1,21 +1,28 @@
 {
   "_notes": [
-    "Plodder's settings, one file. Edit, then Restart from the tray (or the dashboard). Keys starting with _ are notes.",
+    "Plodder's settings, one file. This is stack.example.json: Plodder copies it to stack.json (yours, not in git) on first use; edit stack.json, not this file. Edit, then Restart from the tray (or the dashboard). Keys starting with _ are notes.",
     "A mistake (a misspelt key, a bad value) is shown in the tray and the dashboard and nothing is applied.",
     "defaultModel: the model Plodder starts. ports: OpenCode and the dashboard. tailscaleServe: serve OpenCode on the tailnet.",
+    "projectsRoot: the folder whose subfolders are your projects (the dashboard lists them and creates new ones there).",
     "models: one entry per model, all called 'local' in OpenCode (one runs at a time, so they share a port).",
     "  Each model is a Strata preset, set up with Strata's own CLI (strata launch ... --save-preset NAME): Strata owns its",
     "  launch settings (engine, drafter, effort, memory) and the name it serves under; Plodder never edits them",
     "  (plan 2026-12-20-strata-standard-setup). strataBase: the preset's profile, launch-<NAME as Strata spells it>.",
     "  name: shown everywhere. context, outputLimit: tokens, as OpenCode should see them. vision: images in.",
-    "agents: per-agent thinking: effort (low, high, xhigh) and thinking (a cap on thinking tokens). Unlisted agents use the preset's effort."
+    "agents: per-agent thinking: effort (low, high, xhigh) and thinking (a cap on thinking tokens). Unlisted agents use the preset's effort.",
+    "tools: paths of optional tools when they are not on PATH, e.g. \"cloudflared\": \"C:\\\\Tools\\\\cloudflared.exe\" (Share links on the dashboard)."
   ],
   "defaultModel": "qwen4-35b-a3b-strata-thinkingcap-iq3",
-  "ports": { "opencode": 4096, "dashboard": 4097 },
+  "ports": {
+    "opencode": 4096,
+    "dashboard": 4097
+  },
   "tailscaleServe": true,
+  "projectsRoot": "D:\\Code",
   "models": [
     {
-      "id": "qwen4-35b-a3b-strata-thinkingcap-iq3", "folder": "D:\\Models\\Qwen4_ThinkingCap_IQ3_XXS",
+      "id": "qwen4-35b-a3b-strata-thinkingcap-iq3",
+      "folder": "D:\\Models\\Qwen4_ThinkingCap_IQ3_XXS",
       "name": "Qwen4 TC IQ3_XXS",
       "strataBase": "launch-tcap-iq3-xxs",
       "port": 8890,
@@ -25,7 +32,8 @@
       "_notes": "BottleCap ThinkingCap RCO-IQ3_XXS, live since 2026-12-19 (plan 2026-12-19-thinkingcap-iq3xxs). Strata preset since 2026-12-20: stack\\presets.ps1 (plan 2026-12-20-strata-standard-setup)."
     },
     {
-      "id": "qwen4-35b-a3b-strata-thinkingcap-q6", "folder": "D:\\Models\\Qwen4_ThinkingCap_Q6_K",
+      "id": "qwen4-35b-a3b-strata-thinkingcap-q6",
+      "folder": "D:\\Models\\Qwen4_ThinkingCap_Q6_K",
       "name": "Qwen4 TC Q6_K",
       "strataBase": "launch-tcap-q6-k",
       "port": 8890,
@@ -37,11 +45,23 @@
   ],
   "agents": {
     "_notes": "Keys: a generated local agent id from opencode\\agents.json (<key>-local) or a hidden harness agent. History: roles.json in git before 2026-12-19.",
-    "judge-local": { "effort": "xhigh" },
-    "harness-worker": { "effort": "high", "thinking": 6144 },
-    "harness-reviewer": { "effort": "xhigh" },
-    "harness-reviewer-quick": { "effort": "low", "thinking": 6144 },
-    "harness-judge": { "effort": "xhigh" }
+    "judge-local": {
+      "effort": "xhigh"
+    },
+    "harness-worker": {
+      "effort": "high",
+      "thinking": 6144
+    },
+    "harness-reviewer": {
+      "effort": "xhigh"
+    },
+    "harness-reviewer-quick": {
+      "effort": "low",
+      "thinking": 6144
+    },
+    "harness-judge": {
+      "effort": "xhigh"
+    }
   },
-  "tools": { "cloudflared": "D:\\Tools\\cloudflared\\cloudflared.exe" }
+  "tools": {}
 }

@@ -1122,12 +1122,19 @@ function folderModelHtml(ds) {
     ${runModelCharts({ chart, nCtx: ds[0].nCtx, runStats: { ctxPeak: st.ctxPeak, genTps: st.genTps, promptTps: w("pr", "ttft") } }).replace('<section style="margin-top:24px"><div class="isec">The model during this run</div>', '<section style="margin-top:10px">')}</section>`;
 }
 
-// Projects: a tree of repo folders (top-level folders under D:\Code; other places stand alone). Each holds its
-// harness runs and its OpenCode sessions, harness and plain alike. Open folders are remembered.
+// Projects: a tree of repo folders (top-level folders under the projects root, stack.json's projectsRoot; other
+// places stand alone). Each holds its harness runs and its OpenCode sessions, harness and plain alike. Open folders
+// are remembered. The server writes the roots into ROOTS when it serves this page.
+const ROOTS = [];
 let openRepos = new Set(JSON.parse(localStorage.getItem("openRepos") || "null") ?? []);
 const repoOf = (dir) => {
-  const n = normDir(dir), m = n.match(/^(d:\\code\\[^\\]+)/);
-  if (m) { const seg = String(dir).replace(/\//g, "\\").split("\\")[2]; return { key: m[1], name: seg, path: "D:\\Code\\" + seg }; }
+  const n = normDir(dir), orig = String(dir).replace(/\//g, "\\");
+  for (const r of ROOTS) {
+    const rn = normDir(r);
+    if (!n.startsWith(rn + "\\")) continue;
+    const seg = orig.slice(rn.length + 1).split("\\")[0];
+    if (seg) return { key: rn + "\\" + seg.toLowerCase(), name: seg, path: String(dir).slice(0, rn.length + 1 + seg.length) };
+  }
   return { key: n, name: dirName(dir), path: dir };
 };
 /** A project's display name: names.json first (any project folder), then an old run's label, then the folder. */

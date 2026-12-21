@@ -5,7 +5,8 @@
 // harness sessions are working right now. The only thing it writes is names.json next to this file: display names
 // for projects (rename in the page). Project folders and run files are never touched.
 // Run: bun run dashboard\server.ts from the Plodder repo   (task HarnessDashboard starts it at logon)
-// Config (optional): dashboard.json next to this file: { "port": 4097, "roots": ["D:/Code"], "opencode": "http://127.0.0.1:4096" }
+// Config (optional): dashboard.json next to this file: { "port": 4097, "roots": ["D:/Code"], "opencode": "http://127.0.0.1:4096" }.
+// Without it the roots are stack.json's projectsRoot (plan 2026-12-21-plodder-public-plan), none when that is unset.
 
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
@@ -21,7 +22,7 @@ import { sshUserFor } from "./sshlink";
 import { DownWatch, StallWatch, liveSessionOf, quietOf, taskNotes, type Note, type StallIn, type TaskSnap } from "./notify";
 import { newVapidKeys, sendPush, validSub, type PushSub, type VapidKeys } from "./webpush";
 
-import { dataPath, repoRoot, secretsDir } from "../stack/paths";
+import { dataPath, projectsRootOf, repoRoot, secretsDir, stackRaw } from "../stack/paths";
 import { readStack } from "../stack/stack";
 import { splitModelId } from "../stack/opencode";
 import { servedNameOf, strataLaunchDir } from "../stack/strata";
@@ -30,7 +31,8 @@ const here = import.meta.dir;
 const startedAt = Date.now();
 const cfgFile = join(here, "dashboard.json");
 const stackPorts = readStack(join(repoRoot(), "stack.json")).stack?.ports;
-const cfg = { port: stackPorts?.dashboard ?? 4097, roots: ["D:/Code"], opencode: `http://127.0.0.1:${stackPorts?.opencode ?? 4096}`,
+const projectsRoot = projectsRootOf(stackRaw(), repoRoot());
+const cfg = { port: stackPorts?.dashboard ?? 4097, roots: projectsRoot ? [projectsRoot] : [] as string[], opencode: `http://127.0.0.1:${stackPorts?.opencode ?? 4096}`,
   stackJson: join(repoRoot(), "stack.json"),
   opencodeJson: join(homedir(), ".config", "opencode", "opencode.json"), openrouterKey: join(secretsDir(), "openrouter.key"),
   vramTotal: 16 * 1024 ** 3, historyHours: 6, queuePort: 4099, ...(existsSync(cfgFile) ? JSON.parse(readFileSync(cfgFile, "utf8")) : {}) };
@@ -196,9 +198,17 @@ async function countSums() {
 const inflight = new Map<string, Promise<SessionSteps>>();
 
 const short = (v: unknown, n: number) => { const t = typeof v === "string" ? v : v == null ? "" : JSON.stringify(v); return t.length > n ? t.slice(0, n) + "..." : t; };
+/** A path inside a project, without the project's folder (D:\\Code\\racer\\src\\a.js -> src\\a.js). */
+const underProject = (p: string) => {
+  for (const r of cfg.roots) {
+    const root = r.replace(/\//g, "\\").replace(/\\+$/, "") + "\\", seg = p.replace(/\//g, "\\");
+    if (seg.toLowerCase().startsWith(root.toLowerCase())) { const rest = seg.slice(root.length), i = rest.indexOf("\\"); if (i > 0) return p.slice(root.length + i + 1); }
+  }
+  return p;
+};
 function toolBrief(input: any): string {
   if (!input || typeof input !== "object") return short(input, 120);
-  for (const k of ["command", "filePath", "path", "pattern", "url", "query"]) if (input[k]) return short(String(input[k]).replace(/^D:\\Code\\[^\\]+\\/i, ""), 120);
+  for (const k of ["command", "filePath", "path", "pattern", "url", "query"]) if (input[k]) return short(underProject(String(input[k])), 120);
   return short(input, 120);
 }
 function toolTail(content: any): string {
@@ -843,7 +853,9 @@ const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { sta
 async function handle(req: Request, bunServer: any): Promise<Response | undefined> {   // bunServer, not `server`: that name is the model-server resolver, used by /api/stats
   const url = new URL(req.url);
   if (url.pathname === "/" || url.pathname === "/index.html") {
-    return new Response(Bun.file(join(here, "index.html")), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+    // The projects roots go into the page, so it can group folders by project before any request returns.
+    const html = readFileSync(join(here, "index.html"), "utf8").replace("const ROOTS = [];", `const ROOTS = ${JSON.stringify(cfg.roots)};`);
+    return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
   }
   // PWA files: manifest, service worker (must be served from the root to control the whole page) and icons. Icons are
   // no-cache and linked with ?v=N: with max-age a day and fixed names, a reinstall kept the old icon (2026-12-06).
@@ -877,6 +889,7 @@ async function handle(req: Request, bunServer: any): Promise<Response | undefine
     let body: any;
     try { body = await req.json(); } catch { return json({ error: "bad body" }, 400); }
     // "Initialize empty Git repository" is on unless the form says no (plan 2026-12-14-new-project-git).
+    if (!cfg.roots.length) return json({ error: "Set projectsRoot in stack.json (the folder your projects live in), then restart the dashboard." }, 400);
     const r = createProject(cfg.roots[0], String(body?.folder ?? ""), String(body?.name ?? ""), namesFile, { git: body?.git !== false });
     return "error" in r ? json(r, 400) : json({ ok: true, ...r, path: r.path.replace(/\//g, "\\") });
   }
@@ -1298,4 +1311,4 @@ async function notifyTick() {
 }
 setTimeout(() => { notifyTick(); setInterval(notifyTick, 15_000); }, 20_000);   // after the first health checks
 
-console.log(`harness dashboard on http://127.0.0.1:${cfg.port} (roots: ${cfg.roots.join(", ")})`);
+console.log(`harness dashboard on http://127.0.0.1:${cfg.port} (roots: ${cfg.roots.join(", ") || "none: set projectsRoot in stack.json"})`);

@@ -66,28 +66,27 @@ $new2 = '{ "defaultModel": "q9", "models": [ { "id": "iq3", "name": "IQ3" }, { "
 Check 'change: default, a model gone, one added, an agent' ((Get-StackChange -Old $old -New $new2) -join ',') 'agents,defaultModel,models.q9,models.qwen4-35b-a3b-strata-thinkingcap-q6'
 Check 'change: none' ((Get-StackChange -Old $old -New $old) -join ',') ''
 
-# 5. Save-StackCommit: commits stack.json alone; without a git identity it warns and returns.
+# 5. Save-StackCommit (plan 2026-12-21-plodder-public-plan): stack.json's history is its own repo, data\settings.git,
+#    made on first use with a fixed identity; only stack.json goes in; Get-CommittedStack reads the last record.
 $git = Get-GitExe
 $repo = Join-Path $tmp 'repo'; New-Item -ItemType Directory $repo | Out-Null
 function Get-PlodderRoot { return $script:repo }
-& $git -C $repo init -q 2>&1 | Out-Null
-& $git -C $repo config user.name 'Test'; & $git -C $repo config user.email 'test@example.invalid'
-[IO.File]::WriteAllText((Join-Path $repo "stack.json"), $old); Set-Content (Join-Path $repo 'other.txt') 'a'
-& $git -C $repo add -A; & $git -C $repo commit -q -m init 2>&1 | Out-Null
-[IO.File]::WriteAllText((Join-Path $repo "stack.json"), $new); Set-Content (Join-Path $repo 'other.txt') 'b'
-$script:said = @(); Save-StackCommit
-Check 'commit: message names the change' (& $git -C $repo log -1 --format=%s) 'stack.json: models.qwen4-35b-a3b-strata-thinkingcap-q6.name'
-Check 'commit: other.txt left uncommitted' ((& $git -C $repo status --porcelain) -join ',') ' M other.txt'
-$script:said = @(); Save-StackCommit
-Check 'commit: nothing to record, no new commit' (& $git -C $repo rev-list --count HEAD) 2
-& $git -C $repo config --unset user.email; & $git -C $repo config --unset user.name
-[IO.File]::WriteAllText((Join-Path $repo "stack.json"), $new2)
+$keepData = $env:PLODDER_DATA; $env:PLODDER_DATA = Join-Path $tmp 'data'
+$sgDir = Join-Path $env:PLODDER_DATA 'settings.git'
 $keep = @($env:GIT_CONFIG_GLOBAL, $env:GIT_CONFIG_NOSYSTEM); $env:GIT_CONFIG_GLOBAL = (Join-Path $tmp 'empty.gitconfig'); $env:GIT_CONFIG_NOSYSTEM = '1'
 Set-Content $env:GIT_CONFIG_GLOBAL ''
-$script:said = @(); try { Save-StackCommit; $err = '' } catch { $err = "$_" } finally { $env:GIT_CONFIG_GLOBAL, $env:GIT_CONFIG_NOSYSTEM = $keep }
-Check 'no identity: no error' $err ''
-Check 'no identity: no commit' (& $git -C $repo rev-list --count HEAD) 2
-Check 'no identity: a warning' ([bool](($script:said -join ' ') -match 'git')) $true
+try {
+    [IO.File]::WriteAllText((Join-Path $repo "stack.json"), $old); Set-Content (Join-Path $repo 'other.txt') 'a'
+    Save-StackCommit
+    Check 'settings: first record, no git identity needed' (& $git --git-dir $sgDir log -1 --format=%s) 'stack.json: first record'
+    [IO.File]::WriteAllText((Join-Path $repo "stack.json"), $new)
+    Save-StackCommit
+    Check 'settings: message names the change' (& $git --git-dir $sgDir log -1 --format=%s) 'stack.json: models.qwen4-35b-a3b-strata-thinkingcap-q6.name'
+    Check 'settings: only stack.json is recorded' ((& $git --git-dir $sgDir ls-tree --name-only HEAD) -join ',') 'stack.json'
+    Save-StackCommit
+    Check 'settings: nothing to record, no new commit' (& $git --git-dir $sgDir rev-list --count HEAD) 2
+    Check 'settings: the last record reads back' (Get-CommittedStack).defaultModel (($new | ConvertFrom-Json).defaultModel)
+} finally { $env:GIT_CONFIG_GLOBAL, $env:GIT_CONFIG_NOSYSTEM = $keep; $env:PLODDER_DATA = $keepData }
 
 # 6. A start while the stack task is already running is refused (one switch at a time; the queue refuses model jobs
 #    while work runs, queue.ts).
@@ -202,14 +201,15 @@ $keepProfile = $env:USERPROFILE; $env:USERPROFILE = $tmp; $global:LASTEXITCODE =
 try { $o = Invoke-StackCli @('check'); $err = "returned: $o" } catch { $err = "$_" } finally { $env:USERPROFILE = $keepProfile; $ErrorActionPreference = $eap }
 Check 'no opencode.exe: a plain error' ([bool]($err -match 'opencode\.exe not found')) $true
 
-# 16. Final review M14: a changed key with a double quote in it is committed with that name.
+# 16. Final review M14: a changed key with a double quote in it is committed with that name (into data\settings.git).
 function Get-PlodderRoot { return $script:repo }
-foreach ($f in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Save-StackCommit', 'Get-StackChange' }, $false)) { . ([scriptblock]::Create($f.Extent.Text)) }   # section 10 faked it
-& $git -C $repo config user.name 'Test'; & $git -C $repo config user.email 'test@example.invalid'
-& $git -C $repo add -A 2>&1 | Out-Null; & $git -C $repo commit -q -m base 2>&1 | Out-Null
-[IO.File]::WriteAllText((Join-Path $repo 'stack.json'), '{ "defaultModel": "q9", "_say \"hi\"": 1 }')
-$script:said = @(); Save-StackCommit
-Check 'commit: a quote in the key kept' ([bool]((& $git -C $repo log -1 --format=%s) -like 'stack.json: _say "hi"*')) $true
+foreach ($f in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Save-StackCommit', 'Get-StackChange', 'Get-SettingsGit' }, $false)) { . ([scriptblock]::Create($f.Extent.Text)) }   # section 10 faked it
+$keepData = $env:PLODDER_DATA; $env:PLODDER_DATA = Join-Path $tmp 'data'
+try {
+    [IO.File]::WriteAllText((Join-Path $repo 'stack.json'), '{ "defaultModel": "q9", "_say \"hi\"": 1 }')
+    $script:said = @(); Save-StackCommit
+    Check 'commit: a quote in the key kept' ([bool]((& $git --git-dir $sgDir log -1 --format=%s) -like 'stack.json: _say "hi"*')) $true
+} finally { $env:PLODDER_DATA = $keepData }
 
 # 8. Strata only.
 $text = Get-Content $Script -Raw

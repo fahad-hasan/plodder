@@ -1,8 +1,19 @@
 # Where Plodder's files are, for the PowerShell side (plan 2026-12-19-plodder-takeover-plan, Task 2); mirrors
 # stack/paths.ts. Dot-source it: . (Join-Path $PSScriptRoot '..\stack\Paths.ps1')
+# The root holds stack.example.json; stack.json is the user's own copy (untracked since plan
+# 2026-12-21-plodder-public-plan), made from the example when missing.
 function Get-PlodderRoot {
-    for ($d = $PSScriptRoot; $d; $d = Split-Path $d -Parent) { if (Test-Path (Join-Path $d 'stack.json')) { return $d } }
-    throw "stack.json not found above $PSScriptRoot"
+    for ($d = $PSScriptRoot; $d; $d = Split-Path $d -Parent) {
+        if (Test-Path (Join-Path $d 'stack.example.json')) { Initialize-StackFile $d | Out-Null; return $d }
+        if (Test-Path (Join-Path $d 'stack.json')) { return $d }
+    }
+    throw "stack.example.json not found above $PSScriptRoot"
+}
+# A fresh clone has only stack.example.json: copy it to stack.json. True when it copied; an existing file is kept.
+function Initialize-StackFile([string]$Root) {
+    $own = Join-Path $Root 'stack.json'; $example = Join-Path $Root 'stack.example.json'
+    if ((Test-Path -LiteralPath $own) -or -not (Test-Path -LiteralPath $example)) { return $false }
+    try { Copy-Item -LiteralPath $example $own; return $true } catch { return $false }
 }
 # stack.json's text as an object. A file that does not parse (a typo while editing) still yields its dataDir and
 # secretsDir, so the services keep their data and keys until it is fixed (mirrors stackFromText in paths.ts).

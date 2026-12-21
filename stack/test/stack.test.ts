@@ -23,6 +23,16 @@ describe("stack.json", () => {
     expect(r.errors).toEqual([]);
     expect(r.stack!.models.map((x) => x.name)).toEqual(["Qwen4 TC IQ3_XXS", "Qwen4 TC Q6_K"]);
   });
+  test("the repo's stack.example.json has no problems and names a projects root (plan 2026-12-21-plodder-public-plan)", () => {
+    const r = readStack(join(repoRoot(), "stack.example.json"));
+    expect(r.errors).toEqual([]);
+    expect(r.stack!.projectsRoot).toBe("D:\\Code");
+  });
+  test("projectsRoot is a folder path when given", () => {
+    expect(errs({ ...ok, projectsRoot: "D:\\Code" })).toEqual([]);
+    expect(errs({ ...ok, projectsRoot: "" })).toEqual(["projectsRoot must be a folder path"]);
+    expect(errs({ ...ok, projectsRoot: 3 })).toEqual(["projectsRoot must be a folder path"]);
+  });
   test("a good file reads back", () => {
     const r = readStack(fileWith(JSON.stringify(ok)));
     expect(r.errors).toEqual([]);

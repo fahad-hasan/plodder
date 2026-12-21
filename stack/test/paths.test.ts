@@ -1,13 +1,31 @@
 import { describe, expect, test } from "bun:test";
 import { execSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { dataDir, dataPath, repoRoot } from "../paths";
+import { dataDir, dataPath, ensureStackFile, projectsRootOf, repoRoot } from "../paths";
 
 // Plan 2026-12-19-plodder-takeover-plan, Task 2: code finds the repo root; runtime data lives in data/.
 describe("paths", () => {
-  test("the repo root is the folder holding stack.json", () => {
-    expect(readFileSync(join(repoRoot(), "stack.json"), "utf8").length).toBeGreaterThan(0);
+  test("the repo root is the folder holding stack.example.json", () => {
+    expect(readFileSync(join(repoRoot(), "stack.example.json"), "utf8").length).toBeGreaterThan(0);
+  });
+  // plan 2026-12-21-plodder-public-plan: stack.json is the user's own, untracked; a fresh clone starts from the example.
+  test("a missing stack.json is copied from the example; an existing one is never touched", () => {
+    const d = mkdtempSync(join(tmpdir(), "plodder-root-"));
+    try {
+      writeFileSync(join(d, "stack.example.json"), "example");
+      expect(ensureStackFile(d)).toBe(true);
+      expect(readFileSync(join(d, "stack.json"), "utf8")).toBe("example");
+      writeFileSync(join(d, "stack.json"), "mine");
+      expect(ensureStackFile(d)).toBe(false);
+      expect(readFileSync(join(d, "stack.json"), "utf8")).toBe("mine");
+    } finally { rmSync(d, { recursive: true, force: true }); }
+  });
+  test("the projects root comes from stack.json's projectsRoot, relative to the repo root; none without it", () => {
+    expect(projectsRootOf({ projectsRoot: "D:\\Code" }, "/r")).toBe("D:\\Code");
+    expect(projectsRootOf({ projectsRoot: "projects" }, "/r")).toBe(join("/r", "projects"));
+    expect(projectsRootOf({}, "/r")).toBeUndefined();
   });
   test("data/ under the root by default", () => {
     const keep = process.env.PLODDER_DATA; delete process.env.PLODDER_DATA;

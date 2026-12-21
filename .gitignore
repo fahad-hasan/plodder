@@ -10,3 +10,4 @@ dashboard/names.json
 stack.json.bak-*
 bench/results/
 bench/__pycache__/
+stack.json

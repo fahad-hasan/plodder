@@ -11,7 +11,7 @@ export type StackModel = {
   vision: boolean; folder?: string;
 };
 export type Stack = {
-  defaultModel: string; ports: { opencode: number; dashboard: number }; tailscaleServe?: boolean; secretsDir?: string; dataDir?: string;
+  defaultModel: string; ports: { opencode: number; dashboard: number }; tailscaleServe?: boolean; secretsDir?: string; dataDir?: string; projectsRoot?: string;
   models: StackModel[]; agents: Record<string, { effort?: Effort; thinking?: number }>; tools?: Record<string, string>;
 };
 
@@ -33,7 +33,7 @@ const MODEL: Record<string, Rule> = {
   vision: { need: true, check: (v) => typeof v === "boolean", msg: "must be true or false" },
   folder: { check: (v) => typeof v === "string" && v.trim() !== "", msg: "must be text" },
 };
-const TOP = ["defaultModel", "ports", "tailscaleServe", "secretsDir", "dataDir", "models", "agents", "tools"];
+const TOP = ["defaultModel", "ports", "tailscaleServe", "secretsDir", "dataDir", "projectsRoot", "models", "agents", "tools"];
 
 function checkKeys(o: Record<string, any>, rules: Record<string, Rule>, where: string, out: string[], movedOut: string[] = []) {
   for (const k of keysOf(o)) if (!(k in rules)) out.push(`${where}: ${movedOut.includes(k) ? owned(k) : `unknown key "${k}"`}`);
@@ -55,7 +55,7 @@ export function readStack(file: string): { stack: Stack | null; errors: string[]
   if (!ports) errors.push("ports is missing");
   else checkKeys(ports, { opencode: port, dashboard: port }, "ports", errors);
   if (s.tailscaleServe !== undefined && typeof s.tailscaleServe !== "boolean") errors.push("tailscaleServe must be true or false");
-  for (const k of ["secretsDir", "dataDir"]) if (s[k] !== undefined && !(typeof s[k] === "string" && s[k].trim())) errors.push(`${k} must be a folder path`);
+  for (const k of ["secretsDir", "dataDir", "projectsRoot"]) if (s[k] !== undefined && !(typeof s[k] === "string" && s[k].trim())) errors.push(`${k} must be a folder path`);
   if (s.tools !== undefined && !(isObj(s.tools) && keysOf(s.tools).every((k) => typeof s.tools[k] === "string"))) errors.push("tools must map a tool name to a path");
   const models: any[] = Array.isArray(s.models) ? s.models : [];
   if (!Array.isArray(s.models) || !models.length) errors.push("models must list at least one model");

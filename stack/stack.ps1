@@ -17,7 +17,7 @@
 #   stack.ps1 -Action Stop                 stop the whole stack
 #   stack.ps1 -Action Status | List        print status / the models
 # A Start or Restart checks stack.json first (a problem stops it, with one line per problem) and afterwards commits
-# stack.json in git if it changed since the last commit ("stack.json: <changed keys>"), so git is the undo.
+# stack.json to its own history repo, data\settings.git, if it changed ("stack.json: <changed keys>"), so git is the undo.
 # Exit code: 0 when the stack ends in the requested state, 1 otherwise. Log: data\logs\llm-stack.log.
 
 param(
@@ -286,31 +286,41 @@ function Get-GitExe {
     foreach ($p in "$env:ProgramFiles\Git\cmd\git.exe", "${env:ProgramFiles(x86)}\Git\cmd\git.exe") { if (Test-Path $p) { return $p } }
     return $null
 }
-# Commits stack.json alone when it differs from the last commit: "stack.json: <changed keys>". Other changed files
-# are left as they are. No git, or no git identity: a warning, nothing else.
-# stack.json as last committed in git ($null without git or a commit).
-function Get-CommittedStack {
+# stack.json's history: its own small git repo, data\settings.git (stack.json is the user's file, not in Plodder's
+# repo since plan 2026-12-21-plodder-public-plan). Each Start/Restart that finds the file changed commits it there:
+# "stack.json: <changed keys>". A fixed local identity, so no git setup is needed; the repo is never pushed.
+# Returns git's leading arguments for that repo ($null without git); creates the repo on first use.
+function Get-SettingsGit {
     $git = Get-GitExe; if (-not $git) { return $null }
-    $text = (& $git -C (Get-PlodderRoot) show HEAD:stack.json 2>$null) -join "`n"
+    $sg = Join-Path (Get-PlodderData) 'settings.git'
+    if (-not (Test-Path -LiteralPath (Join-Path $sg 'HEAD'))) {
+        New-Item -ItemType Directory $sg -Force | Out-Null
+        & $git --git-dir $sg init -q 2>&1 | Out-Null
+        & $git --git-dir $sg config user.name 'Plodder'; & $git --git-dir $sg config user.email 'plodder@localhost'
+    }
+    return @('--git-dir', $sg, '--work-tree', (Get-PlodderRoot))
+}
+# stack.json as last recorded ($null without git or a record).
+function Get-CommittedStack {
+    $git = Get-GitExe; $sg = Get-SettingsGit; if (-not $sg) { return $null }
+    $text = (& $git @sg show HEAD:stack.json 2>$null) -join "`n"
     if ($LASTEXITCODE -ne 0 -or -not $text) { return $null }
     try { return $text | ConvertFrom-Json } catch { return $null }
 }
 function Save-StackCommit {
-    $root = Get-PlodderRoot; $git = Get-GitExe
-    if (-not $git) { Write-Host "stack.json: not recorded (git not found)" -ForegroundColor Yellow; return }
-    & $git -C $root diff --quiet HEAD -- stack.json 2>$null
-    if ($LASTEXITCODE -eq 0) { return }
-    if (-not (& $git -C $root config user.email) -or -not (& $git -C $root config user.name)) {
-        Write-Host "stack.json: changed but not recorded in git (no git user.name/user.email set in $root)" -ForegroundColor Yellow; return
-    }
-    $old = (& $git -C $root show HEAD:stack.json 2>$null) -join "`n"
-    $paths = if ($old) { Get-StackChange -Old $old -New (Get-Content (Join-Path $root 'stack.json') -Raw -Encoding UTF8) } else { @('new file') }
+    $root = Get-PlodderRoot; $git = Get-GitExe; $sg = Get-SettingsGit
+    if (-not $sg) { Write-Host "stack.json: not recorded (git not found)" -ForegroundColor Yellow; return }
+    $old = (& $git @sg show HEAD:stack.json 2>$null) -join "`n"
+    $had = $LASTEXITCODE -eq 0 -and $old
+    $now = Get-Content (Join-Path $root 'stack.json') -Raw -Encoding UTF8
+    if ($had -and ($old -replace "`r`n", "`n").TrimEnd() -eq ($now -replace "`r`n", "`n").TrimEnd()) { return }
+    $paths = if ($had) { Get-StackChange -Old $old -New $now } else { @('first record') }
     $msg = "stack.json: " + $(if ($paths.Count) { $paths -join ', ' } else { 'notes' })
     # The message goes through a file: PowerShell 5.1 passes a double quote inside an argument to git badly.
     $msgFile = Join-Path ([IO.Path]::GetTempPath()) ("plodder-commit-{0}.txt" -f [guid]::NewGuid().ToString('N'))
     [IO.File]::WriteAllText($msgFile, $msg, (New-Object Text.UTF8Encoding $false))
-    try { & $git -C $root commit -q -F $msgFile -- stack.json 2>&1 | Out-Null } finally { Remove-Item $msgFile -ErrorAction SilentlyContinue }
-    if ($LASTEXITCODE -eq 0) { Write-Host "Recorded in git: $msg" -ForegroundColor DarkGray } else { Write-Host "stack.json: git commit failed" -ForegroundColor Yellow }
+    try { & $git @sg add -f -- stack.json 2>&1 | Out-Null; & $git @sg commit -q -F $msgFile 2>&1 | Out-Null } finally { Remove-Item $msgFile -ErrorAction SilentlyContinue }
+    if ($LASTEXITCODE -eq 0) { Write-Host "Recorded in data\settings.git: $msg" -ForegroundColor DarkGray } else { Write-Host "stack.json: git commit failed" -ForegroundColor Yellow }
 }
 
 # --- launcher: the LocalLLMStack task runs the worker in the desktop session -----------
