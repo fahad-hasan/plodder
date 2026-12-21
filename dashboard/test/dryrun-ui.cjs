@@ -28,6 +28,15 @@ const expect = (what, got, want) => {
   if (!ok) failures++;
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** A plain grey PNG of w x h pixels (the gallery's zoom needs a picture bigger than the window). */
+function greyPng(w, h) {
+  const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc = (b) => { let c = 0xffffffff; for (const x of b) c = crcTable[(c ^ x) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const chunk = (type, data) => { const t = Buffer.from(type), l = Buffer.alloc(4), c = Buffer.alloc(4); l.writeUInt32BE(data.length); c.writeUInt32BE(crc(Buffer.concat([t, data]))); return Buffer.concat([l, t, data, c]); };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 0;   // 8-bit greyscale
+  const raw = Buffer.alloc((w + 1) * h, 0x80); for (let y = 0; y < h; y++) raw[y * (w + 1)] = 0;   // filter byte 0 per row
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', require('zlib').deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
 
 // Tasks of the removed kinds, as the live queue.json holds them (Windows folders): two finished, one left queued.
 const HOUR = 3600_000, T0 = Date.now();
@@ -243,7 +252,7 @@ function startEnv() {
     fs.mkdirSync(path.join(env.code, 'ui2', 'shots', 'deep'), { recursive: true });
     fs.writeFileSync(path.join(env.code, 'ui2', 'shots', 'before.png'), PNG1); fs.utimesSync(path.join(env.code, 'ui2', 'shots', 'before.png'), 1000, 1000);
     fs.writeFileSync(path.join(env.code, 'ui2', 'shots', 'deep', 'after.png'), PNG1);
-    fs.writeFileSync(path.join(env.code, 'ui2', 'shots', 'newest.png'), PNG1); fs.utimesSync(path.join(env.code, 'ui2', 'shots', 'newest.png'), new Date(Date.now() + 5000), new Date(Date.now() + 5000));
+    fs.writeFileSync(path.join(env.code, 'ui2', 'shots', 'newest.png'), greyPng(2400, 1500)); fs.utimesSync(path.join(env.code, 'ui2', 'shots', 'newest.png'), new Date(Date.now() + 5000), new Date(Date.now() + 5000));
     await p.locator(`#q-${t2.id} details[data-shots] summary`).click();
     await waitUntil('ui2 gallery loads', async () => (await p.locator(`#q-${t2.id} .shotgrid .shot`).count()) > 0);
     expect('ui2 gallery: only the pictures saved during the chain', String(await p.locator(`#q-${t2.id} .shotgrid .shot`).count()), '2');
@@ -266,8 +275,18 @@ function startEnv() {
     expect('gallery viewer on a phone: Close can be tapped', String(await tappable('#shotview [data-shotclose]')), 'true');
     expect('gallery viewer on a phone: Older can be tapped', String(await tappable('#shotview [data-shotnav="1"]')), 'true');
     await p.setViewportSize(vp); await p.waitForTimeout(200);
-    await p.locator('#shotview > img').click(); await p.waitForTimeout(200);
+    // A tap zooms to real size around the point tapped, and the bar (Close) stays on screen (operator 2026-12-21:
+    // "the gallery zoom doesn't work properly": the picture shrank to the room left above the bar).
+    const fit = await box('#shotview > img'), tapAt = { x: fit.x + fit.width * 0.75, y: fit.y + fit.height * 0.6 };
+    await p.mouse.click(tapAt.x, tapAt.y); await p.waitForTimeout(300);
     expect('gallery viewer: a tap zooms to real size', String(await p.locator('#shotview.zoomed').count()), '1');
+    const zb = await box('#shotview > img');
+    expect('gallery viewer: zoomed is the real size', `${Math.round(zb.width)}x${Math.round(zb.height)}`, '2400x1500');
+    expect('gallery viewer: the tapped point stays under the tap', String(Math.abs(zb.x + 0.75 * zb.width - tapAt.x) <= 3 && Math.abs(zb.y + 0.6 * zb.height - tapAt.y) <= 3), 'true');
+    expect('gallery viewer: zoomed, Close can be clicked', String(await tappable('#shotview [data-shotclose]')), 'true');
+    await p.mouse.click(tapAt.x, tapAt.y); await p.waitForTimeout(200);
+    expect('gallery viewer: a second tap fits it again', String(await p.locator('#shotview.zoomed').count()), '0');
+    await p.locator('#shotview > img').click(); await p.waitForTimeout(200);
     await p.locator('#shotview > img').click(); await p.waitForTimeout(200);
     expect('gallery viewer: another tap fits it again', String(await p.locator('#shotview.zoomed').count()), '0');
     expect('gallery viewer names it', String((await p.locator('#shotview').innerText()).includes('shots/newest.png')), 'true');

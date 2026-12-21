@@ -594,8 +594,11 @@
   .spane[hidden] { display: none; }
   #shotview > img { flex: 0 1 auto; min-height: 0; max-width: 100%; max-height: calc(100vh - 170px); object-fit: contain; border-radius: 6px; cursor: zoom-in; touch-action: pan-y pinch-zoom; }
   #shotview.zoomed { justify-content: flex-start; align-items: flex-start; overflow: auto; }
-  #shotview.zoomed > img { max-width: none; max-height: none; cursor: zoom-out; }
-  #shotview.zoomed .shotbar, #shotview.zoomed .shotstrip { position: sticky; left: 0; }
+  /* Zoomed: the picture at its real size (flex: none, or the column squeezes it into the room above the bar), the
+     bar pinned to the bottom of the screen so Close stays in reach. */
+  #shotview.zoomed > img { flex: none; max-width: none; max-height: none; cursor: zoom-out; }
+  #shotview.zoomed .shotstrip { position: sticky; left: 0; }
+  #shotview.zoomed .shotbar { position: sticky; left: 0; bottom: 0; z-index: 1; background: rgba(0,0,0,.85); border-radius: 6px; padding: 4px; }
   .shotstrip { display: flex; gap: 6px; overflow-x: auto; max-width: 100%; padding: 2px; scrollbar-width: thin; }
   .shotstrip button { flex: none; padding: 0; border: 2px solid transparent; border-radius: 5px; background: none; cursor: pointer; }
   .shotstrip button.on { border-color: #f5c84c; }
@@ -2421,6 +2424,19 @@ function drawShotView() {
   v.hidden = false;
   v.querySelector(".shotstrip .on")?.scrollIntoView({ block: "nearest", inline: "center" });
 }
+/** Zooms to real size around the point tapped (it stays under the finger), or back to fit. Toggles in place: a
+ *  rebuilt picture has no size until it loads, so the scroll could not be set. */
+function shotZoom(img, e) {
+  const v = $("#shotview"), r = img.getBoundingClientRect(), clamp = (n) => Math.min(1, Math.max(0, n));
+  const fx = clamp((e.clientX - r.left) / r.width), fy = clamp((e.clientY - r.top) / r.height);
+  shotView.zoom = !shotView.zoom;
+  v.classList.toggle("zoomed", shotView.zoom);
+  img.title = shotView.zoom ? "Fit to screen" : "Real size";
+  if (!shotView.zoom) { v.scrollTo(0, 0); return; }
+  const z = img.getBoundingClientRect();
+  v.scrollLeft += z.left + fx * z.width - e.clientX;
+  v.scrollTop += z.top + fy * z.height - e.clientY;
+}
 const shotGo = (i) => { const n = shotCache[shotView.key]?.images.length ?? 0; if (i >= 0 && i < n) { shotView = { ...shotView, i, zoom: false }; drawShotView(); } };
 document.addEventListener("click", (e) => {
   const tb = e.target.closest?.("[data-stab]");
@@ -2432,7 +2448,8 @@ document.addEventListener("click", (e) => {
   if (nav) return shotGo(shotView.i + Number(nav.dataset.shotnav));
   const go = e.target.closest?.("[data-shotgo]");
   if (go) return shotGo(Number(go.dataset.shotgo));
-  if (e.target.closest?.("[data-shotzoom]")) { if (!swiped) { shotView.zoom = !shotView.zoom; drawShotView(); } return; }
+  const zi = e.target.closest?.("[data-shotzoom]");
+  if (zi) { if (!swiped) shotZoom(zi, e); return; }
   if (e.target.closest?.("[data-shotclose]") || e.target.id === "shotview") { shotView = null; drawShotView(); }
 });
 document.addEventListener("keydown", (e) => {
