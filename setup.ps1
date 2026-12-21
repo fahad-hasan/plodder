@@ -170,11 +170,6 @@ if (Read-YesNo "Register Plodder's services and start everything now?" $true) {
         $results.agents = if ($r.Code -eq 0) { 'ok' } else { "failed:apply-config: $(Last $r)" }
         Say "Agents: $(Last $r)"
     }
-    $serp = Join-Path $Root 'serp'
-    if (-not (Test-Path -LiteralPath (Join-Path $serp 'node_modules'))) {
-        $npm = Get-SetupCommandPath 'npm.cmd'
-        if ($npm) { [void](Invoke-SetupNative $npm @('install', '--no-audit', '--no-fund') $serp) }
-    }
     $exe = Join-Path (Get-DataDirOf $Root) 'bin\Plodder.exe'
     if (-not (Get-SetupTask 'Plodder') -or -not (Get-SetupTask 'PlodderTrim') -or -not (Test-Path -LiteralPath $exe)) {
         $r = Invoke-SetupNative $ps @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $Root 'stack\install.ps1'), '-NoStart')
