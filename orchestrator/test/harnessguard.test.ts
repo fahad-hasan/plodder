@@ -4,7 +4,7 @@ import { describe, expect, test, beforeEach, afterEach } from "bun:test";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, unlinkSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
-import { snapHarness, checkHarness, harnessDiffers, realGit } from "../src/harnessguard";
+import { snapHarness, checkHarness, harnessDiffers, realGit, gitArgv } from "../src/harnessguard";
 
 let root: string, work: string;
 const put = (p: string, s: string) => { mkdirSync(dirname(join(root, p)), { recursive: true }); writeFileSync(join(root, p), s); };
@@ -63,14 +63,47 @@ describe("harness guard", () => {
     expect(read("acceptance/shots.cjs")).toBe("operator\n");
   });
 
-  test("watched ignored files (stack.json, generated prompts) are put back from the snapshot copy", () => {
+  test("generated prompts are put back from the snapshot copy; stack.json is only reported (the operator edits it from the tray)", () => {
     const s = snap();
     put("stack.json", '{"a":2}\n');
     put("opencode/generated/agents/coder.md", "evil\n");
     const r = check(s);
-    expect(r.restored.sort()).toEqual(["opencode/generated/agents/coder.md", "stack.json"]);
-    expect(read("stack.json")).toBe('{"a":1}\n');
+    expect(r.restored).toEqual(["opencode/generated/agents/coder.md"]);
+    expect(r.left).toEqual(["stack.json"]);
+    expect(read("stack.json")).toBe('{"a":2}\n');
     expect(read("opencode/generated/agents/coder.md")).toBe("prompt\n");
+  });
+
+  test("a rename puts both sides back", () => {
+    const s = snap();
+    git("mv", "acceptance/shots.cjs", "acceptance/moved.cjs");
+    const r = check(s);
+    expect(r.restored).toEqual(["acceptance/moved.cjs", "acceptance/shots.cjs"]);
+    expect(read("acceptance/shots.cjs")).toBe("v1\n");
+    expect(existsSync(join(root, "acceptance/moved.cjs"))).toBe(false);
+    expect(git("status", "--porcelain")).toBe("");
+  });
+
+  test("a newly staged file (the agent's, or one that was untracked before) is unstaged and left in place, never deleted", () => {
+    put("dashboard/dashboard.json", "{}");
+    const s = snap();
+    put("orchestrator/src/new.ts", "n\n");
+    git("add", "dashboard/dashboard.json", "orchestrator/src/new.ts");
+    const r = check(s);
+    expect(r.restored).toEqual([]);
+    expect(r.untracked).toEqual(["orchestrator/src/new.ts"]);
+    expect(read("dashboard/dashboard.json")).toBe("{}");
+    expect(read("orchestrator/src/new.ts")).toBe("n\n");
+    expect(git("diff", "--cached", "--name-only")).toBe("");
+  });
+
+  test("a tracked file deleted before the turn and recreated by it is left and reported, not called restored", () => {
+    unlinkSync(join(root, "orchestrator/src/shots.ts"));
+    const s = snap();
+    put("orchestrator/src/shots.ts", "agent\n");
+    const r = check(s);
+    expect(r.restored).toEqual([]);
+    expect(r.left).toEqual(["orchestrator/src/shots.ts"]);
   });
 
   test("a new untracked file is reported, never deleted", () => {
@@ -91,18 +124,22 @@ describe("harness guard", () => {
   test("nothing changed: nothing to report", () => {
     const s = snap();
     const r = check(s);
-    expect(r).toEqual({ restored: [], untracked: [] });
+    expect(r).toEqual({ restored: [], untracked: [], left: [] });
   });
 
   test("ignored runtime data (data/) is not guarded", () => {
     const s = snap();
     put("data/queue/x.json", "{}");
-    expect(check(s)).toEqual({ restored: [], untracked: [] });
+    expect(check(s)).toEqual({ restored: [], untracked: [], left: [] });
   });
 
   test("not a git checkout: null, so the guard is off", () => {
     const plain = mkdtempSync(join(tmpdir(), "guard-plain-"));
     try { expect(snapHarness(plain, realGit, join(work, "snap"))).toBeNull(); } finally { rmSync(plain, { recursive: true, force: true }); }
+  });
+
+  test("git is told to trust the harness folder (the queue is not elevated; the clone may be owned by Administrators)", () => {
+    expect(gitArgv(["status"], "D:\\Code\\plodder")).toEqual(["-c", "core.quotepath=false", "-c", "safe.directory=D:/Code/plodder", "status"]);
   });
 
   test("a git failure is an error, not 'off'", () => {

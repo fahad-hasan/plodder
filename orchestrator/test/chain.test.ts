@@ -1390,17 +1390,24 @@ describe("harness guard", () => {
     expect(readFileSync(join(hroot, "acceptance/shots.cjs"), "utf8")).toBe("agent\n");
   });
 
-  test("a restart checks the in-flight turn against the snapshot taken before it was sent", async () => {
+  test("a restart drops the in-flight turn's snapshot (a fix made while the chain was down must survive) and says what differs", async () => {
     const b1 = new FakeBackend(root, () => "Done.");
     const f = chainFile([coder]);
     await runChain(f, gd(b1));
-    // The same chain, re-run as if it had stopped mid-turn: the saved snapshot is the clean tree; the agent edited since.
     setState(f, (s) => { const x = s.steps[0] as any; x.status = "running"; x.sent = true; x.ended = false; x.turns = 0; x.harnessSnap = { head: hgit("rev-parse", "HEAD").trim(), dirty: {}, watched: {}, untracked: [] }; s.step = 1; delete (s as any).result; });
-    put(hroot, "acceptance/shots.cjs", "agent\n");
+    put(hroot, "acceptance/shots.cjs", "hot-fix\n");
     const b2 = new FakeBackend(root, () => "Done.");
     b2.sessions.set("s1", { agent: "coder-local", title: "t", replies: ["Done."] });
-    await runChain(f, gd(b2));
-    expect(readFileSync(join(hroot, "acceptance/shots.cjs"), "utf8")).toBe("v1\n");
+    const said: string[] = []; const log = console.log; console.log = (x: string) => { said.push(String(x)); };
+    try { await runChain(f, gd(b2)); } finally { console.log = log; }
+    expect(readFileSync(join(hroot, "acceptance/shots.cjs"), "utf8")).toBe("hot-fix\n");
+    expect(said.some((l) => l.includes("differ from git at chain start") && l.includes("acceptance/shots.cjs"))).toBe(true);
+  });
+
+  test("a guard that throws never fails the chain", async () => {
+    const b = new FakeBackend(root, () => "Done.");
+    const st = await runChain(chainFile([coder]), { ...gd(b), git: () => { throw new Error("EBUSY"); } });
+    expect(st.result).toBe("done");
   });
 
   test("a shot taker's harness edit is put back and the review is told its pictures may come from changed files", async () => {

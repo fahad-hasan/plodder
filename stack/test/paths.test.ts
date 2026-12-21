@@ -52,6 +52,15 @@ describe("paths", () => {
   });
 });
 
+// Final review (plan 2026-12-21-plodder-public-plan): the dashboard and the queue take their project roots from
+// stack.json's projectsRoot; a hard-coded root makes the queue refuse projects the dashboard lists.
+test("no service hard-codes its project roots", () => {
+  const files = execSync("git ls-files dashboard orchestrator/src stack", { cwd: repoRoot(), encoding: "utf8" }).split("\n")
+    .filter((f) => /\.(ts|ps1|cjs|js|html)$/.test(f) && !/(^|\/)test\//.test(f));
+  const bad = files.filter((f) => /roots\s*:\s*\[\s*["'`][A-Za-z]:/.test(readFileSync(join(repoRoot(), f), "utf8")));
+  expect(bad).toEqual([]);
+});
+
 // Final review M10: a stack.json with a syntax error still names its data and secrets folders, so the services keep
 // their data while the operator fixes the file.
 describe("stack.json that does not parse", () => {

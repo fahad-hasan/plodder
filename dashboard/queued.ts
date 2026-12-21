@@ -11,13 +11,15 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { createResolver } from "./modelserver";
 import { createQueue } from "./queue";
-import { dataDir, repoRoot } from "../stack/paths";
+import { dataDir, projectsRootOf, repoRoot, stackRaw } from "../stack/paths";
 import { readStack } from "../stack/stack";
 
 const here = import.meta.dir;
 const cfgFile = join(here, "dashboard.json");
 const stackPorts = readStack(join(repoRoot(), "stack.json")).stack?.ports;
-const cfg = { roots: ["D:/Code"], opencode: `http://127.0.0.1:${stackPorts?.opencode ?? 4096}`, queuePort: 4099,
+// Roots: stack.json's projectsRoot, as the dashboard (plan 2026-12-21-plodder-public-plan); none when unset.
+const projectsRoot = projectsRootOf(stackRaw(), repoRoot());
+const cfg = { roots: projectsRoot ? [projectsRoot] : [] as string[], opencode: `http://127.0.0.1:${stackPorts?.opencode ?? 4096}`, queuePort: 4099,
   stackJson: join(repoRoot(), "stack.json"), ...(existsSync(cfgFile) ? JSON.parse(readFileSync(cfgFile, "utf8")) : {}) };
 
 let auth = "";

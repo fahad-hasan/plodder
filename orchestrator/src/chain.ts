@@ -174,9 +174,13 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
   const guardRoot = deps.harnessRoot && !inside(dir, deps.harnessRoot) ? deps.harnessRoot : undefined;
   const gitRun = deps.git ?? realGit;
   const snapDir = join(cdir, "harness-snap");
+  // A guard error is said, never fatal. A snapshot left by an earlier process is dropped: what changed while the
+  // chain was down may be the operator's fix. The start line shows what differs instead.
+  const guarded = <T>(what: string, f: () => T): T | undefined => { try { return f(); } catch (e: any) { say(`harness guard (${what}): ${String(e?.message ?? e)}`); return undefined; } };
   if (guardRoot) {
-    const left = harnessDiffers(guardRoot, gitRun);
-    if (left.length) say(`harness: files that differ from git at chain start (an earlier run's?): ${left.join(", ")}`);
+    for (const x of st.steps) { if (x) { delete x.harnessSnap; if (x.shotTaker) delete x.shotTaker.harnessSnap; } }
+    const left = guarded("start", () => harnessDiffers(guardRoot, gitRun)) ?? [];
+    if (left.length) say(`harness: files that differ from git at chain start (left by an earlier run, or the operator's): ${left.join(", ")}`);
   }
 
   // ---- registry ----
@@ -400,12 +404,13 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     let k = 1;
     const ev = (n: number) => join(cdir, `${i + 1}-${tag}-harness-edits-${n}`);
     while (existsSync(ev(k))) k++;
-    const g = checkHarness(guardRoot!, gitRun, s.harnessSnap!, snapDir, ev(k));
+    const g = guarded("check", () => checkHarness(guardRoot!, gitRun, s.harnessSnap!, snapDir, ev(k)));
     delete s.harnessSnap;
-    if ("error" in g) say(`step ${i + 1}: harness guard: ${g.error}`);
-    else if (g.restored.length || g.untracked.length || g.headMoved) {
-      appendFileSync(join(cdir, "turns.jsonl"), JSON.stringify({ at: new Date(deps.now()).toISOString(), step: i + 1, agent: tag, session, harnessRestored: g.restored, ...(g.untracked.length ? { harnessUntracked: g.untracked } : {}), ...(g.headMoved ? { harnessHeadMoved: g.headMoved } : {}), evidence: ev(k) }) + "\n");
-      say(`step ${i + 1}: the ${tag} changed Plodder's own files; put back: ${g.restored.join(", ") || "none"}${g.untracked.length ? `; new files left in place: ${g.untracked.join(", ")}` : ""}${g.headMoved ? `; HEAD moved ${g.headMoved}` : ""} (its version: ${ev(k)})`);
+    if (g && "error" in g) say(`step ${i + 1}: harness guard: ${g.error}`);
+    else if (g && (g.restored.length || g.untracked.length || g.left.length || g.headMoved)) {
+      const evidence = existsSync(ev(k)) ? ev(k) : undefined;
+      appendFileSync(join(cdir, "turns.jsonl"), JSON.stringify({ at: new Date(deps.now()).toISOString(), step: i + 1, agent: tag, session, harnessRestored: g.restored, ...(g.untracked.length ? { harnessUntracked: g.untracked } : {}), ...(g.left.length ? { harnessLeft: g.left } : {}), ...(g.headMoved ? { harnessHeadMoved: g.headMoved } : {}), ...(evidence ? { evidence } : {}) }) + "\n");
+      say(`step ${i + 1}: Plodder's own files changed during the ${tag}'s turn; put back: ${g.restored.join(", ") || "none"}${g.untracked.length ? `; new files left in place: ${g.untracked.join(", ")}` : ""}${g.left.length ? `; changed, left as they are: ${g.left.join(", ")}` : ""}${g.headMoved ? `; HEAD moved ${g.headMoved}` : ""}${evidence ? ` (the changed versions: ${evidence})` : ""}`);
       if (g.restored.length) s.harnessRestored = [...(s.harnessRestored ?? []), ...g.restored];
     }
     save();
@@ -447,7 +452,7 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
       if (!s.sent) {
         writeFileSync(turnF, JSON.stringify(who.snap()));
         if (guardRoot) {
-          const g = snapHarness(guardRoot, gitRun, snapDir);
+          const g = guarded("snapshot", () => snapHarness(guardRoot, gitRun, snapDir)) ?? null;
           if (g && !("error" in g)) s.harnessSnap = g;
           else { delete s.harnessSnap; if (g) say(`step ${i + 1}: harness guard off for this turn: ${g.error}`); }
         }

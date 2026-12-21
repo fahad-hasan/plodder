@@ -854,7 +854,7 @@ async function handle(req: Request, bunServer: any): Promise<Response | undefine
   const url = new URL(req.url);
   if (url.pathname === "/" || url.pathname === "/index.html") {
     // The projects roots go into the page, so it can group folders by project before any request returns.
-    const html = readFileSync(join(here, "index.html"), "utf8").replace("const ROOTS = [];", `const ROOTS = ${JSON.stringify(cfg.roots)};`);
+    const html = readFileSync(join(here, "index.html"), "utf8").replace("const ROOTS = [];", () => `const ROOTS = ${JSON.stringify(cfg.roots)};`);
     return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
   }
   // PWA files: manifest, service worker (must be served from the root to control the whole page) and icons. Icons are

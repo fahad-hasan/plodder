@@ -298,7 +298,11 @@ function Get-SettingsGit {
         & $git --git-dir $sg init -q 2>&1 | Out-Null
         & $git --git-dir $sg config user.name 'Plodder'; & $git --git-dir $sg config user.email 'plodder@localhost'
     }
-    return @('--git-dir', $sg, '--work-tree', (Get-PlodderRoot))
+    # -C: stack.json is named from the Plodder folder whatever the current folder (the tray runs from stack\).
+    # safe.directory: the SSH session is elevated and the tray is not, so either may own data\settings.git.
+    $root = Get-PlodderRoot
+    return @('-c', ('safe.directory=' + ($sg -replace '\\', '/')), '-c', ('safe.directory=' + ($root -replace '\\', '/')),
+             '-C', $root, '--git-dir', $sg, '--work-tree', $root)
 }
 # stack.json as last recorded ($null without git or a record).
 function Get-CommittedStack {
@@ -314,13 +318,16 @@ function Save-StackCommit {
     $old = if (& $git @sg rev-parse -q --verify HEAD) { (& $git @sg show HEAD:stack.json 2>$null) -join "`n" } else { '' }
     $had = [bool]$old
     $now = Get-Content (Join-Path $root 'stack.json') -Raw -Encoding UTF8
-    if ($had -and ($old -replace "`r`n", "`n").TrimEnd() -eq ($now -replace "`r`n", "`n").TrimEnd()) { return }
+    # git decides whether anything changed: $old came through the console code page, so a non-ASCII note never
+    # compares equal to the file in PowerShell 5.1.
+    & $git @sg add -f -- stack.json 2>&1 | Out-Null
+    if ($had) { & $git @sg diff --cached --quiet -- stack.json 2>&1 | Out-Null; if ($LASTEXITCODE -eq 0) { return } }
     $paths = if ($had) { Get-StackChange -Old $old -New $now } else { @('first record') }
     $msg = "stack.json: " + $(if ($paths.Count) { $paths -join ', ' } else { 'notes' })
     # The message goes through a file: PowerShell 5.1 passes a double quote inside an argument to git badly.
     $msgFile = Join-Path ([IO.Path]::GetTempPath()) ("plodder-commit-{0}.txt" -f [guid]::NewGuid().ToString('N'))
     [IO.File]::WriteAllText($msgFile, $msg, (New-Object Text.UTF8Encoding $false))
-    try { & $git @sg add -f -- stack.json 2>&1 | Out-Null; & $git @sg commit -q -F $msgFile 2>&1 | Out-Null } finally { Remove-Item $msgFile -ErrorAction SilentlyContinue }
+    try { & $git @sg commit -q -F $msgFile 2>&1 | Out-Null } finally { Remove-Item $msgFile -ErrorAction SilentlyContinue }
     if ($LASTEXITCODE -eq 0) { Write-Host "Recorded in data\settings.git: $msg" -ForegroundColor DarkGray } else { Write-Host "stack.json: git commit failed" -ForegroundColor Yellow }
 }
 

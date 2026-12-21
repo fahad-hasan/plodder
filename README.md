@@ -178,9 +178,17 @@ answers against hidden tests as plain Python. Its tests: `py -3 -B bench\test\te
 
 ## Agents and Plodder's own files
 
-Agents work inside the project folder. Plodder's own folder is not theirs: after every agent turn, anything the
-turn changed in the Plodder checkout is put back. The agent's version is kept in the chain's folder
-(`<project>\.harness\chains\<task>\`), and the queue log says so.
+Agents work inside the project folder; Plodder's own folder is not theirs. Around every coder, reviewer and judge
+turn (and the shot taker's), the chain notes the state of the Plodder checkout, and afterwards:
+
+- **put back:** tracked files changed, deleted, renamed or staged during the turn, and the generated agent prompts
+  (`opencode\generated\`, `opencode\local-effort.json`). The changed versions are kept in the chain's folder,
+  `<project>\.harness\chains\<task>\`.
+- **only reported:** new files (unstaged if staged, never deleted), commits, `stack.json` (you may edit it from the
+  tray while a job runs), and anything under `data\`.
+
+The queue log names what changed. The put-back also undoes your own edits to tracked Plodder files made during a
+turn, so edit Plodder while the queue is idle or paused. The Planner step is not checked.
 
 ## Updating
 

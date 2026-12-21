@@ -86,6 +86,14 @@ try {
     Save-StackCommit
     Check 'settings: nothing to record, no new commit' (& $git --git-dir $sgDir rev-list --count HEAD) 2
     Check 'settings: the last record reads back' (Get-CommittedStack).defaultModel (($new | ConvertFrom-Json).defaultModel)
+    # Final review: from a subfolder (the tray runs from stack\), and a non-ASCII note (git show decodes it with the
+    # console code page on PS 5.1): recorded once, then nothing to record.
+    $accent = $new -replace '"defaultModel"', ('"_notes_x": "caf' + [char]0xE9 + '", "defaultModel"')
+    [IO.File]::WriteAllText((Join-Path $repo "stack.json"), $accent, (New-Object Text.UTF8Encoding $false))
+    New-Item -ItemType Directory (Join-Path $repo 'stack') -Force | Out-Null
+    Push-Location (Join-Path $repo 'stack')
+    try { Save-StackCommit; Save-StackCommit } finally { Pop-Location }
+    Check 'settings: recorded from a subfolder, once' (& $git --git-dir $sgDir rev-list --count HEAD) 3
 } finally { $env:GIT_CONFIG_GLOBAL, $env:GIT_CONFIG_NOSYSTEM = $keep; $env:PLODDER_DATA = $keepData }
 
 # 6. A start while the stack task is already running is refused (one switch at a time; the queue refuses model jobs
@@ -208,7 +216,7 @@ $keepData = $env:PLODDER_DATA; $env:PLODDER_DATA = Join-Path $tmp 'data'
 try {
     [IO.File]::WriteAllText((Join-Path $repo 'stack.json'), '{ "defaultModel": "q9", "_say \"hi\"": 1 }')
     $script:said = @(); Save-StackCommit
-    Check 'commit: a quote in the key kept' ([bool]((& $git --git-dir $sgDir log -1 --format=%s) -like 'stack.json: _say "hi"*')) $true
+    Check 'commit: a quote in the key kept' ([bool]((& $git --git-dir $sgDir log -1 --format=%s) -like 'stack.json: *_say "hi"*')) $true
 } finally { $env:PLODDER_DATA = $keepData }
 
 # 8. Strata only.
