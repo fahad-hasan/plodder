@@ -133,8 +133,12 @@ export async function startDryRun(o: { dashboard?: boolean; failAt?: "queue"; qu
       const dryModel = (id: string, name: string, port: number) => ({ id, name, strataBase: `launch-${id}`, port, context: 65536, outputLimit: 8192, vision: false });
       writeFileSync(join(tmp, "stack.json"), JSON.stringify({ defaultModel: "dry-q6", ports: { opencode: Number(new URL(oc.url).port), dashboard: dashPort },
         models: [dryModel("dry-q5", "Dry Q5", 1), dryModel("dry-q6", "Dry Q6", fakeModel.port)], agents: {} }));
+      // The agent ids apply-config made, as on a PC with both cloud keys: every pair in agents.json (plan
+      // 2026-12-21-plodder-setup-plan; dryrun-ui rewrites the served list for the no-key case).
+      const reg = JSON.parse(readFileSync(join(REPO, "opencode", "agents.json"), "utf8"));
+      writeFileSync(join(tmp, "agent-ids.json"), JSON.stringify(reg.agents.flatMap((a: any) => Object.keys(a.models).map((m) => `${a.key}-${m}`))));
       writeFileSync(join(dash, "dashboard.json"), JSON.stringify({ port: dashPort, roots: [code], opencode: oc.url, modelServer: "http://127.0.0.1:1", queuePort,
-        keyDir: join(tmp, "nokeys"), stackJson: join(tmp, "stack.json"), serverLog: join(tmp, "none.log"), opencodeJson: join(tmp, "prices-oc.json"), openrouterKey: join(tmp, "none.key") }));
+        keyDir: join(tmp, "nokeys"), stackJson: join(tmp, "stack.json"), agentIds: join(tmp, "agent-ids.json"), serverLog: join(tmp, "none.log"), opencodeJson: join(tmp, "prices-oc.json"), openrouterKey: join(tmp, "none.key") }));
       procs.push(Bun.spawn([BUN, "run", join(dash, "server.ts")], { env, cwd: dash, stdout: Bun.file(join(logs, "server.log")), stderr: Bun.file(join(logs, "server.err")) }));
       await until("the dashboard", async () => (await fetch(`http://127.0.0.1:${dashPort}/api/agents`)).ok || undefined);
     }

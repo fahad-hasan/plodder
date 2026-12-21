@@ -1001,6 +1001,35 @@ function startEnv() {
     await sc.screenshot({ path: path.join(OUT, 'servers-copy.png') });
     await cctx.close();
 
+    // No cloud key (plan 2026-12-21-plodder-setup-plan): apply-config made only the local agents, so the presets put the
+    // Planner and Judge on the local model, Visual change drops its Visual Review (Opus only), the + menu offers no agent
+    // without a model and a Judge added there starts local.
+    const reg = await (await fetch(`${DASH}/api/agents`)).json();
+    expect('agents: the made ids are served', Array.isArray(reg.generated) && reg.generated.includes('judge-opus'), true);
+    const nk = await browser.newPage({ viewport: { width: 1400, height: 1000 } });
+    nk.on('pageerror', (e) => errs.push('no key: ' + e.message));
+    await nk.route('**/api/agents', async (route) => { const r = await route.fetch(); const j = await r.json();
+      j.generated = j.agents.flatMap((a) => Object.keys(a.models).filter((m) => !j.models[m]?.cloud).map((m) => `${a.key}-${m}`));
+      await route.fulfill({ response: r, json: j }); });
+    await nk.goto(`${DASH}/#queue`); await nk.waitForTimeout(2500);
+    const nkChips = async () => (await nk.locator('#at-chain .stepchip').evaluateAll((els) => els.map((e) => {
+      const sel = e.querySelector('select:not([data-seffort])'); const m = sel ? sel.options[sel.selectedIndex].text : (e.querySelector('.smodel')?.textContent ?? '');
+      return e.querySelector('b').textContent + (m ? ` (${m})` : '');
+    }))).join(' > ');
+    await nk.locator('[data-addtask]').first().click(); await nk.waitForTimeout(800);
+    for (const [k, want] of [['feature', 'Planner (Local) > Coder (Local) > Judge (Local) > Coder (Local)'],
+      ['visual-change', 'Planner (Local) > Coder (Local) > Judge (Local) > Coder (Local)']]) {
+      await nk.selectOption('#at-tpl', k); await nk.waitForTimeout(300);
+      if (await nk.locator('#ask').evaluate((d) => d.open)) { await nk.locator('#ask-yes').click(); await nk.waitForTimeout(300); }
+      expect(`no key: preset ${k}`, await nkChips(), want);
+    }
+    expect('no key: no Visual Review in the + menu', await nk.locator('#at-menu [data-sadd="visual-review"]').count(), 0);
+    await nk.selectOption('#at-tpl', 'change'); await nk.waitForTimeout(300);
+    if (await nk.locator('#ask').evaluate((d) => d.open)) { await nk.locator('#ask-yes').click(); await nk.waitForTimeout(300); }
+    await nk.click('#at-plus'); await nk.click('#at-menu [data-sadd="judge"]'); await nk.waitForTimeout(300);
+    expect('no key: a Judge from the menu starts local', await nkChips(), 'Coder (Local) > Judge (Local) > Coder (Local)');
+    await nk.close();
+
     const ph = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     ph.on('pageerror', (e) => errs.push('files phone: ' + e.message));
     await ph.goto(fhash()); await ph.waitForSelector('#ftree .frow', { timeout: 10000 }).catch(() => {});

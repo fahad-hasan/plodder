@@ -2757,7 +2757,7 @@ async function openAddTask(dir, mode) {
   $("#at-tpl").innerHTML = TEMPLATES.map(([k, name]) => `<option value="${k}" ${k === "change" ? "selected" : ""}>${esc(name)}</option>`).join("");
   const ms = nowd?.queue?.models ?? [];
   $("#at-model").innerHTML = ms.map((m) => `<option value="${esc(m.id)}">${esc(m.label)}</option>`).join("");
-  $("#at-menu").innerHTML = [...(agentsReg?.agents ?? []).map((a) => [a.key, a.label, a.description]), ["approval", "Approval", "Pauses here: you approve, add a note for the next step, or stop"]]
+  $("#at-menu").innerHTML = [...(agentsReg?.agents ?? []).filter((a) => madeModels(a.key).length).map((a) => [a.key, a.label, a.description]), ["approval", "Approval", "Pauses here: you approve, add a note for the next step, or stop"]]
     .map(([k, l, d]) => `<button type="button" role="menuitem" data-sadd="${esc(k)}"><b>${esc(l)}</b><span>${esc(d ?? "")}</span></button>`).join("");
   $("#at-menu").hidden = true;
   atOutputs = { dir: null, list: [] }; atFromPicked = null;
@@ -2794,7 +2794,13 @@ async function openEditTask(id) {
 }
 /** The chosen template's steps, with the Coders the rules add after a Judge or Quick Review. */
 const atTpl = () => TEMPLATES.find(([k]) => k === $("#at-tpl").value) ?? TEMPLATES[0];
-const tplSteps = (t) => rules().withAutoCoders(t[2].map((s) => ({ ...s })));
+// Which (agent, model) pairs apply-config made (served as agentsReg.generated): without a cloud key it makes no cloud
+// agent (plan 2026-12-21-plodder-setup-plan). Without the list every pair counts as made.
+const made = (k, m) => !Array.isArray(agentsReg?.generated) || agentsReg.generated.includes(`${k}-${m}`);
+const madeModels = (k) => Object.keys(regAgent(k)?.models ?? {}).filter((m) => made(k, m));
+/** A preset's step on a model that was not made moves to the agent's local model, or goes when it has none. */
+const onMade = (s) => s.agent === "approval" || made(s.agent, s.model) ? s : made(s.agent, "local") ? { ...s, model: "local" } : null;
+const tplSteps = (t) => rules().withAutoCoders(t[2].map((s) => onMade({ ...s })).filter(Boolean));
 // Effort per local Coder step (plan 2026-12-15-coder-effort-dropdown): High unless the operator picks another level.
 const EFFORT_LEVELS = [["low", "Low"], ["high", "High"], ["xhigh", "Extra high"]];
 const takesEffort = (s) => rules().takesEffort ? rules().takesEffort(s) : ((s.agent === "coder" || s.agent === "task-coder") && s.model === "local") || s.agent === "visual-review";
@@ -2808,7 +2814,7 @@ function atTemplate() {
   atRender();
 }
 function atChip(s, i) {
-  const ms = Object.keys(regAgent(s.agent)?.models ?? {}), name = stepName(s);
+  const ms = madeModels(s.agent), name = stepName(s);
   const model = s.agent === "approval" ? "" : ms.length > 1
     ? `<select data-smodel="${i}" aria-label="Model for step ${i + 1}, ${esc(name)}">${ms.map((m) => `<option value="${esc(m)}" ${m === s.model ? "selected" : ""}>${esc(modelName(m))}${agentsReg.models?.[m]?.cloud ? " (cloud)" : ""}</option>`).join("")}</select>`
     : `<span class="smodel">${esc(modelName(s.model))}</span>`;
@@ -2915,8 +2921,8 @@ async function submitAddTask(e) {
     if (!b) return;
     // A Judge or Quick Review brings its Coder (the operator can remove it); added at the end, so nothing follows it yet.
     const k = b.dataset.sadd;
-    // A new Judge or Planner starts on Opus (operator 2026-12-15, 2026-12-19); other agents on their first model.
-    const ns = stp(k, k === "judge" || k === "planner" ? "opus" : Object.keys(regAgent(k)?.models ?? {})[0] ?? "local");
+    // A new Judge or Planner starts on Opus (operator 2026-12-15, 2026-12-19) when there is one; others on their first model.
+    const ns = stp(k, (k === "judge" || k === "planner") && made(k, "opus") ? "opus" : madeModels(k)[0] ?? "local");
     if (k === "visual-review") ns.rounds = 2;   // its Coder is built into each round
     atSteps.push(...rules().withAutoCoders([ns]));
     $("#at-menu").hidden = true;

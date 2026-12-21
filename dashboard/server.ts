@@ -33,7 +33,7 @@ const cfgFile = join(here, "dashboard.json");
 const stackPorts = readStack(join(repoRoot(), "stack.json")).stack?.ports;
 const projectsRoot = projectsRootOf(stackRaw(), repoRoot());
 const cfg = { port: stackPorts?.dashboard ?? 4097, roots: projectsRoot ? [projectsRoot] : [] as string[], opencode: `http://127.0.0.1:${stackPorts?.opencode ?? 4096}`,
-  stackJson: join(repoRoot(), "stack.json"),
+  stackJson: join(repoRoot(), "stack.json"), agentIds: join(here, "..", "opencode", "generated", "agent-ids.json"),
   opencodeJson: join(homedir(), ".config", "opencode", "opencode.json"), openrouterKey: join(secretsDir(), "openrouter.key"),
   vramTotal: 16 * 1024 ** 3, historyHours: 6, queuePort: 4099, ...(existsSync(cfgFile) ? JSON.parse(readFileSync(cfgFile, "utf8")) : {}) };
 
@@ -897,7 +897,11 @@ async function handle(req: Request, bunServer: any): Promise<Response | undefine
     // The agent registry (keyless by design: opencode.json holds the keys, this file never does).
     const f = join(here, "..", "opencode", "agents.json");
     if (!existsSync(f)) return json({ error: "agents.json missing" }, 404);
-    return new Response(Bun.file(f), { headers: { "content-type": "application/json", "cache-control": "no-cache" } });
+    // generated: the (agent, model) ids apply-config made (no keys), so the page offers no cloud agent that has no key
+    // (plan 2026-12-21-plodder-setup-plan). Missing: every pair counts as made.
+    const reg = JSON.parse(readFileSync(f, "utf8").replace(/^\uFEFF/, ""));
+    try { if (existsSync(cfg.agentIds)) reg.generated = JSON.parse(readFileSync(cfg.agentIds, "utf8").replace(/^\uFEFF/, "")); } catch { /* served without it */ }
+    return new Response(JSON.stringify(reg), { headers: { "content-type": "application/json", "cache-control": "no-cache" } });
   }
   if (url.pathname === "/sshlink.js") {
     // The SSH button's rules (plan 2026-12-17-plodder-ssh-button), one pure file the page imports as an ES module.
