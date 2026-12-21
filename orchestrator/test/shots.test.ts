@@ -14,6 +14,11 @@ const views = (v: unknown) => put(VIEWS_FILE, JSON.stringify(v));
 const ok = (names: string[], outDir: string): ShotsResult => ({ ok: true, shots: names.map((n) => ({ name: n, file: join(outDir, `${n}.png`) })), failed: [], errors: [], sheet: join(outDir, "sheet.png"), renderer: "ANGLE (AMD)" });
 
 describe("views file checks", () => {
+  test("a view's dpr must be a number above 0", () => {
+    expect(validateViews({ views: [{ name: "a", dpr: 2 }] })).toEqual([]);
+    expect(validateViews({ views: [{ name: "a", dpr: 0 }] }).join()).toContain("dpr must be a number above 0");
+    expect(validateViews({ views: [{ name: "a", dpr: "2" }] }).join()).toContain("dpr must be a number above 0");
+  });
   test("a good file passes", () => expect(validateViews({ viewport: { width: 1280, height: 800 }, prepare: "x()", views: [{ name: "top", setup: "y()", wait: 500, hideHud: "#hud", fresh: true }] })).toEqual([]));
   test("names must be lowercase words with hyphens, and unique", () => {
     expect(validateViews({ views: [{ name: "Top View" }] }).join()).toContain("Top View");

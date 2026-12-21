@@ -19,7 +19,7 @@ export const VIEWS_EXAMPLE = `{
     { "name": "raid", "setup": "...", "fresh": true }
   ]
 }
-"wait" is ms after setup (default 500); "hideHud" a CSS selector hidden for this picture; "fresh" reloads the page and runs prepare first.`;
+"wait" is ms after setup (default 500); "hideHud" a CSS selector hidden for this picture; "fresh" reloads the page and runs prepare first; "dpr" the browser deviceScaleFactor that view wants (default 1, e.g. 2 for a 2x screen).`;
 
 export interface ShotsResult {
   ok: boolean;
@@ -48,6 +48,7 @@ export function validateViews(x: any): string[] {
     if (v?.setup !== undefined && typeof v.setup !== "string") e.push(`view ${n ?? i + 1}: setup must be JavaScript in a string`);
     if (v?.wait !== undefined && !(typeof v.wait === "number" && v.wait >= 0)) e.push(`view ${n ?? i + 1}: wait must be a number of ms`);
     if (v?.hideHud !== undefined && typeof v.hideHud !== "string") e.push(`view ${n ?? i + 1}: hideHud must be a CSS selector`);
+    if (v?.dpr !== undefined && !(typeof v.dpr === "number" && v.dpr > 0)) e.push(`view ${n ?? i + 1}: dpr must be a number above 0`);
   });
   return e;
 }
