@@ -303,6 +303,7 @@ function Get-SettingsGit {
 # stack.json as last recorded ($null without git or a record).
 function Get-CommittedStack {
     $git = Get-GitExe; $sg = Get-SettingsGit; if (-not $sg) { return $null }
+    if (-not (& $git @sg rev-parse -q --verify HEAD)) { return $null }   # no record yet (asked quietly: PS 5.1 stops on stderr)
     $text = (& $git @sg show HEAD:stack.json 2>$null) -join "`n"
     if ($LASTEXITCODE -ne 0 -or -not $text) { return $null }
     try { return $text | ConvertFrom-Json } catch { return $null }
@@ -310,8 +311,8 @@ function Get-CommittedStack {
 function Save-StackCommit {
     $root = Get-PlodderRoot; $git = Get-GitExe; $sg = Get-SettingsGit
     if (-not $sg) { Write-Host "stack.json: not recorded (git not found)" -ForegroundColor Yellow; return }
-    $old = (& $git @sg show HEAD:stack.json 2>$null) -join "`n"
-    $had = $LASTEXITCODE -eq 0 -and $old
+    $old = if (& $git @sg rev-parse -q --verify HEAD) { (& $git @sg show HEAD:stack.json 2>$null) -join "`n" } else { '' }
+    $had = [bool]$old
     $now = Get-Content (Join-Path $root 'stack.json') -Raw -Encoding UTF8
     if ($had -and ($old -replace "`r`n", "`n").TrimEnd() -eq ($now -replace "`r`n", "`n").TrimEnd()) { return }
     $paths = if ($had) { Get-StackChange -Old $old -New $now } else { @('first record') }
