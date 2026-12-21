@@ -596,7 +596,8 @@
   #shotview.zoomed { justify-content: flex-start; align-items: flex-start; overflow: auto; }
   /* Zoomed: the picture at its real size (flex: none, or the column squeezes it into the room above the bar), the
      bar pinned to the bottom of the screen so Close stays in reach. */
-  #shotview.zoomed > img { flex: none; max-width: none; max-height: none; cursor: zoom-out; }
+  #shotview.zoomed > img { flex: none; max-width: none; max-height: none; cursor: grab; touch-action: auto; }
+  #shotview.zoomed.dragging > img { cursor: grabbing; }
   #shotview.zoomed .shotstrip { position: sticky; left: 0; }
   #shotview.zoomed .shotbar { position: sticky; left: 0; bottom: 0; z-index: 1; background: rgba(0,0,0,.85); border-radius: 6px; padding: 4px; }
   .shotstrip { display: flex; gap: 6px; overflow-x: auto; max-width: 100%; padding: 2px; scrollbar-width: thin; }
@@ -2418,7 +2419,7 @@ function drawShotView() {
   if (!x) { shotView = null; return drawShotView(); }
   // The original at full resolution; a tap zooms to its real size and back. Swipe or the strip to move.
   v.classList.toggle("zoomed", !!shotView.zoom);
-  v.innerHTML = `<img alt="${esc(x.path)}" src="${shotSrc(g.dir, x)}" data-shotzoom title="${shotView.zoom ? "Fit to screen" : "Real size"}">`
+  v.innerHTML = `<img alt="${esc(x.path)}" src="${shotSrc(g.dir, x)}" data-shotzoom draggable="false" title="${shotView.zoom ? "Fit to screen" : "Real size"}">`
     + `<div class="shotbar"><button type="button" class="btn" data-shotnav="-1" ${shotView.i <= 0 ? "disabled" : ""}>\u2039 Newer</button><span>${esc(x.path)} · ${clock(x.mtime)} · ${shotView.i + 1} of ${c.images.length}</span><button type="button" class="btn" data-shotnav="1" ${shotView.i >= c.images.length - 1 ? "disabled" : ""}>Older \u203a</button><button type="button" class="btn" data-shotclose>Close</button></div>`
     + `<div class="shotstrip">${c.images.map((y, i) => `<button type="button" data-shotgo="${i}" class="${i === shotView.i ? "on" : ""}" aria-label="${esc(y.path)}"><img loading="lazy" alt="" src="${shotThumb(g.dir, y)}"></button>`).join("")}</div>`;
   v.hidden = false;
@@ -2431,7 +2432,7 @@ function shotZoom(img, e) {
   const fx = clamp((e.clientX - r.left) / r.width), fy = clamp((e.clientY - r.top) / r.height);
   shotView.zoom = !shotView.zoom;
   v.classList.toggle("zoomed", shotView.zoom);
-  img.title = shotView.zoom ? "Fit to screen" : "Real size";
+  img.title = shotView.zoom ? "Drag to move; click to fit to screen" : "Real size";
   if (!shotView.zoom) { v.scrollTo(0, 0); return; }
   const z = img.getBoundingClientRect();
   v.scrollLeft += z.left + fx * z.width - e.clientX;
@@ -2449,7 +2450,7 @@ document.addEventListener("click", (e) => {
   const go = e.target.closest?.("[data-shotgo]");
   if (go) return shotGo(Number(go.dataset.shotgo));
   const zi = e.target.closest?.("[data-shotzoom]");
-  if (zi) { if (!swiped) shotZoom(zi, e); return; }
+  if (zi) { if (!swiped && !shotDrag?.moved) shotZoom(zi, e); return; }
   if (e.target.closest?.("[data-shotclose]") || e.target.id === "shotview") { shotView = null; drawShotView(); }
 });
 document.addEventListener("keydown", (e) => {
@@ -2458,6 +2459,23 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "ArrowRight") shotGo(shotView.i + 1);
   else if (e.key === "ArrowLeft") shotGo(shotView.i - 1);
 });
+// Zoomed, a mouse drag moves the picture (a finger pans natively); a drag is not a click, so it does not zoom out.
+let shotDrag = null;
+$("#shotview").addEventListener("pointerdown", (e) => {
+  shotDrag = null;
+  if (e.pointerType !== "mouse" || e.button !== 0 || !shotView?.zoom || !e.target.closest?.("[data-shotzoom]")) return;
+  const v = $("#shotview");
+  shotDrag = { x: e.clientX, y: e.clientY, l: v.scrollLeft, t: v.scrollTop, moved: false };
+  e.preventDefault();
+});
+window.addEventListener("pointermove", (e) => {
+  if (!shotDrag || !(e.buttons & 1)) return;
+  const v = $("#shotview"), dx = e.clientX - shotDrag.x, dy = e.clientY - shotDrag.y;
+  if (!shotDrag.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
+  shotDrag.moved = true; v.classList.add("dragging");
+  v.scrollLeft = shotDrag.l - dx; v.scrollTop = shotDrag.t - dy;
+});
+window.addEventListener("pointerup", () => { $("#shotview").classList.remove("dragging"); if (shotDrag && !shotDrag.moved) shotDrag = null; });
 // Swipe left for the next (older) picture, right for the newer one; not while zoomed in, where a drag pans.
 let swipeAt = null, swiped = false;
 $("#shotview").addEventListener("touchstart", (e) => { swipeAt = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null; swiped = false; }, { passive: true });

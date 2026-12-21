@@ -284,6 +284,16 @@ function startEnv() {
     expect('gallery viewer: zoomed is the real size', `${Math.round(zb.width)}x${Math.round(zb.height)}`, '2400x1500');
     expect('gallery viewer: the tapped point stays under the tap', String(Math.abs(zb.x + 0.75 * zb.width - tapAt.x) <= 3 && Math.abs(zb.y + 0.6 * zb.height - tapAt.y) <= 3), 'true');
     expect('gallery viewer: zoomed, Close can be clicked', String(await tappable('#shotview [data-shotclose]')), 'true');
+    // Zoomed, the picture moves with the pointer (operator 2026-12-21: "I cant drag or move the pic when zoomed in"):
+    // a mouse drag pans and does not zoom out; a finger may pan both ways.
+    const scr = () => p.evaluate(() => { const v = document.querySelector('#shotview'); return { l: v.scrollLeft, t: v.scrollTop }; });
+    const s0 = await scr();
+    await p.mouse.move(tapAt.x, tapAt.y); await p.mouse.down(); await p.mouse.move(tapAt.x - 100, tapAt.y - 50, { steps: 5 }); await p.mouse.move(tapAt.x - 200, tapAt.y - 100, { steps: 5 }); await p.mouse.up();
+    await p.waitForTimeout(200);
+    const s1 = await scr();
+    expect('gallery viewer: a mouse drag pans the zoomed picture', `${Math.round(s1.l - s0.l)},${Math.round(s1.t - s0.t)}`, '200,100');
+    expect('gallery viewer: a drag does not zoom out', String(await p.locator('#shotview.zoomed').count()), '1');
+    expect('gallery viewer: zoomed, a finger pans both ways', await p.locator('#shotview > img').evaluate((i) => getComputedStyle(i).touchAction), 'auto');
     await p.mouse.click(tapAt.x, tapAt.y); await p.waitForTimeout(200);
     expect('gallery viewer: a second tap fits it again', String(await p.locator('#shotview.zoomed').count()), '0');
     await p.locator('#shotview > img').click(); await p.waitForTimeout(200);
