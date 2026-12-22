@@ -356,6 +356,10 @@ function startEnv() {
     await p.waitForTimeout(16000);
     expect('session page: the screenshots tab survives the refresh', String(await p.locator('#main .shotgrid .shot').count()), '2');
     await p.locator('#main [data-stab="steps"]').click(); await p.waitForTimeout(300);
+    await p.setViewportSize({ width: 1000, height: 900 }); await p.locator('#main [data-stab="charts"]').click(); await p.waitForTimeout(300);
+    expect('session page: charts have their own tab', String(await p.locator('#main .spane[data-spane="steps"]').isVisible()) + ' ' + await p.locator('#main .spane[data-spane="charts"]').isVisible() + ' ' + /\/charts$/.test(await p.evaluate(() => location.hash)), 'false true true');
+    await p.locator('#main [data-stab="steps"]').click(); await p.setViewportSize({ width: 1400, height: 1000 }); await p.waitForTimeout(300);
+    expect('session page: a wide screen shows steps and charts together', String(await p.locator('#main .spane[data-spane="steps"]').isVisible()) + ' ' + await p.locator('#main .spane[data-spane="charts"]').isVisible(), 'true true');
     expect('session page: back to the steps tab', String(await p.locator('#main .spane[data-spane="steps"]').isVisible()), 'true');
     await p.goto(p.url().split('#')[0] + '#queue'); await p.waitForTimeout(800);
     expect('ui8 rows after retry', await rows(t8.id), 'Coder:done');
@@ -373,7 +377,7 @@ function startEnv() {
       await mp.goto(`${DASH}/#stats`); await mp.waitForSelector('.mcard .mdl-row', { timeout: 20_000 }).catch(() => {});
       // Operator 2026-12-19: "move the models on top of the stats": the Model card is the first thing on Stats.
       // The header names the live model, its context and its drafter, not the served name (operator 2026-12-19).
-      expect('stats header: model name, context and drafter', (await mp.locator('.shead .muted').first().innerText()).split(' · busy')[0], 'Dry Q6 · 64K · DFlash2');
+      expect('stats header: model name, context and drafter', (await mp.locator('.shead .muted').first().innerText()).split(/\s*·?\s*busy/)[0], 'Dry Q6 · 64K · DFlash2');
       // Operator 2026-12-19 (phone): the card sits after the header and its lines, before the Generation tiles.
       expect('model card: after the Stats header, before the tiles', String(await mp.evaluate(() => { const c = document.querySelector('.mcard'), h = document.querySelector('.shead'), t = document.querySelector('.strip, .strip-empty'); return !!(c && h && t && (h.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING) && (c.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_FOLLOWING)); })), 'true');
       // Stats at phone width (plan 2026-12-19-stats-empty-states): Machine labels on one line with a real bar;
@@ -506,6 +510,22 @@ function startEnv() {
       expect('queue open: one batch for the chain cards', String(seen.filter((x) => x === '/api/queue/chains').length), '1');
       expect('finished job: one row until opened', `${await qp.locator(`#q-${t2.id} [data-qopen]`).count()}|${await qp.locator(`#q-${t2.id} .cstep`).count()}`, '1|0');
       await qp.locator(`#q-${t2.id} [data-qopen]`).click(); await qp.waitForTimeout(400);
+      // The reader (UX review 2026-12-22, Q4): an output on the whole screen; Back closes it and stays on the Queue.
+      const outs = qp.locator(`#q-${t2.id} details[data-out]`);
+      await outs.first().locator('summary').click(); await qp.waitForTimeout(600);
+      await qp.locator(`#q-${t2.id} [data-read]`).first().click(); await qp.waitForTimeout(600);
+      const reader = () => qp.evaluate(() => { const d = document.querySelector('#reader'); return `${d.open} ${document.querySelector('#reader-title').textContent} ${document.querySelector('#reader-body').textContent.trim().length > 0} ${location.hash}`; });
+      expect('reader: opens on the step\'s output', await reader(), 'true Step 1 · Planner true #queue');
+      await qp.locator('#reader-nav [data-rstep]:not([disabled])').last().click(); await qp.waitForTimeout(500);
+      expect('reader: Next shows a later step', /^true Step [2-9] · /.test(await reader()), true);
+      await qp.goBack(); await qp.waitForTimeout(500);
+      // On the phone a step moves with its arrow buttons: a finger cannot drag here (A3).
+      await qp.locator('#main .qhead [data-addtask]').click(); await qp.waitForTimeout(800);
+      await qp.selectOption('#at-tpl', 'feature'); await qp.waitForTimeout(300);
+      await qp.locator('#at-chain [data-smove="1"][data-by="-1"]').click(); await qp.waitForTimeout(300);
+      expect('phone: a step moves up with a tap', (await qp.locator('#at-chain .stepchip b').allTextContents()).slice(0, 2).join(' > '), 'Coder > Planner');
+      await qp.keyboard.press('Escape'); await qp.waitForTimeout(300);
+      expect('reader: Back closes it, still on the Queue', /^false .*#queue$/.test(await reader()), true);
       expect('queue open: the batched card shows its steps and cost', String((await qp.locator(c2).innerText()).includes('$0.875') && (await qp.locator(`#q-${t2.id} .cstep`).count()) > 0), 'true');
       const gz = await qp.evaluate(async () => (await fetch('/api/now')).headers.get('content-encoding'));
       expect('responses are gzipped', String(gz), 'gzip');
@@ -759,6 +779,15 @@ function startEnv() {
     expect('new task: no New project button', String(await p.locator('#at-newp').count()), '0');
     expect('new task: title', await p.locator('#at-title').textContent(), 'Add a task');
     await p.keyboard.press('Escape'); await p.waitForTimeout(300);
+    // From the Queue the form starts on the project of the last job added (UX review 2026-12-22, A4).
+    await p.goto(`${DASH}/#queue`); await p.waitForTimeout(1200);
+    await p.locator('#main .qhead [data-addtask]').click(); await p.waitForTimeout(800);
+    expect('add from the Queue: starts on the last project', String(await p.evaluate(() => !!localStorage['plodder.lastDir'] && document.querySelector('#at-dir').value === localStorage['plodder.lastDir'])), 'true');
+    expect('add: no warning before anything was typed', await p.locator('#at-warn li').count(), 0);
+    await p.keyboard.press('Escape'); await p.waitForTimeout(300);
+    await p.locator('nav.tabs a[data-view="now"]').click(); await p.waitForTimeout(1200);
+    expect('desktop: a Now tab, marked as the current page', `${await p.locator('.nowpage').isVisible()} ${await p.locator('nav.tabs a[aria-current="page"]').textContent()}`, 'true Now');
+    await p.goto(`${DASH}/#projects`); await p.waitForTimeout(1500);
 
     // Stats prompt chart (plan 2026-12-14-prompt-chart-honest): the header is the mean of the points shown, a lone point
     // is drawn, and the note says what the numbers are.

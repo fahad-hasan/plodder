@@ -190,6 +190,18 @@
   .jobhead b { font-size: var(--t-small); }
   .jstep { display: grid; grid-template-columns: 1.4em minmax(9ch, 15ch) minmax(0, 1fr) 7ch 11ch 12px; gap: 10px; align-items: center; min-height: 32px; padding: 3px 14px; border-top: 1px solid var(--line-soft); font-size: var(--t-meta); cursor: pointer; }
   .jstep .sn { color: var(--muted); } .jstep .jr { font-weight: 600; } .jstep .jt, .jstep .jc { text-align: right; white-space: nowrap; } .jstep .chev { font-size: 16px; }
+  .spend { width: 100%; margin: 6px 0 10px; border-collapse: collapse; } .spend td + td { white-space: nowrap; padding-left: 10px; }
+  .ppath { margin: 4px 0 10px; } .ssub { margin-top: 6px; }
+  .stabs { margin-top: 4px; } .spane { padding-top: 12px; } .spane > section:first-child { margin-top: 0; }
+  @media (min-width: 1300px) {
+    .ovtwo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 28px; align-items: start; }
+    .stwo { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 0 28px; align-items: start; }
+    .ovtwo .cols, .ovtwo .cols3, .stwo .cols { grid-template-columns: minmax(0, 1fr); }
+    .stwo > .spane[hidden] { display: block; }
+    .stabs [data-stab="charts"] { display: none; }
+    .stabs:has([data-stab="charts"].on) [data-stab="steps"] { border-bottom-color: var(--brand); color: var(--ink); font-weight: 600; }
+  }
+  .seglegend[hidden] { display: none; }
   .stephead { font-size: var(--t-meta); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .step .tools { font-family: var(--f-mono); font-size: var(--t-meta); overflow-wrap: anywhere; }
   .step details { margin-top: 4px; }
@@ -408,7 +420,6 @@
   .pacts { display: flex; align-items: center; gap: 8px; }
   .iconbtn { display: inline-grid; place-items: center; width: 34px; height: 34px; flex: none; padding: 0; border: 0; border-radius: 50%; background: var(--brand); color: #fff; cursor: pointer; }
   .iconbtn:hover { background: #7f6aff; }
-  .iconbtn:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--brand-soft); }
   .phead h3 { font-family: var(--f-display); font-size: var(--t-h3); font-weight: 600; margin: 0; }
   .card { background: var(--card); border-color: var(--line); border-radius: 12px; }
   .repo { padding: 14px; margin-bottom: 12px; }
@@ -590,6 +601,7 @@
   .stepchip button { width: 22px; height: 22px; border-radius: 50%; border: 0; background: none; color: var(--muted); font: 600 var(--t-strong)/22px var(--f-ui); cursor: pointer; padding: 0; }
   .stepchip button:hover { color: var(--fail); background: var(--fail-bg); }
   .sarrow { color: var(--muted); }
+  .stepchip .sctl { display: inline-flex; align-items: center; gap: 6px; } .stepchip .sctl:empty, .stepchip .smove { display: none; }
   .addstep { border: 1px dashed var(--line); border-radius: 10px; padding: 6px 12px; background: none; color: var(--ink2); font: 600 var(--t-small) var(--f-ui); cursor: pointer; }
   .addstep:hover, .addstep[aria-expanded=true] { border-color: var(--brand); color: var(--ink); }
   #addtask [hidden] { display: none !important; }   /* .amenu and .btn2 set display, which would beat the hidden attribute */
@@ -684,6 +696,7 @@
   #at-err { margin-top: 10px; }
   /* phone Now page */
   .nowpage { max-width: 560px; margin: 0 auto; padding-top: 14px; }
+  @media (min-width: 1100px) { .nowpage { max-width: 1100px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 32px; padding-top: 24px; } .nowpage > div + div > .isec:first-child { margin-top: 0; } }
   .nowcard { border: 1px solid var(--brand); background: linear-gradient(180deg, #1f1a4a, var(--card)); border-radius: 14px; padding: 16px; cursor: pointer; }
   .nowcard.rest { border-color: var(--line); background: var(--card); cursor: default; }
   .nowcard.need { border-color: var(--warn); background: var(--warn-bg); cursor: pointer; }
@@ -707,7 +720,7 @@
   .nc-title { font-family: var(--f-display); font-size: var(--t-h3); font-weight: 600; line-height: 1.3; margin: 8px 0; }
   .mcard { margin-top: 12px; }
   .mdl-row { display: flex; align-items: center; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line); min-height: 48px; }
-  .mdl-row:first-child { border-top: 0; padding-top: 0; }
+  .mdl-row:first-child, .mcard .ct + .mdl-row { border-top: 0; }
   .mdl-row b { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .mcard .mact { display: flex; justify-content: space-between; gap: 32px; flex-wrap: wrap; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
   @media (min-width: 1100px) {
@@ -740,6 +753,16 @@
     .side { padding: 16px 0; }
     .strip { grid-template-columns: 1fr 1fr; }
     .shead { flex-wrap: wrap; padding-top: 18px; }
+    .ssub span { display: block; } .ssub .nophone { display: none; }
+    .charts > .glance { order: -1; } .sthead > .grow { flex: 1 1 100%; }
+    .chain { flex-direction: column; flex-wrap: nowrap; align-items: stretch; counter-reset: step; } .sarrow { display: none; }
+    .stepchip { display: grid; grid-template-columns: 1.4em minmax(0, 1fr) 36px 36px 36px; gap: 6px 4px; padding: 6px 6px 8px 10px; cursor: default; }
+    .stepchip::before { content: counter(step); counter-increment: step; color: var(--muted); font-size: var(--t-small); }
+    .stepchip .smove { display: block; font-size: 11px; } .stepchip .smove:disabled { opacity: .25; }
+    .stepchip .sctl { grid-row: 2; grid-column: 2 / -1; } #addtask .stepchip select { flex: 1 1 0; min-width: 0; min-height: 40px; font-size: var(--t-small); }
+    .projhead { flex-wrap: nowrap; } .projhead .btnp { width: 44px; height: 44px; padding: 0; justify-content: center; flex: none; }
+    .dtabs { gap: 20px; margin-top: 8px; }
+    .back { margin: 0; } .detail { padding: 0; }
     .qhead { flex-wrap: nowrap; gap: 10px; }
     .jstep { grid-template-columns: 1.2em 13ch minmax(0, 1fr) 6ch 6ch 10px; gap: 6px; }
     .cstep .md, .qcard .md { max-height: none; }   /* the page scrolls, not a box inside it */
@@ -765,7 +788,8 @@
     .jstep { min-height: 42px; }
     .seg button, .seg label { min-height: 36px; padding: 6px 12px; }
     .linkbtn { min-height: 44px; padding: 0 4px; }
-    .fchip { min-height: 38px; } .qfilter input { min-height: 44px; }
+    .fchip { min-height: 38px; } .addstep { min-height: 44px; }
+    .crumb { display: flex; align-items: center; white-space: nowrap; margin: 0; } .crumb .crumbl { padding: 11px 0; border: 0; color: var(--brand-ink); overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 0; } .crumb .crumbl:first-child { flex: none; } .qfilter input { min-height: 44px; }
     .hbell, .iconbtn { width: 44px; }
     .hbell { height: 44px; }
     [data-rename] { min-width: 44px; min-height: 44px; justify-content: center; }
@@ -777,7 +801,7 @@
 <body>
 <header>
   <a id="mascot" href="#projects" title="Plodder"><span id="face"></span><span class="brand"><h1>Plodder</h1></span></a>
-  <nav class="tabs"><a href="#projects" data-view="projects">Projects</a><a href="#queue" data-view="queue">Queue <span class="count qcount"></span></a><a href="#stats" data-view="stats">Stats</a></nav>
+  <nav class="tabs"><a href="#now" data-view="now">Now</a><a href="#projects" data-view="projects">Projects</a><a href="#queue" data-view="queue">Queue <span class="count qcount"></span></a><a href="#stats" data-view="stats">Stats</a></nav>
   <div id="nowbar" class="nowbar" role="button" tabindex="0" title="What the stack is doing now"></div>
   <span id="live"></span>
   <button type="button" id="bell" class="hbell" aria-label="Notifications" title="Notifications"></button>
@@ -791,7 +815,6 @@
 <dialog id="addtask" aria-labelledby="at-title"><form id="atform" method="dialog">
   <div class="dbody">
   <h2 class="dtitle" id="at-title">Add a task</h2>
-  <p class="muted small" style="margin:6px 0 0">It starts when the stack has been idle for 1 minute and nothing else is running.</p>
   <div id="at-dirrow"><label class="flabel" for="at-dir">Project</label><select id="at-dir" name="dir"></select></div>
   <label class="flabel" for="at-text" id="at-textlabel">What should happen?</label>
   <textarea id="at-text" name="text" rows="5" placeholder="Describe the bug as you see it, or the change you want."></textarea>
@@ -836,10 +859,10 @@
 <div id="shotview" hidden role="dialog" aria-label="Screenshot"></div>
 <dialog id="ask" aria-labelledby="ask-text"><form id="askform" method="dialog">
   <p id="ask-text"></p>
-  <input id="ask-field" type="text" autocomplete="off" hidden>
+  <input id="ask-field" aria-labelledby="ask-text" type="text" autocomplete="off" hidden>
   <div class="row end"><button type="button" class="btn2" id="ask-no">Cancel</button><button type="submit" class="btnp" id="ask-yes">OK</button></div>
 </form></dialog>
-<main id="main"><p class="empty">Loading...</p></main>
+<main id="main"><div class="emptybig">Loading...</div></main>
 <div id="tip"></div>
 <script src="/mascot.js"></script>
 <script>
@@ -940,10 +963,12 @@ function repoTotal(key) {
   return o;
 }
 const tshort = (ms) => { const m = Math.round((ms || 0) / 60000), h = Math.floor(m / 60); return h ? `${h}h ${m % 60}m` : ms > 0 && m === 0 ? "<1m" : `${m}m`; };
+/** A path's last two parts: the start is the same for every project. */
+const tailPath = (p) => { const x = String(p).split(/[\\/]/).filter(Boolean); return x.length > 2 ? `\u2026${String(p).includes("\\") ? "\\" : "/"}${x.slice(-2).join(String(p).includes("\\") ? "\\" : "/")}` : p; };
 const totCell = (key, quiet = false) => {
   if (!ptot) return "";
   const t = repoTotal(key);
-  return `<div class="rtot" title="Model working time across ${t.sessions} session${t.sessions === 1 ? "" : "s"}, all time${t.counted < t.sessions ? ` (${t.sessions - t.counted} still being counted)` : ""}"><b>${tshort(t.busyMs)}</b>${quiet ? "" : "<span>total</span>"}</div>`;
+  return `<div class="rtot" title="Model working time across ${t.sessions} session${t.sessions === 1 ? "" : "s"}, all time${t.counted < t.sessions ? ` (${t.sessions - t.counted} still being counted)` : ""}"><b>${t.busyMs ? tshort(t.busyMs) : "-"}</b>${quiet ? "" : "<span>total</span>"}</div>`;
 };
 /** All sessions of one folder: working first, then newest; older ones folded away. */
 function sessionList(g, now, fold = 6, sums = true) {
@@ -1218,21 +1243,25 @@ function projectHtml(dir) {
     ${cloud > 0 ? statCell("Cloud", usd(cloud), "tokens times price") : statCell("Last active", last ? clock(last) : "-", last ? `${new Date(last).toLocaleDateString([], { month: "short", day: "numeric" })}, ${steps} steps in all` : "")}
   </div>`;
   const recent = all.slice(0, 5), qRecent = tasks.slice(0, 4);
-  const ov = strip + serversCard(repo.path) + `<div style="margin-top:16px">${folderModelHtml(folderDetails(g))}</div>
+  // Work first, the model's numbers last (UX review 2026-12-22, P5); side by side on a wide screen.
+  const model = folderModelHtml(folderDetails(g));
+  const ov = `${strip}<div class="${model ? "ovtwo" : ""}"><div>
     ${qRecent.length ? `<section><div class="isec">Latest tasks</div>${qRecent.map(qItem).join("")}</section>` : ""}
-    <section><h2>Latest sessions</h2>${all.length ? sessionList({ dir: repo.path, sessions: recent }, now, 5) : `<p class="empty">No OpenCode sessions in this project yet.</p>`}
-    ${all.length > 5 ? `<button class="btn2" data-dtab="sessions" style="margin-top:8px">All ${all.length} sessions</button>` : ""}</section>`;
+    ${serversCard(repo.path)}
+    <section><div class="isec">Latest sessions</div>${all.length ? sessionList({ dir: repo.path, sessions: recent }, now, 5, false) : `<p class="empty">No OpenCode sessions in this project yet.</p>`}
+    ${all.length > 5 ? `<button class="btn2" data-dtab="sessions" style="margin-top:8px">All ${all.length} sessions</button>` : ""}</section></div>
+    <div>${model}</div></div>`;
   const ss = `<section>${all.length ? jobSessions(g, now) : `<p class="empty">No OpenCode sessions in this project yet.</p>`}</section>`;
   const tk = `<section>${tasks.length ? tasks.map(qItem).join("") : `<p class="empty">No queue tasks for this project.</p>`}</section>`;
   const rn = `<section>${rr.map((run) => runItem(run, [])).join("")}</section>`;
   const tabs = [["overview", "Overview", ""], ["sessions", "Sessions", `${all.length}${working ? " ●" : ""}`], ...(tasks.length ? [["tasks", "Tasks", String(tasks.length)]] : []), ...(rr.length ? [["runs", "Runs", String(rr.length)]] : []), ...(nowd?.queue?.canEdit ? [["files", "Files", ""]] : [])];
   const tab = tabs.some(([k]) => k === dtab) ? dtab : "overview";
   const body = tab === "files" ? filesPane(repo.path) : { overview: ov, sessions: ss, tasks: tk, runs: rn }[tab];
-  return `<div class="crumb">Project</div>
-    <div class="dhead"><h1 class="title">${esc(pname(r ?? repo))}</h1>${nowd?.queue?.canEdit && renamable(repo) ? `<button class="btn ghost" data-rename="${esc(repo.name)}" data-label="${esc(pname(r ?? repo))}" title="Rename" aria-label="Rename ${esc(pname(r ?? repo))}">&#9998;</button>` : ""}${working ? pill("s-active", `${working} working`) : ""}<span class="grow"></span>${nowd?.queue?.canEdit ? `<button class="btnp" data-addtask="${esc(repo.path)}">${ic(ICON.plus)} Add task</button>` : ""}</div>
-    <div class="small muted" style="margin:4px 0 10px">${esc(repo.path)}</div>
+  return `<div class="crumb nophone">Project</div>
+    <div class="dhead projhead"><h1 class="title clamp1">${esc(pname(r ?? repo))}</h1>${nowd?.queue?.canEdit && renamable(repo) ? `<button class="btn ghost" data-rename="${esc(repo.name)}" data-label="${esc(pname(r ?? repo))}" title="Rename" aria-label="Rename ${esc(pname(r ?? repo))}">&#9998;</button>` : ""}${working ? pill("s-active", `${working} working`) : ""}<span class="grow"></span>${nowd?.queue?.canEdit ? `<button class="btnp" data-addtask="${esc(repo.path)}" aria-label="Add task">${ic(ICON.plus)}<span class="nophone">Add task</span></button>` : ""}</div>
+    <div class="small muted clamp1 ppath">${esc(repo.path)}</div>
     <nav class="dtabs" role="tablist">${tabs.map(([k, l, n]) => `<button role="tab" data-dtab="${k}" class="${tab === k ? "on" : ""}" aria-selected="${tab === k}">${esc(l)}${n ? `<i>${esc(n)}</i>` : ""}</button>`).join("")}</nav>
-    ${body}`;
+    <div role="tabpanel" aria-label="${esc(tabs.find(([k]) => k === tab)[1])}">${body}</div>`;
 }
 function folderHtml(dir) {
   const g = groupFor(dir);
@@ -1345,14 +1374,14 @@ function projectsHtml() {
   const quiet = repos.filter((r) => !active.includes(r));
   if (!localStorage.getItem("openRepos")) for (const r of active) if (r.working || r.live) openRepos.add(r.key);
   const hl = HOURS.find(([v]) => v === sessHours)?.[1] ?? `${sessHours}h`;
-  let h = `<div class="phead"><h3>Projects</h3><div class="pacts"><div class="seg" title="Sessions from this period">${HOURS.map(([v, l]) => `<button class="${v === sessHours ? "on" : ""}" data-hours="${v}">${l}</button>`).join("")}</div>${edit ? `<button class="iconbtn" data-newproject title="New project or task" aria-label="New project or task" aria-haspopup="menu" aria-expanded="${!$("#pmenu").hidden}">${ic(ICON.plus, 18)}</button>` : ""}</div></div>`;
+  let h = `<div class="phead"><h3>Projects</h3><div class="pacts"><div class="seg" role="group" aria-label="Show sessions active in the last" title="Show sessions active in the last 1, 6 or 24 hours, or 7 days">${HOURS.map(([v, l]) => `<button class="${v === sessHours ? "on" : ""}" data-hours="${v}">${l}</button>`).join("")}</div>${edit ? `<button class="iconbtn" data-newproject title="New project or task" aria-label="New project or task" aria-haspopup="menu" aria-expanded="${!$("#pmenu").hidden}">${ic(ICON.plus, 18)}</button>` : ""}</div></div>`;
   if (!repos.length) h += '<p class="empty">No harness runs or OpenCode sessions yet.</p>';
   for (const r of active) {
     const open = openRepos.has(r.key), qt = tasksFor(r);
     const need = qt.some((t) => t.state === "questions" || t.state === "plan_ready");
     const status = r.working ? pill("s-active", r.working > 1 ? `${r.working} working` : "working") : r.live ? pill("s-active", "run going") : need ? pill("s-warn", "needs you") : "";
     h += `<div class="card repo ${open ? "open" : ""}">
-      <div class="rhead ${selected === "dir:" + r.path ? "sel" : ""}" data-repo="${esc(r.key)}" data-proj="${esc(r.path)}" role="button" tabindex="0" aria-expanded="${open}"><span class="caret" data-caret title="${open ? "Fold" : "Unfold"}">${open ? "&#9662;" : "&#9656;"}</span>${totCell(r.key)}<div class="grow" style="min-width:0"><div class="rname clamp1" title="Open the project page">${esc(pname(r))}</div><div class="rpath clamp1">${esc(r.path)}${pname(r) !== r.name ? ` · ${esc(r.name)}` : ""}</div></div>${status}${edit && open && renamable(r) ? `<button class="btn ghost" data-rename="${esc(r.name)}" data-label="${esc(pname(r))}" title="Rename" aria-label="Rename ${esc(pname(r))}">&#9998;</button>` : ""}</div>`;
+      <div class="rhead ${selected === "dir:" + r.path ? "sel" : ""}" data-repo="${esc(r.key)}" data-proj="${esc(r.path)}" role="button" tabindex="0" aria-expanded="${open}"><span class="caret" data-caret title="${open ? "Fold" : "Unfold"}">${open ? "&#9662;" : "&#9656;"}</span>${totCell(r.key)}<div class="grow" style="min-width:0"><div class="rname clamp1" title="Open the project page">${esc(pname(r))}</div>${pname(r) === dirName(r.path) ? "" : `<div class="rpath clamp1" title="${esc(r.path)}">${esc(tailPath(r.path))}</div>`}</div>${status}${edit && open && renamable(r) ? `<button class="btn ghost" data-rename="${esc(r.name)}" data-label="${esc(pname(r))}" title="Rename" aria-label="Rename ${esc(pname(r))}">&#9998;</button>` : ""}</div>`;
     if (open) {
       if (qt.length) h += `<div class="isec">Queue · ${qt.length}</div>${qt.map(qItem).join("")}`;
       const byRun = new Map(), loose = new Set();
@@ -1362,7 +1391,7 @@ function projectsHtml() {
         h += `<div class="isec">Runs</div>${shownRuns.map((run) => runItem(run, byRun.get(key(run)) ?? [])).join("")}${olderRuns.length ? `<details data-key="or-runs-${esc(r.key)}"><summary class="small muted">${olderRuns.length} older run${olderRuns.length === 1 ? "" : "s"}</summary>${olderRuns.map((run) => runItem(run, byRun.get(key(run)) ?? [])).join("")}</details>` : ""}`;
       }
       for (const g of r.folders) {
-        const sub = normDir(g.dir) === r.key ? "Sessions" : `Sessions in ${esc(String(g.dir).slice(r.path.length + 1) || dirName(g.dir))}`;
+        const sub = normDir(g.dir) === r.key ? `Sessions · last ${esc(hl)}` : `Sessions, last ${esc(hl)}, in ${esc(String(g.dir).slice(r.path.length + 1) || dirName(g.dir))}`;
         // Plain sessions (started by hand or by the queue) first; a run's own sessions fold under the run above.
         const orphan = g.sessions.filter((x) => loose.has(x.id) && /^harness: t\d/.test(x.title));
         const plain = g.sessions.filter((x) => (!x.harness || loose.has(x.id)) && !orphan.includes(x));
@@ -1375,7 +1404,7 @@ function projectsHtml() {
     }
     h += `</div>`;
   }
-  if (quiet.length) h += `<div class="isec">Quiet · no activity in ${esc(hl)}</div>` + quiet.map((r) => `<div class="qrow" data-goto-repo="${esc(r.key)}" role="button" tabindex="0" title="Show ${esc(r.label ?? r.name)}"><span class="caret">&#9656;</span>${totCell(r.key, true)}<span class="rname grow clamp1">${esc(r.label ?? r.name)}</span><span class="rpath">${esc(r.path)}</span></div>`).join("");
+  if (quiet.length) h += `<div class="isec">Quiet · no activity in ${esc(hl)}</div>` + quiet.map((r) => `<div class="qrow" data-goto-repo="${esc(r.key)}" role="button" tabindex="0" title="Show ${esc(r.label ?? r.name)}"><span class="caret">&#9656;</span>${totCell(r.key, true)}<span class="rname grow clamp1">${esc(r.label ?? r.name)}</span>${(r.label ?? r.name) === dirName(r.path) ? "" : `<span class="rpath" title="${esc(r.path)}">${esc(tailPath(r.path))}</span>`}</div>`).join("");
   return h;
 }
 // Session charts: per step, where the time went (stacked) and how full the context was. Native <title> tooltips.
@@ -1437,7 +1466,10 @@ function sessionCharts(d) {
 // (CVD-checked phase hues on the card, dataviz validator 2026-12-08). Speeds come from steps long enough to measure
 // (server stepSpeeds). Each point has a native <title> tooltip on a hit area larger than the mark.
 const ROLE_C = { worker: "--ph1", planner: "--ph3", judge: "--ph2", reviewer: "--ph4" };
-const roleC = (r) => ROLE_C[String(r).replace(/-v\d+$/, "")] ?? "--muted";
+/** "coder-local", "task-coder-local", "visual-review-opus", "worker-v2": the role behind an agent id, one hue each. */
+const roleOf = (r) => { const x = String(r ?? ""); return /review/.test(x) ? "reviewer" : /coder|worker|^build/.test(x) ? "worker" : /planner|^plan$/.test(x) ? "planner" : /judge/.test(x) ? "judge" : ""; };
+const ROLE_N = { worker: "Coder", planner: "Planner", judge: "Judge", reviewer: "Reviewer" };
+const roleC = (r) => ROLE_C[roleOf(r)] ?? "--muted";
 function stepChart(title, head, pts, o) {
   const W = 420, H = 190, L = 38, R = 6, T = 10, B = 20;
   const vs = pts.filter((p) => p.v != null);
@@ -1479,8 +1511,8 @@ function runModelCharts(d) {
   const x0 = st[0].at, x1 = st.at(-1).at, span = x1 - x0;
   const tstep = [5, 10, 15, 30, 60, 120, 240].map((m) => m * 60e3).find((ms) => span / ms <= 5) ?? 480 * 60e3, ticks = [];
   for (let t = Math.ceil(x0 / tstep) * tstep; t < x1; t += tstep) ticks.push([t, clock(t)]);
-  const roles = [...new Set(st.map((x) => String(x.role).replace(/-v\d+$/, "")))].sort((a, b) => Object.keys(ROLE_C).indexOf(a) - Object.keys(ROLE_C).indexOf(b));
-  const legend = roles.map((r) => [r || "other", roleC(r)]);
+  const roles = [...new Set(st.map((x) => roleOf(x.role)))].sort((a, b) => Object.keys(ROLE_C).indexOf(a) - Object.keys(ROLE_C).indexOf(b));
+  const legend = roles.map((r) => [ROLE_N[r] ?? "Other", ROLE_C[r] ?? "--muted"]);
   const pts = (k, fmt) => st.map((x) => ({ x: x.at, v: k === "ctx" && !(x.ctx > 0) ? null : x[k], g: x.s, c: roleC(x.role), tip: `${clock(x.at)} ${x.role || "session"}: ${x[k] == null ? "" : fmt(x[k])}${k !== "ctx" ? `, context ${kt(x.ctx)}` : ""}` }));
   const o = { x0, x1, ticks };
   const rs = d.runStats ?? {};
@@ -1492,28 +1524,29 @@ function runModelCharts(d) {
 }
 function promptsHtml(p) {
   if (!p) return "";
-  const n = p.prompts?.length ?? 0;
-  return `<section><h2>Prompts${n ? ` (${n})` : ""}</h2><div class="card prompts">
+  return `<section><div class="card prompts">
     ${(p.prompts ?? []).map((m, i) => `<details data-key="pr-${esc(p.id)}-${i}"><summary><b>${i === 0 ? "First prompt" : `Prompt ${i + 1}`}</b> <span class="small muted pmeta">${clock(m.at)} · ${kt(m.chars)} chars</span> <span class="small muted clamp1">${esc(m.text.slice(0, 90).replace(/\s+/g, " "))}</span></summary><pre>${esc(m.text)}</pre></details>`).join("") || '<p class="empty">No prompts found.</p>'}
     ${p.system ? `<details data-key="sys-${esc(p.id)}"><summary><b>Agent instructions</b> <span class="small muted pmeta">${kt(p.system.length)} chars</span> <span class="small muted clamp1">${esc(p.agent)}, sent before every prompt</span></summary><pre>${esc(p.system)}</pre></details>` : ""}
   </div></section>`;
 }
 const sessionNumbers = (st) => `<div class="card"><div class="kv" style="margin-top:0"><span><b>${st.steps ?? 0}</b> steps</span><span><b>${tps(st.genTps ?? 0)}</b> generation</span><span><b>${pct(st.thinking ?? 0)}</b> of output is thinking</span><span>prompt cache <b>${pct(st.cacheRate ?? 0)}</b></span><span>prompt reading <b>${dur(st.promptMs ?? 0)}</b></span><span>context peak <b>${kt(st.ctxPeak ?? 0)}</b></span><span><b>${kt(st.generated ?? 0)}</b> tokens generated</span></div></div>`;
-// Recent steps and Screenshots as two tabs (operator 2026-12-19); the second is the queue's gallery for this session.
+// Steps first: checking on a running job must not need a scroll past the charts (UX review 2026-12-22, S1; before that
+// Recent steps and Screenshots were the two tabs, operator 2026-12-19). A wide screen shows steps and charts together.
 function sessionTabs(d, feed) {
-  if (!d.dir) return `<section><h2>Recent steps</h2>${feedHtml(feed)}</section>`;
-  const key = `s-${d.id}`, c = shotCache[key], n = c ? c.images.length + (c.more ? "+" : "") : "";
-  const tabs = [["steps", "Recent steps", ""], ["shots", "Screenshots", n === "" ? "" : String(n)]];
-  return `<section><nav class="dtabs" role="tablist">${tabs.map(([k, l, c]) => `<button role="tab" data-stab="${k}" class="${stab === k ? "on" : ""}" aria-selected="${stab === k}">${esc(l)}${c ? `<i>${esc(c)}</i>` : ""}</button>`).join("")}</nav>
-    <div class="spane" data-spane="steps" ${stab === "steps" ? "" : "hidden"}>${feedHtml(feed)}</div>
-    ${shotsSection(key, d.dir, d.created, !!d.busy, null, { shown: stab === "shots" })}</section>`;
+  const key = `s-${d.id}`, c = shotCache[key], np = d.prompts?.prompts?.length ?? 0;
+  const charts = (d.chart ?? []).length > 1 || d.stats?.steps ? `${sessionNumbers(d.stats ?? {})}<div style="margin-top:10px">${sessionCharts(d)}${sessionSpeedCharts(d)}</div>` : "";
+  const tabs = [["steps", "Steps", ""], ...(d.dir ? [["shots", "Screenshots", c ? c.images.length + (c.more ? "+" : "") : ""]] : []), ...(charts ? [["charts", "Charts", ""]] : []), ["prompts", "Prompts", np || ""]];
+  const on = tabs.some(([k]) => k === stab) ? stab : "steps", pane = (k, body) => `<div class="spane" role="tabpanel" data-spane="${k}" ${on === k ? "" : "hidden"}>${body}</div>`;
+  return `<section class="stabs"><nav class="dtabs" role="tablist">${tabs.map(([k, l, n]) => `<button role="tab" data-stab="${k}" class="${on === k ? "on" : ""}" aria-selected="${on === k}">${esc(l)}${n !== "" ? `<i>${esc(String(n))}</i>` : ""}</button>`).join("")}</nav>
+    <div class="${charts && (on === "steps" || on === "charts") ? "stwo" : ""}">${pane("steps", feedHtml(feed))}${charts ? pane("charts", charts) : ""}</div>
+    ${d.dir ? shotsSection(key, d.dir, d.created, !!d.busy, null, { shown: on === "shots" }) : ""}${pane("prompts", promptsHtml(d.prompts) || '<p class="empty">No prompts found.</p>')}</section>`;
 }
 function sessionDetailHtml(d) {
   const st = d.stats ?? {};
   const feed = { now: d.now, feed: [{ session: d.id, bare: true, live: d.busy ? d.live : null, steps: d.steps ?? [] }] };
   const run = d.harness ? runOfSession({ dir: d.dir, created: d.created }, runs) : null;
   const job = jobStep(d);
-  const proj = run?.label ?? String(d.dir || "").split(/[\\/]/).filter(Boolean).pop() ?? "project";
+  const rp = repoOf(d.dir || ""), proj = run?.label || pname(repoTree().find((x) => x.key === rp.key) ?? rp) || "project";
   const crumb = `<div class="crumb"><span class="crumbl" data-sel="dir:${esc(d.dir)}" role="button" tabindex="0">${esc(proj)}</span>${run ? `<span>\u203a</span><span class="crumbl" data-sel="${esc(key(run))}" data-open-tab="sessions" role="button" tabindex="0">Harness run \u00b7 ${esc(fmtDate(run.created))}</span>` : ""}${job?.t ? `<span>\u203a</span><span class="crumbl" data-qtask="${esc(job.t.id)}" role="button" tabindex="0" title="Open this job in the queue">${esc(shortTitle(taskText(job.t), 44))}</span>` : ""}<span>\u203a</span>${esc(job ? `Step ${job.n}` : cleanTitle(d.title || "session"))}</div>`;
   return `${crumb}<div class="dhead"><h2 class="clamp1" title="${esc(d.title || "")}">${esc(job ? `Step ${job.n}${job.total ? ` of ${job.total}` : ""} · ${job.role}` : cleanTitle(d.title))}</h2>${d.busy ? `<span class="chip s-active">working</span>` : `<span class="chip">idle</span>`}<span class="grow"></span>${openBtn(d.id)}</div>
     <div class="small muted" style="margin:4px 0 10px">${esc(d.dir)} · ${esc(d.agent || "?")} agent${(d.models ?? []).length ? ` · ${(d.models).map((m) => esc(m.name || m.id)).join(", ")}` : ""}${d.cloud?.cost > 0 ? ` · cloud <b>${usd(d.cloud.cost)}</b>${d.cloud.byModel?.length > 1 ? "" : `: ${esc(cloudTip(d.cloud))}`}` : ""} · ${d.busy ? `running for ${dur(d.now - d.created)}` : `took ${dur(d.updated - d.created)}, last active ${fmtWhen(d.updated)}`}</div>
@@ -1526,9 +1559,6 @@ function sessionDetailHtml(d) {
       ${statCell("Prompt cache", pct(st.cacheRate ?? 0), `${kt(st.cachedTok ?? 0)} of ${kt((st.cachedTok ?? 0) + (st.freshTok ?? 0))} reused`)}
       ${d.cloud?.cost > 0 ? statCell("Cloud", usd(d.cloud.cost), "tokens times price") : ""}
     </div>
-    ${sessionNumbers(st)}
-    <div style="margin-top:10px">${sessionCharts(d)}${sessionSpeedCharts(d)}</div>
-    ${promptsHtml(d.prompts)}
     ${sessionTabs(d, feed)}`;
 }
 
@@ -2223,13 +2253,14 @@ function segMeter(k, used, total, parts, otherDesc, head) {
   const tip = (p) => `${p.name}: ${gb(p.b)} (${share(p.b)} of ${gb(total)})${p.desc ? ", " + p.desc : ""}`;
   return `<div class="mrow"><div class="row nowrap"><span class="grow">${esc(k)}</span><span class="mono">${head ?? `${gb(used)} <span class="muted">of</span> ${gb(total)}`}</span></div>
     <div class="segbar" role="img" aria-label="${esc(`${k}: ${all.map(tip).join("; ")}; free ${gb(free)}`)}">${all.map((p) => `<i style="flex:${p.b};background:${p.color}" title="${esc(tip(p))}"></i>`).join("")}${free > 0 ? `<i class="free" style="flex:${free}" title="${esc(`Free: ${gb(free)}`)}"></i>` : ""}</div>
-    <div class="seglegend small">${all.map((p) => `<span title="${esc(tip(p))}"><i style="background:${p.color}"></i>${esc(p.name)} <b class="mono">${gb(p.b)}</b></span>`).join("")}</div></div>`;
+    <div class="seglegend small" ${all.length === 1 && all[0].name === "Other" ? "hidden" : ""}>${all.map((p) => `<span title="${esc(tip(p))}"><i style="background:${p.color}"></i>${esc(p.name)} <b class="mono">${gb(p.b)}</b></span>`).join("")}</div></div>`;
 }
 function strataMemBars(m, sys, vramTotal) {
   const G = 1024 ** 3;
   const gpu = segMeter("GPU memory", sys.vram ?? 0, vramTotal, [
     { name: "Expert cache", b: (m.gpuGiB ?? 0) * G, color: MEMC.experts, desc: `${m.slots ?? "?"} expert slots` },
     { name: "Weights", b: (m.gpuWeightsGiB ?? 0) * G, color: MEMC.weights, desc: "attention and dense layers, output head, MTP draft head" },
+    { name: "Context", b: (m.kvGpuGiB ?? 0) * G, color: MEMC.kv, desc: "the conversation the model holds (K/V cache)" },
   ], "the K/V window, work buffers, the desktop and other apps");
   const ram = segMeter("System RAM", sys.ramUsed ?? 0, sys.ramTotal ?? 0, [
     { name: "Experts", b: (m.ramGiB ?? 0) * G, color: MEMC.experts, desc: m.ramMapped ? "page-locked, mapped for the GPU" : "locked in RAM" },
@@ -2245,7 +2276,7 @@ function strataMemBars(m, sys, vramTotal) {
 }
 function strataLine(m) {
   // Ordinal tiers, fastest first, one hue light -> dark on the dark card (validated: monotone, gaps >= 0.06, 2.23:1).
-  const T = [["GPU cache", m.gpuGiB, "#A99BFF"], ["RAM", m.ramGiB, "#7058FF"], ["SSD", m.ssdGiB, "#4B3AB8"]].filter((t) => t[1] > 0);
+  const T = [["GPU cache", m.gpuGiB, "#A99BFF"], ["RAM", (m.ramGiB ?? 0) + (m.ramPageableGiB ?? 0), "#7058FF"], ["SSD", m.ssdGiB, "#4B3AB8"]].filter((t) => t[1] > 0);
   const total = T.reduce((a, t) => a + t[1], 0);
   if (!total) return "";
   const g = (v) => `${v.toFixed(1)} GiB`, share = (v) => `${Math.round((v / total) * 100)}%`;
@@ -2330,9 +2361,9 @@ function statsHtml(st, hist) {
   const head = sw ? `${ic(ICON.play, 24)}<h1 class="title">${esc(sw.title)}</h1>` : down.length ? `${ic(ICON.warn, 24).replace('class="ic"', 'class="ic warn"')}<h1 class="title">${down.length === 1 ? `${esc(down[0].name)} is down` : `${down.length} services are down`}</h1>`
     : `${ic(ICON.ok, 24).replace('class="ic"', 'class="ic ok"')}<h1 class="title">The stack is healthy</h1>`;
   const sub = sw ? "The model and OpenCode restart, about a minute."   // the Model card has the time and the bar (operator 2026-12-22)
-    : [model.detail, model.since ? `up ${dur(st.now - model.since)}` : "", `busy ${pct(sv.busy ?? 0)} of the last ${label}${hr.generated ? `, ${pct(hr.thinking ?? 0)} of the output was thinking` : ""}`].filter(Boolean).join(" · ");
+    : [model.detail, model.since ? `up ${dur(st.now - model.since)}` : ""].filter(Boolean).join(" · "), busy = sw ? "" : `busy ${pct(sv.busy ?? 0)} of the last ${label}${hr.generated ? ` · ${pct(hr.thinking ?? 0)} thinking` : ""}`;
   // The Model card first (operator 2026-12-19: "move the models on top of the stats").
-  let h = `<div class="shead"><div class="grow"><div class="row nowrap">${head}</div><div class="muted" style="margin-top:6px">${esc(sub)}</div></div><div class="seg">${R.map(([v, l]) => `<button data-range="${v}" class="${range === v ? "on" : ""}">${l}</button>`).join("")}</div></div>`;
+  let h = `<div class="shead sthead"><div class="grow"><div class="row nowrap">${head}</div><div class="muted ssub"><span>${esc(sub)}</span>${sub && busy ? '<span class="nophone"> · </span>' : ""}<span>${esc(busy)}</span></div></div><div class="seg">${R.map(([v, l]) => `<button data-range="${v}" class="${range === v ? "on" : ""}">${l}</button>`).join("")}</div></div>`;
   // Desktop: the Model card and the tiles share one row, 1/3 and 2/3 (operator 2026-12-19); stacked on narrow screens.
   const mc = modelCardHtml(nowd);   // after the header and its lines, before the tiles (operator 2026-12-19)
   h += mc ? `<div class="toprow">${mc}` : "";
@@ -2347,13 +2378,13 @@ function statsHtml(st, hist) {
     ${meter("CPU", sys.cpu != null ? `${Math.round(sys.cpu)}%` : "-", "100%", (sys.cpu ?? 0) / 100, false)}
     </div><div class="note" style="margin:10px 0 0;padding:0;border:0;background:none">${st.strata ? "" : `llama-server: ${gb(sys.llamaMem)} private, CPU ${sys.llamaCpu != null ? Math.round(sys.llamaCpu) + "%" : "-"}. `}Windows' GPU counter is wrong for this card, so GPU load is not shown.</div></div>`;
   const cl = st.cloud ?? (st.cloudEst?.length ? {} : null);
-  const cloud = cl ? `<div class="card chart"><div class="ct"><b>Cloud spend</b><span class="small muted">OpenRouter, billed</span></div>
-    <table class="small" style="width:100%;margin:6px 0 10px;border-collapse:collapse"><tr class="muted"><td></td><td style="text-align:right">Today</td><td style="text-align:right">7 days</td><td style="text-align:right">Month</td></tr>
+  const cloud = cl ? `<div class="card chart glance"><div class="ct"><b>Cloud spend</b><span class="small muted">OpenRouter, billed</span></div>
+    <table class="small spend"><tr class="muted"><td></td><td style="text-align:right">Today</td><td style="text-align:right">7 days</td><td style="text-align:right">Month</td></tr>
     <tr><td>OpenRouter <span class="muted">billed</span></td><td class="mono" style="text-align:right">${usd(cl.today)}</td><td class="mono" style="text-align:right">${usd(cl.week)}</td><td class="mono" style="text-align:right">${usd(cl.month)}</td></tr>
     ${(st.cloudEst ?? []).map((e) => `<tr><td>${esc(PROV[e.provider] ?? e.provider)} <span class="muted">${e.provider === "openrouter" ? "from sessions" : "estimated from sessions"}</span></td><td class="mono" style="text-align:right">${usd(e.today)}</td><td class="mono" style="text-align:right">${usd(e.week)}</td><td class="muted" style="text-align:right">-</td></tr>`).join("")}</table>
     ${cl.limit != null ? meter(`Budget${cl.resetsAt ? `, resets ${new Date(cl.resetsAt).toLocaleDateString([], { day: "numeric", month: "short" })}` : ""}`, usd((cl.limit ?? 0) - (cl.remaining ?? 0)), usd(cl.limit), cl.limit ? ((cl.limit - (cl.remaining ?? 0)) / cl.limit) : 0, cl.remaining != null && cl.remaining < 0.2 * cl.limit) : ""}
     ${cl.ok === false ? `<div class="small warnt row nowrap" style="gap:6px;margin-top:6px">${ic(ICON.warn, 14)} OpenRouter not answering (${esc(cl.error || "?")}); showing the last figures</div>` : ""}</div>` : "";
-  const services = `<div class="card chart"><div class="ct"><b>Services</b></div>${st.services.map((x) => `<div class="svc"><span class="dot ${x.up ? "ok" : "bad"}"></span><span class="grow">${esc(x.name)}</span><span class="small muted clamp1" style="max-width:60%;text-align:right">${x.up ? esc([x.detail, x.since ? `up ${dur(st.now - x.since)}` : ""].filter(Boolean).join(" · ")) : '<span class="badtext">down</span>'}</span></div>`).join("")}</div>`;
+  const services = `<div class="card chart glance"><div class="ct"><b>Services</b></div>${st.services.map((x) => `<div class="svc"><span class="dot ${x.up ? "ok" : "bad"}" role="img" aria-label="${x.up ? "up" : "down"}" title="${x.up ? "up" : "down"}"></span><span class="grow">${esc(x.name)}</span><span class="small muted clamp1" style="max-width:60%;text-align:right">${x.up ? esc([x.detail, x.since ? `up ${dur(st.now - x.since)}` : ""].filter(Boolean).join(" · ")) : '<span class="badtext">down</span>'}</span></div>`).join("")}</div>`;
   if (hist?.points?.length) {
     h += machine + `<div class="charts">`;
     const nothing = (what) => `Nothing ${what} in the last ${label}.`;
@@ -2365,7 +2396,7 @@ function statsHtml(st, hist) {
     h += lineChart("tpm", "Tokens generated per minute", hist, [{ key: "tpm", name: "tokens/min", color: "--brand-ink" }], { fmt: (v) => kt(Math.round(v)), tick: (v) => kt(v), int: true, empty: nothing("generated") });
     h += lineChart("vram", "GPU memory used", hist, [{ key: "vram", name: "VRAM", color: "--brand-ink" }], { ref: { v: hist.vramTotal, label: `card ${gb(hist.vramTotal)}` }, fmt: gb, tick: (v) => `${Math.round(v / 1024 ** 3)} G`, unit: 1024 ** 3 });
     h += lineChart("ram", "System RAM used", hist, [{ key: "ram", name: "RAM", color: "--brand-ink" }], { ref: hist.ramTotal ? { v: hist.ramTotal, label: `installed ${gb(hist.ramTotal)}` } : undefined, fmt: gb, tick: (v) => `${Math.round(v / 1024 ** 3)} G`, unit: 1024 ** 3 });
-    h += lineChart("cpu", "CPU", hist, [{ key: "cpu", name: "whole PC", color: "--brand-ink" }, { key: "llamaCpu", name: "llama-server", color: "--ph2" }], { max: 100, fmt: (v) => `${Math.round(v)}%`, tick: (v) => `${v}%` });
+    h += lineChart("cpu", "CPU", hist, [{ key: "cpu", name: "whole PC", color: "--brand-ink" }, ...(hist.points.some((x) => x.llamaCpu != null) ? [{ key: "llamaCpu", name: "model server", color: "--ph2" }] : [])], { max: 100, fmt: (v) => `${Math.round(v)}%`, tick: (v) => `${v}%` });
     h += `</div>`;
   } else h += `${machine}<div class="charts">${services}${cloud}</div><p class="empty">Collecting history...</p>`;
   h += `<div class="small muted" style="margin:14px 2px 0">Speeds come from the model server's own timing log; the step running now counts as busy until it ends. History is kept for 6 hours.</div>`;
@@ -2592,7 +2623,7 @@ function shotsSection(key, dir, since, live, groups, pane = null) {
     if (c.more) inner += `<div class="small muted" style="margin-top:6px">${c.more} older not shown.</div>`;
   }
   const attrs = `data-shots="${esc(key)}" data-sdir="${esc(dir)}" data-since="${since}" data-live="${live ? 1 : 0}"`;
-  if (pane) return `<div class="spane" data-spane="shots" ${attrs} ${pane.shown ? "" : "hidden"}>${inner}</div>`;
+  if (pane) return `<div class="spane" role="tabpanel" data-spane="shots" ${attrs} ${pane.shown ? "" : "hidden"}>${inner}</div>`;
   return `<details data-key="shots-${esc(key)}" ${attrs}><summary class="link">Screenshots${n !== "" ? ` · ${n}` : ""}</summary>${inner}</details>`;
 }
 async function loadShots(d) {
@@ -2794,7 +2825,7 @@ function chainMessages(t, edit) {
   const items = list.map((m, i) => `<li><div class="row nowrap"><span class="small muted grow">${esc(fmtWhen(Date.parse(m.at)))}</span>${i < seen ? pill("s-done", "delivered") : pill("s-warn", "waits for a step")}</div><div class="small">${esc(m.text)}</div></li>`).join("");
   const open = edit && !["done", "cancelled"].includes(t.state) && !t.editable;
   const box = open ? `<details class="cmsgbox" data-key="msg-${esc(t.id)}" data-msgbox="${esc(t.id)}"><summary class="link">Message the agents</summary>
-    <textarea class="anote" data-cmsg="${esc(t.id)}" rows="2" maxlength="2000" placeholder="For example: 5 clean runs are enough, not 10.">${esc(msgDraft[t.id] ?? "")}</textarea>
+    <textarea class="anote" data-cmsg="${esc(t.id)}" aria-label="Message to the agents" rows="2" maxlength="2000" placeholder="For example: 5 clean runs are enough, not 10.">${esc(msgDraft[t.id] ?? "")}</textarea>
     <div class="small muted" style="margin-top:4px">The working step gets it when its current turn ends, and every later step gets it too. Where it differs from the plan, your message wins.</div>
     <div class="row end" style="margin-top:8px"><button class="btnp" data-csend="${esc(t.id)}">Send</button></div></details>` : "";
   return (items ? `<div class="isec" style="margin-top:10px">Your messages · ${list.length}</div><ol class="cmsgs">${items}</ol>` : "") + box;
@@ -3027,6 +3058,7 @@ function nowHtml() {
     h += `<div class="isec"><span class="grow">Up next · ${up.length}</span>${addBtn}</div>`;
     h += up.map((t) => `<div class="card qnow" data-qtask="${esc(t.id)}" role="button" tabindex="0"><div class="grow"><b class="clamp2">${esc(taskText(t))}</b><div class="small muted">${esc(dname(t.dir))} · ${qSub(t)}</div></div></div>`).join("") || `<p class="empty">Nothing queued.</p>`;
   }
+  h += `</div><div>`;
   const last = latestJobs();
   if (last.length) h += `<div class="isec"><span class="grow">Latest</span><a class="linkbtn" href="#queue">All finished ›</a></div><div class="card joblist">${last.map((t) => jobRow(t, `data-qtask="${esc(t.id)}"`)).join("")}</div>`;
   h += `<div class="isec">Projects</div>`;
@@ -3036,7 +3068,7 @@ function nowHtml() {
     const last = r.runs[0], sub = [last ? (last.finished ? `run ${last.outcome === "done" ? "done" : "failed"}` : last.stopped ? "run stopped" : "run going") : "", r.working ? `${r.working} session${r.working === 1 ? "" : "s"} working` : `${r.sessions} session${r.sessions === 1 ? "" : "s"}`, quiet ? "quiet" : ""].filter(Boolean).join(" · ");
     h += `<div class="card prow ${quiet ? "quiet" : ""}" data-goto-repo="${esc(r.key)}" role="button" tabindex="0"><div class="grow"><b>${esc(pname(r))}</b><div class="small muted">${esc(sub)}</div></div>${r.working || r.live ? pill("s-active", "working") : ""}<span class="chev">›</span></div>`;
   }
-  return `<div class="nowpage">${h}</div>`;
+  return `<div class="nowpage"><div>${h}</div></div>`;
 }
 
 // ---------------- Add task dialog ----------------
@@ -3137,7 +3169,10 @@ async function openAddTask(dir, mode) {
   if (!nowd?.queue?.canEdit) return;
   await loadFolders(false);
   await loadChainBits();
-  const pre = mode === "pick" ? "" : dir || (selected?.startsWith("dir:") ? repoOf(selected.slice(4)).path : selected?.includes("|") ? repoOf(runs.find((r) => key(r) === selected)?.dir ?? "").path : "");
+  // From the Queue or Now: the project of the last job added, else the running one (UX review 2026-12-22, A4).
+  const known = (p) => p && [...(folders ?? []), ...repoTree().map((x) => x.path)].some((x) => normDir(x) === normDir(p)) ? p : "";
+  let lastDir = ""; try { lastDir = localStorage["plodder.lastDir"] ?? ""; } catch { /* no storage */ }
+  const pre = mode === "pick" ? "" : dir || known(lastDir) || known(qTasks().find((t) => t.state === "running")?.dir) || (selected?.startsWith("dir:") ? repoOf(selected.slice(4)).path : selected?.includes("|") ? repoOf(runs.find((r) => key(r) === selected)?.dir ?? "").path : "");
   fillDirs(pre);
   $("#at-dirrow").hidden = mode === "fixed";
   $("#at-tpl").innerHTML = TEMPLATES.map(([k, name]) => `<option value="${k}" ${k === "change" ? "selected" : ""}>${esc(name)}</option>`).join("");
@@ -3147,7 +3182,7 @@ async function openAddTask(dir, mode) {
     .map(([k, l, d]) => `<button type="button" role="menuitem" data-sadd="${esc(k)}"><b>${esc(l)}</b><span>${esc(d ?? "")}</span></button>`).join("");
   $("#at-menu").hidden = true;
   atOutputs = { dir: null, list: [] }; atFromPicked = null;
-  atEditId = null; $("#at-dir").disabled = false; $("#at-submit").textContent = "Add to queue";
+  atEditId = null; atTouched = false; $("#at-dir").disabled = false; $("#at-submit").textContent = "Add to queue";
   $("#at-text").value = "";
   atImages = []; atNames = []; atThumbs();
   const missing = !agentsReg ? "the list of agents" : !chainRules ? "the step rules" : "";
@@ -3192,7 +3227,7 @@ const tplSteps = (t) => rules().withAutoCoders(t[2].map((s) => onMade({ ...s }))
 const EFFORT_LEVELS = [["", "Model default"], ["low", "Low"], ["high", "High"], ["xhigh", "Extra high"]];
 const takesEffort = (s) => rules().takesEffort ? rules().takesEffort(s) : (["planner", "coder", "task-coder", "judge"].includes(s.agent) && s.model === "local") || s.agent === "visual-review";
 const effortOf = (s) => s.effort ?? "";
-let atTplPrev = "change";
+let atTplPrev = "change", atTouched = false;   // atTouched: the text box was left once, so "nothing to work from" may show
 function atTemplate() {
   atTplPrev = $("#at-tpl").value;
   atSteps = tplSteps(atTpl());
@@ -3210,7 +3245,7 @@ function atChip(s, i) {
   const effort = takesEffort(s)
     ? `<select data-seffort="${i}" aria-label="Effort for step ${i + 1}, ${esc(name)}${s.agent === "visual-review" ? "'s Coder" : ""}" title="How hard the local model thinks">${EFFORT_LEVELS.map(([v, l]) => `<option value="${v}" ${v === effortOf(s) ? "selected" : ""}>${l}</option>`).join("")}</select>`
     : "";
-  return `<div class="stepchip${isCloud(s) ? " cloud" : ""}${s.agent === "approval" ? " appr" : ""}" draggable="true" data-si="${i}" title="Drag to move"><b>${esc(name)}</b>${model}${rounds}${effort}<button type="button" data-sdel="${i}" aria-label="Remove step ${i + 1}, ${esc(name)}" title="Remove">&times;</button></div>`;
+  return `<div class="stepchip${isCloud(s) ? " cloud" : ""}${s.agent === "approval" ? " appr" : ""}" draggable="true" data-si="${i}" title="Drag to move"><b>${esc(name)}</b><span class="sctl">${model}${rounds}${effort}</span><button type="button" class="smove" data-smove="${i}" data-by="-1" aria-label="Move step ${i + 1}, ${esc(name)}, up" ${i ? "" : "disabled"}>&#9650;</button><button type="button" class="smove" data-smove="${i}" data-by="1" aria-label="Move step ${i + 1}, ${esc(name)}, down" ${i < atSteps.length - 1 ? "" : "disabled"}>&#9660;</button><button type="button" data-sdel="${i}" aria-label="Remove step ${i + 1}, ${esc(name)}" title="Remove">&times;</button></div>`;
 }
 function atRender() {
   $("#at-chain").innerHTML = atSteps.map(atChip).join(`<span class="sarrow" aria-hidden="true">&rsaquo;</span>`)
@@ -3250,6 +3285,7 @@ function addTaskInfo() {
   $("#at-cloud").hidden = !cloud.length;
   $("#at-cloud").textContent = cloud.length ? `Paid cloud steps: ${cloud.map((s) => `${stepName(s)} (${modelName(s.model)})${(s.rounds ?? 1) > 1 ? ` x${s.rounds}` : ""}`).join(", ")}.${cloud.some((s) => (s.rounds ?? 1) > 1) ? " Visual Review rounds stop early once a review finds nothing." : ""}` : "";
   const warns = atSteps.length ? rules().chainWarnings(atSteps, { hasInput: !!f.from.value, hasText: f.text.value.trim().length > 0 }) : [];
+  if (!atTouched && !atEditId) { const i = warns.indexOf("The first step has no request text and no input"); if (i >= 0) warns.splice(i, 1); }
   if (!atSteps.length) warns.push("No steps yet: add at least one.");
   $("#at-warn").innerHTML = warns.map((w) => `<li>${esc(WARN_TEXT[w] ?? w)}</li>`).join("");
   $("#at-title").textContent = atEditId ? `Edit queued job in ${pnames?.[dirName(dir)] || dirName(dir)}` : dir ? `Add a task to ${pnames?.[dirName(dir)] || dirName(dir)}` : "Add a task";
@@ -3266,11 +3302,14 @@ function addTaskInfo() {
   if (!$("#at-modelrow").hidden && mid && mid !== (q?.loaded ?? "default")) txt += ` The queue loads ${(q?.models ?? []).find((m) => m.id === mid)?.label ?? mid} first (about a minute), and the live coder again when the queue is empty.`;
   $("#at-info").innerHTML = `${ic(ICON.info, 14)}<span>${esc(txt)}</span>`;
 }
+// Noted only: drawing the warning here would move the button being pressed. It shows with the next change.
+$("#at-text").addEventListener("blur", () => { atTouched = true; });
 async function submitAddTask(e) {
   e.preventDefault();
   const f = $("#atform");
   const err = (m) => { $("#at-err").textContent = m; $("#at-err").hidden = false; $("#at-submit").disabled = false; };
   const body = { dir: f.dir.value, text: f.text.value, kind: "chain", steps: atSteps, continuesFrom: f.from.value || undefined, priority: f.priority.value, model: $("#at-modelrow").hidden ? "default" : f.model.value || "default", images: atImages, imageNames: atNames };
+  atTouched = true; addTaskInfo();
   if (!body.dir) return err("Choose a project.");
   if (!atSteps.length) return err("Add at least one step.");
   $("#at-submit").disabled = true;
@@ -3278,6 +3317,7 @@ async function submitAddTask(e) {
     const r = await fetch(atEditId ? "/api/queue/edit" : "/api/queue/add", { method: "POST", headers: { "content-type": "application/json", "x-harness": "1" }, body: JSON.stringify(atEditId ? { id: atEditId, task: body } : body) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) return err(j.error ?? `Failed (${r.status})`);
+    try { localStorage["plodder.lastDir"] = body.dir; } catch { /* no storage */ }
     $("#addtask").close();
     highlightTask = j.task?.id ?? null;
     refresh();
@@ -3291,6 +3331,8 @@ async function submitAddTask(e) {
   row.addEventListener("click", (e) => {
     const del = e.target.closest("[data-sdel]");
     if (del) { atSteps.splice(Number(del.dataset.sdel), 1); atRender(); return; }
+    const mv = e.target.closest("[data-smove]");   // the phone's way to reorder: a finger cannot drag here
+    if (mv) { const i = Number(mv.dataset.smove), j = i + Number(mv.dataset.by); if (atSteps[j]) { [atSteps[i], atSteps[j]] = [atSteps[j], atSteps[i]]; atRender(); row.querySelector(`[data-smove="${j}"][data-by="${mv.dataset.by}"]`)?.focus(); } return; }
     if (e.target.closest("#at-plus")) { $("#at-menu").hidden = !$("#at-menu").hidden; atRender(); if (!$("#at-menu").hidden) $("#at-menu button")?.focus(); }
   });
   row.addEventListener("change", (e) => {
@@ -3406,7 +3448,7 @@ function setConn(kind) {
 let hovering = false;
 async function refresh() {
   syncHash();
-  document.querySelectorAll("[data-view]").forEach((a) => a.classList.toggle("on", a.dataset.view === view));
+  document.querySelectorAll("[data-view]").forEach((a) => { const on = a.dataset.view === view; a.classList.toggle("on", on); if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
   document.body.dataset.view = view;
   // A tab switch or a tap during the poll's fetches runs right after them, not at the next tick (plan 2026-12-14-dash-click-lag).
   if (inFlight) { again = true; return; }
@@ -3417,6 +3459,7 @@ async function refresh() {
     const nr = await api("/api/now");
     if (nr.ok) { nowd = await nr.json(); topbar(); }
     if (view === "stats") {
+      refreshChains(qTasks().filter((t) => t.state === "running"));   // the bar's "Coder 2/4"; not waited for
       if (hovering) return;                        // do not repaint under a finger on a chart
       const [sr, hr, kr] = await Promise.all([api(`/api/stats?range=${range}`), api(`/api/history?range=${range}`), api("/api/stack").catch(() => null), loadRuns()]);
       if (kr?.ok) stackd = await kr.json();   // the Model card (plan 2026-12-19-stats-empty-states)
@@ -3478,7 +3521,7 @@ async function refresh() {
     ok();
   } catch (e) {
     if (e.conn) {                                  // two misses in a row, so one dropped request does not flash the banner
-      if (++connFails >= 2) setConn(e.conn);
+      if (++connFails >= 2 || !nowd) setConn(e.conn);   // on the very first load there is nothing to show instead
       $("#live").textContent = `no connection since ${clock(lastOk)}`;
     } else { console.error(e); $("#live").textContent = "page error, retrying"; }
   } finally { inFlight = false; if (again) { again = false; refresh(); } }
