@@ -41,6 +41,10 @@ describe("stack.json", () => {
   test("keys starting with _ are comments, anywhere", () => {
     expect(errs({ ...ok, _notes: ["x"], models: [{ ...m, _notes: "y" }, m2], agents: { _c: "z", "harness-worker": { effort: "low", _why: "w" } } })).toEqual([]);
   });
+  test("dropOldThinking is true or false when given", () => {
+    expect(errs({ ...ok, models: [{ ...m, dropOldThinking: true }, m2] })).toEqual([]);
+    expect(errs({ ...ok, models: [{ ...m, dropOldThinking: "yes" }, m2] })).toEqual([`models[0] (${Q6}): dropOldThinking must be true or false`]);
+  });
   test("a misspelt key", () => {
     expect(errs({ ...ok, models: [{ ...m, effrot: "high" }, m2] })).toEqual([`models[0] (${Q6}): unknown key "effrot"`]);
   });

@@ -92,7 +92,7 @@ try {
         Check 'planner-local allows harness_verify_plan' (Allowed 'planner-local' 'harness_verify_plan')
         Check 'planner-deepseek allows harness_verify_plan' (Allowed 'planner-deepseek' 'harness_verify_plan')
         Check 'research-local allows webfetch' (Allowed 'research-local' 'webfetch')
-        Check 'judge-local allows shell' (Allowed 'judge-local' 'shell')
+        Check 'judge-local reads only, as the cloud Judge (no shell)' (-not (Allowed 'judge-local' 'shell'))
         Check 'coder-local allows edit and shell' ((Allowed 'coder-local' 'edit') -and (Allowed 'coder-local' 'shell'))
         Check "default_agent -eq coder-local (got: $($out.default_agent))" ($out.default_agent -eq 'coder-local')
         # The planner, coders and judge run on the plain default model (a chain step may pick an effort), as the old code agent did: no model key, so no effort or thinking.

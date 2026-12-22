@@ -12,7 +12,6 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { projectPlans, renameRetry } from "./chainfs";
 import { changedFiles, pendingJobs, pendingJobInfo, countFindings, plannerMode, reportLines, turnDecision, type Effort, type Finding, type ModelKey, type ShotView, type Step } from "./chainlogic";
 import { OpencodeClient, type Backend, type Session, type Turn } from "./opencode";
-import { judgePrompt } from "./orchestrator";
 import { GUIDES_DIR, declareKind, guidePart, projectKind } from "./guides";
 import { repoMap } from "./repomap";
 import { VIEWS_EXAMPLE, VIEWS_FILE } from "./shots";
@@ -514,7 +513,7 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
       const d = turnDecision({ steps, cap, text: turn.text, changed, idle: s.idle ?? 0, turns: s.turns, endedBare: turn.endedBare });
       s.idle = d.idle;
       s.sent = false;
-      appendFileSync(join(cdir, "turns.jsonl"), JSON.stringify({ at: new Date(deps.now()).toISOString(), step: i + 1, agent: who.tag, session: ses.id, turn: s.turns, steps, input: turn.inputTokens, out: turn.outputTokens, reasoning: turn.reasoningTokens, changed, decision: turn.error && !turn.overflow ? "error" : d.decision, ...(turn.error ? { error: turn.error } : {}), text: turn.text.slice(-400) }) + "\n");
+      appendFileSync(join(cdir, "turns.jsonl"), JSON.stringify({ at: new Date(deps.now()).toISOString(), step: i + 1, agent: who.tag, session: ses.id, turn: s.turns, steps, input: turn.inputTokens, context: turn.contextTokens, ...(turn.compacted ? { compacted: true } : {}), out: turn.outputTokens, reasoning: turn.reasoningTokens, changed, decision: turn.error && !turn.overflow ? "error" : d.decision, ...(turn.error ? { error: turn.error } : {}), text: turn.text.slice(-400) }) + "\n");
       if (turn.error && !turn.overflow && cap !== null && steps >= cap && !s.capAsked && CAP_REFUSED.test(turn.error.message ?? "")) {
         s.capAsked = true;
         s.next = AT_CAP;
@@ -562,7 +561,7 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     }
     const cap = capOf(step.agent, step.model);
     const changes = startTree(i);
-    const first = step.agent === "judge" ? (step.model === "local" ? () => localJudge(i) : () => cloudJudge(i)) : async () => stepInput(i);
+    const first = step.agent === "judge" ? () => judgeInput(i) : async () => stepInput(i);
     let r = await withShots(i, await converse(i, first, cap), first, cap);
     if ("fail" in r) return r;
     const label = labelOf(step.agent);
@@ -646,19 +645,9 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     return own || opFindings || !chain.request.trim() ? p : undefined;
   };
 
-  async function localJudge(i: number): Promise<string> {
-    const input = inputBlocks(i);                            // a missing carried-forward input fails here too
-    // What the step before says it did and touched, as the cloud Judge gets it (plan 2026-12-22-model-setup-review #4).
-    const report = input.length && !reviewsBefore(i).length ? `THE BUILDER'S REPORT (what it says it did and the files it changed; claims to check, not proof):\n\n${blocksText(input)}` : "";
-    const pj = planJsonFor(judgePlan());
-    const requirements = pj ? readJson(pj).requirements : undefined;
-    const request = opFindings ? "(none given: judge the product against what it is plainly for)" : chain.request;
-    return [judgePrompt({ requirements, request }), opFindings ? requestText() : "", newerText(), `PROJECT: ${dir}`, report, earlierFindings(i), noteText(i), imagesText(), guide("Check")].filter(Boolean).join("\n\n");
-  }
-
-  /** The cloud Judge reads code only: judge_pack.ps1 packs the spec, the builder's notes, the test run and the source,
+  /** Every Judge reads code only (the local one too, operator 2026-12-23): judge_pack.ps1 packs the spec, the builder's notes, the test run and the source,
    *  and the pack goes inline (OpencodeClient.prompt sends text only). */
-  async function cloudJudge(i: number): Promise<string> {
+  async function judgeInput(i: number): Promise<string> {
     const n = i + 1;
     const input = inputBlocks(i);
     // The request is the spec, unless the chain opens with this review: then it is the operator's findings, sent as such.

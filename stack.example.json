@@ -9,6 +9,7 @@
     "  launch settings (engine, drafter, effort, memory) and the name it serves under; Plodder never edits them",
     "  (plan 2026-12-20-strata-standard-setup). strataBase: the preset's profile, launch-<NAME as Strata spells it>.",
     "  name: shown everywhere. context, outputLimit: tokens, as OpenCode should see them. vision: images in.",
+    "  dropOldThinking (optional): true leaves the model's thinking from earlier turns out of what it is sent again.",
     "agents: per-agent thinking: effort (low, high, xhigh) and thinking (a cap on thinking tokens). Unlisted agents use the preset's effort.",
     "tools: paths of optional tools when they are not on PATH, e.g. \"cloudflared\": \"C:\\\\Tools\\\\cloudflared.exe\" (Share links on the dashboard)."
   ],
@@ -58,6 +59,9 @@
     },
     "harness-judge": {
       "effort": "xhigh"
+    },
+    "commit-local": {
+      "effort": "low"
     }
   },
   "tools": {}

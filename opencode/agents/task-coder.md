@@ -20,7 +20,7 @@ How to work:
 Fixing a bug (a finding or a reported bug):
 - Find the real cause with evidence (file:line), and fix the cause, not the symptom. A bug that every module's own tests miss usually sits where two modules meet: check that both sides agree on their conventions (signs, units, axes and screen direction, indexes, time steps, number formats).
 - Write a failing test first that reproduces the bug the way the user meets it (through the camera, screen or printed output when the bug is about what is shown), and see it fail for that cause before you fix it.
-- Fix it with the smallest change, then run the whole suite. No refactors, renames or new features while fixing.
+- Fix it with the smallest change, then run only that bug's test again. Run the whole suite once, after the last fix. No refactors, renames or new features while fixing.
 
 Building or checking a product:
 - Before you build or extend a product, if no BUILD GUIDE is in your message, read the Build part of the guide for its kind in {{PLODDER}}\opencode\guides and follow it: game.md for any game, browser games included; web.md for web apps and sites (pages, forms, accounts, server data); api.md for APIs and services; cli.md for command-line tools. Read two only when the product really has both parts (a game with its own accounts server reads game.md and web.md); none if nothing fits.

@@ -8,7 +8,7 @@ export type Effort = "low" | "high" | "xhigh";
  *  the name it serves under (stack/strata.ts reads it); stack.json says which profile starts it and what OpenCode needs. */
 export type StackModel = {
   id: string; name: string; strataBase: string; port: number; context: number; outputLimit: number;
-  vision: boolean; folder?: string;
+  vision: boolean; folder?: string; dropOldThinking?: boolean;
 };
 export type Stack = {
   defaultModel: string; ports: { opencode: number; dashboard: number }; tailscaleServe?: boolean; secretsDir?: string; dataDir?: string; projectsRoot?: string;
@@ -32,6 +32,7 @@ const MODEL: Record<string, Rule> = {
   name: str, strataBase: str, port, context: int, outputLimit: int,
   vision: { need: true, check: (v) => typeof v === "boolean", msg: "must be true or false" },
   folder: { check: (v) => typeof v === "string" && v.trim() !== "", msg: "must be text" },
+  dropOldThinking: { check: (v) => typeof v === "boolean", msg: "must be true or false" },
 };
 const TOP = ["defaultModel", "ports", "tailscaleServe", "secretsDir", "dataDir", "projectsRoot", "models", "agents", "tools"];
 

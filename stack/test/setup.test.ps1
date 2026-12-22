@@ -32,7 +32,7 @@ $by = @{}; foreach ($i in $items) { $by[$i.Id] = $i }
 Check 'git found' $by.git.Found $true
 Check 'python missing' $by.python.Found $false
 Check 'opencode found, other version' $by.opencode.Found $true
-Check 'opencode note' $by.opencode.Note 'version 2.4.3, Plodder is tested on 2.6.6'
+Check 'opencode note' $by.opencode.Note 'version 2.4.3, Plodder is tested on 2.6.7'
 Check 'bun shim missing' $by.bunshim.Found $false
 Check 'strata missing' $by.strata.Found $false
 Check 'strata says where' ($by.strata.Note -like '*github.com/Niko1221/Strata/releases*') $true
@@ -63,7 +63,7 @@ $hash = (Get-FileHash $script:testZip -Algorithm SHA256).Hash.ToLower()
 $script:digest = "sha256:$hash"
 function Get-SetupRelease([string]$Version) { [pscustomobject]@{ assets = @([pscustomobject]@{ name = 'opencode-windows-x64.zip'; digest = $script:digest; browser_download_url = 'https://example.invalid/oc.zip' }) } }
 function Invoke-SetupDownload([string]$Url, [string]$File) { Copy-Item $script:testZip $File }
-Check 'replace: installed' (Install-OpenCode -Replace) 'installed:v2.6.6'
+Check 'replace: installed' (Install-OpenCode -Replace) 'installed:v2.6.7'
 Check 'replace: new exe in place' ((Get-Content (Join-Path $script:LocalBin 'opencode.exe') -Raw).Trim()) 'new exe'
 Remove-Item (Join-Path $script:LocalBin 'opencode.exe')
 $script:digest = 'sha256:' + ('0' * 64)

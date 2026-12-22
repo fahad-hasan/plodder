@@ -122,7 +122,7 @@ $hiddenAgents = [ordered]@{
         permissions = Perms @('shell', 'read', 'edit', 'glob', 'grep', 'list') @('guides')
     }
     # The end-of-build judge. No step cap (operator 2026-12-09, plan 2026-12-09-judge-hands): it plays the product and
-    # reads code, with a shell instead of harness_try. Hidden now: by hand it is judge-local.
+    # reads code, with a shell instead of harness_try. Hidden: a chain's or a hand-started Judge reads code only.
     'harness-judge' = [ordered]@{
         description = 'Harness: uses a built product as its user would and reads its code; reports critical and major bugs (read-only). Runs at the end of each build.'
         mode        = 'all'

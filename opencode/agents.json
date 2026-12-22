@@ -33,7 +33,7 @@
       "prompt": "agents/judge-cloud.md", "steps": 50,
       "tools": ["read", "glob", "grep", "list", "harness_report"],
       "models": {
-        "local": { "prompt": "agents/judge-local.md", "steps": null, "tools": ["read", "glob", "grep", "list", "shell", "harness_report"], "extras": ["judge-temp", "guides", "no-vendor"] },
+        "local": {},
         "opus": {},
         "deepseek": { "id": "openrouter/deepseek-flash-medium" }
       }

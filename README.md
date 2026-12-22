@@ -28,7 +28,7 @@ secrets, speed checks, the settings history) is in `data\`. Git ignores both.
 
 - Windows 10 or 11 with a graphics card Strata supports, and Git to clone Plodder.
 - `setup.ps1` finds or installs the rest, asking first:
-  - Node.js, OpenCode 2.6.6 (to `%USERPROFILE%\.local\bin`, its download checked against GitHub's sha256) and
+  - Node.js, OpenCode 2.6.7 (to `%USERPROFILE%\.local\bin`, its download checked against GitHub's sha256) and
     `bun.cmd` beside it, which runs the Bun built into `opencode.exe`;
   - the screenshot runner (Playwright and Chromium, in `acceptance\`);
   - the Strata desktop app: setup links its download page, since it is not on winget;

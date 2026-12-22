@@ -41,7 +41,9 @@ export function opencodeProvider(s: Stack, served: string, modelId = s.defaultMo
   return {
     npm: "@ai-sdk/openai-compatible", name: "Strata (Local)", options: { baseURL: `http://localhost:${m.port}/v1`, apiKey: "none" },
     models: { [MODEL]: { id: served, name: m.name, limit: { context: m.context, output: m.outputLimit }, attachment: m.vision,
-      modalities: { input: m.vision ? ["text", "image"] : ["text"], output: ["text"] }, variants } },
+      modalities: { input: m.vision ? ["text", "image"] : ["text"], output: ["text"] },
+      // OpenCode always sends earlier thinking back; under this name the model's template never sees it.
+      ...(m.dropOldThinking ? { interleaved: { field: "reasoning_dropped" } } : {}), variants } },
   };
 }
 

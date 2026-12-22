@@ -14,6 +14,7 @@ class FakeBackend implements Backend {
   sessions = new Map<string, { agent: string; title: string; replies: string[] }>();
   calls: { op: "create" | "prompt" | "wait"; session: string; agent?: string; text?: string }[] = [];
   turnSteps: number[] = [];         // assistant messages per turn, by prompt number (default 1), through messages()
+  compactedTurns = new Set<number>();
   bareTurns = new Set<number>();    // prompt numbers (1-based) whose turn ends in reasoning only (Turn.endedBare)
   reports = new Map<number, Finding[]>();   // prompt numbers (1-based) whose turn called harness_report (Turn.report)
   shots = new Map<number, ShotView[]>();    // a Visual Review's own prompt numbers whose turn called harness_take_shots (Turn.shots)
@@ -34,7 +35,7 @@ class FakeBackend implements Backend {
   async wait(s: Session) { this.calls.push({ op: "wait", session: s.id }); }
   async lastTurn(s: Session): Promise<Turn> {
     const text = this.sessions.get(s.id)?.replies.at(-1) ?? "";
-    return { text, inputTokens: 100, outputTokens: 10, reasoningTokens: 0, toolCalls: 1, ...(this.bareTurns.has(this.prompts().length) ? { endedBare: true } : {}),
+    return { text, inputTokens: 100, outputTokens: 10, reasoningTokens: 0, toolCalls: 1, contextTokens: 90, ...(this.compactedTurns.has(this.prompts().length) ? { compacted: true } : {}), ...(this.bareTurns.has(this.prompts().length) ? { endedBare: true } : {}),
       ...(this.reports.has(this.prompts().length) ? { report: this.reports.get(this.prompts().length) } : {}),
       ...(this.shotsFor(s) ? { shots: this.shotsFor(s) } : {}) };
   }
@@ -57,7 +58,10 @@ const approval: Step = { agent: "approval" };
 let root: string;
 let spawns: string[][];
 let onSpawn: (argv: string[]) => number;
-beforeEach(() => { root = mkdtempSync(join(tmpdir(), "chain-")); spawns = []; onSpawn = () => 0; });
+/** The fake judge_pack.ps1: writes its pack where -Out says. Every Judge step runs it, local ones too. */
+const packSpawn = (argv: string[]) => { const m = argv.join(" ").match(/-Out '([^']+)'/); if (m) writeFileSync(m[1], "PACK"); return 0; };
+const packCmd = (n = 0) => spawns.filter((a) => a.join(" ").includes("judge_pack.ps1"))[n]!.join(" ");
+beforeEach(() => { root = mkdtempSync(join(tmpdir(), "chain-")); spawns = []; onSpawn = packSpawn; });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 const deps = (backend: Backend) => ({ backend, spawn: async (argv: string[]) => { spawns.push(argv); return onSpawn(argv); }, now: () => Date.now() });
@@ -140,7 +144,7 @@ describe("runChain", () => {
   test("a local Planner's and Judge's effort reach their sessions; without one the agent's own model is used", async () => {
     const effortModels = () => ({ low: "strata/m#low", high: "strata/m#high", xhigh: "strata/m#xhigh" });
     const b = new FakeBackend(root, () => "NOTES\nnone");
-    onSpawn = (a) => { const o = arg(a, "--out"); if (o) { mkdirSync(o, { recursive: true }); writeFileSync(join(o, "plan.json"), "{}"); writeFileSync(join(o, "plan.md"), "# Plan"); } return 0; };
+    onSpawn = (a) => { const o = a.includes("--out") ? arg(a, "--out") : undefined; if (o) { mkdirSync(o, { recursive: true }); writeFileSync(join(o, "plan.json"), "{}"); writeFileSync(join(o, "plan.md"), "# Plan"); } return packSpawn(a); };
     await runChain(chainFile([{ agent: "planner", model: "local", effort: "high" }, { agent: "judge", model: "local", effort: "low" }]), { ...deps(b), effortModels });
     expect(arg(spawns[0], "--model")).toBe("strata/m#high");
     expect(b.models).toEqual(["strata/m#low"]);
@@ -212,7 +216,6 @@ describe("runChain", () => {
     expect(st.steps[0].error).toMatch(/no findings and no `none`/);
     expect(st.result).toBe("failed");
     expect(st.steps[1].status).toBe("pending");
-    expect(b.prompts()[0].text).toContain(`PROJECT: ${root}`);
   });
 
   test("judge findings run the coder with them", async () => {
@@ -1139,28 +1142,33 @@ describe("runChain", () => {
     put(root, ".harness/runs/run-5/plan.md", "# Rendering plan");
     put(root, ".harness/runs/run-5/plan.json", JSON.stringify({ summary: "s", requirements: [{ id: "R1", priority: "must", text: "Shadows everywhere." }], tasks: [] }));
   };
-  test("a local judge in a chain with no planner judges the chain's own request, not the project's latest plan", async () => {
+  // Operator 2026-12-23: the local Judge is the cloud Judge on another model: the same pack, prompt, tools and cap.
+  test("a local judge reads the same pack as a cloud judge: the chain's own request as the spec, the Coder's report as notes", async () => {
     projectPlan();
-    const f = chainFile([coder, { agent: "judge", model: "local" }, coder], { request: "Make the tests runnable by stage." });
-    const b = new FakeBackend(root, ({ agent }) => (agent.startsWith("judge") ? "NOTES\nnone" : "Built."));
-    const st = await runChain(f, deps(b));
-    expect(st.planOfRecord).toBe(join(root, ".harness/runs/run-5/plan.md"));
-    const j = b.prompts("judge-local")[0].text!;
-    expect(j).toContain("SPEC (the request):\nMake the tests runnable by stage.");
-    expect(j).not.toContain("Shadows everywhere.");
+    const ask = async (model: "local" | "deepseek") => {
+      spawns = [];
+      const f = chainFile([coder, { agent: "judge", model }, coder], { request: "Add a pause key." });
+      rmSync(join(dirname(f), "state.json"), { force: true });
+      const b = new FakeBackend(root, ({ agent }) => (agent.startsWith("judge") ? "NOTES\nnone" : "Pause key added in ui.js."));
+      await runChain(f, deps(b));
+      return { cmd: packCmd(), notes: readFileSync(join(dirname(f), "2-judge.notes.md"), "utf8"), text: b.prompts(`judge-${model}`)[0].text! };
+    };
+    const local = await ask("local");
+    expect(local).toEqual(await ask("deepseek"));
+    expect(local.text).toContain("PACK:\nPACK");
+    expect(local.cmd).toContain("request.md");
+    expect(local.cmd).not.toContain("run-5");
+    expect(local.notes).toContain("Pause key added in ui.js.");
+    expect(local.notes).toContain("Changed files:");
   });
-  // plan 2026-12-22-model-setup-review #4: the chain read the Coder's report for a local Judge and dropped it.
-  test("a local judge gets the Coder's report and changed files as claims to check; a later judge gets the findings instead", async () => {
+  test("a later local judge gets the earlier findings, not the Coder's report", async () => {
     const f = chainFile([coder, { agent: "judge", model: "local" }, { agent: "judge", model: "local" }, coder], { request: "Add a pause key." });
     let n = 0;
     const b = new FakeBackend(root, ({ agent }) => (agent.startsWith("judge") ? (n++ ? "NOTES\nnone" : "NOTES\n- [major] pause does nothing (ui.js:3)") : "Pause key added in ui.js."));
     await runChain(f, deps(b));
-    const [j1, j2] = b.prompts("judge-local").map((p) => p.text!);
-    expect(j1).toContain("THE BUILDER'S REPORT");
-    expect(j1).toContain("Pause key added in ui.js.");
-    expect(j1).toContain("Changed files:");
-    expect(j2).not.toContain("THE BUILDER'S REPORT");
-    expect(j2.split("pause does nothing (ui.js:3)")).toHaveLength(2);   // once, as an earlier finding
+    expect(packCmd(0)).toContain("-Notes");
+    expect(packCmd(1)).not.toContain("-Notes");
+    expect(b.prompts("judge-local")[1].text!.split("pause does nothing (ui.js:3)")).toHaveLength(2);   // once, as an earlier finding
   });
   test("a cloud judge in a chain with no planner packs only the request as the spec", async () => {
     projectPlan();
@@ -1177,7 +1185,7 @@ describe("runChain", () => {
     const f = chainFile([{ agent: "judge", model: "local" }, coder], { request: "The pause menu overlaps the score." });
     const b = new FakeBackend(root, ({ agent }) => (agent.startsWith("judge") ? "NOTES\nnone" : "Fixed."));
     await runChain(f, deps(b));
-    expect(b.prompts("judge-local")[0].text).toContain("- R1 (must): Shadows everywhere.");
+    expect(packCmd()).toContain("run-5");
   });
 
   // plan 2026-12-15-judge-carried-request: a plan this chain did not make can be older than the operator's later
@@ -1227,7 +1235,7 @@ describe("runChain", () => {
     history();
     const { b } = await run([{ agent: "judge", model: "local" }, coder], { request: "The raids feel off." }, judgeReply);
     const j = b.prompts("judge-local")[0].text!;
-    expect(j).toContain("- R1 (must): Shadows everywhere.");          // the borrowed plan is still there
+    expect(packCmd()).toContain("run-5");          // the borrowed plan is still there
     expect(j).toContain("Chain t0:\nRetune the raids: waveSizes [4, 6, 8].");
   });
   test("3. a plain Coder chain pointed at a borrowed plan also gets the newer requests", async () => {
@@ -1289,9 +1297,13 @@ describe("runChain", () => {
     expect(b.prompts("coder-local")[0].text).not.toContain(NEWER);
   });
 
-  test("turns.jsonl records token counts; no temp files left behind", async () => {
-    const f = chainFile([coder]);
-    await runChain(f, deps(new FakeBackend(root, () => "Done.")));
+  test("turns.jsonl records token counts, the peak context and a shortened conversation; no temp files left behind", async () => {
+    const f = chainFile([coder, coder]);
+    const b = new FakeBackend(root, () => "Done.");
+    b.compactedTurns.add(2);
+    await runChain(f, deps(b));
+    const lines = readFileSync(join(dirname(f), "turns.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((l) => l.turn);
+    expect(lines.map((l) => [l.context, l.compacted])).toEqual([[90, undefined], [90, true]]);
     const line = JSON.parse(readFileSync(join(dirname(f), "turns.jsonl"), "utf8").trim().split("\n")[0]);
     expect(line).toMatchObject({ input: 100, out: 10, reasoning: 0 });
     const { readdirSync } = await import("node:fs");
@@ -1359,14 +1371,15 @@ describe("build guide", () => {
     expect(existsSync(join(root, ".harness", "project.json"))).toBe(false);
   });
 
-  // plan 2026-12-16-guides-for-all-agents
-  test("a local Judge's first message carries the Check part, not the Build part", async () => {
+  // Every Judge reads code only (operator 2026-12-23), so no play-test guide.
+  test("a local Judge gets no guide", async () => {
     put(root, ".harness/project.json", JSON.stringify({ kind: "game" }));
     const b = new FakeBackend(root, () => "NOTES\nnone");
     await runChain(chainFile([{ agent: "judge", model: "local" }]), gdeps(b));
     const first = b.prompts()[0].text!;
-    expect(first).toContain("CHECK GUIDE (opencode/guides/game.md, Check part; follow it):\n- Play it.");
-    expect(first).not.toContain("scale by frame time");
+    expect(first).toContain("PACK:");
+    expect(first).not.toContain("CHECK GUIDE");
+    expect(first).not.toContain("BUILD GUIDE");
   });
 
   // Operator 2026-12-16: the Check part (a full play-test) widens an investigation of the reported bugs.

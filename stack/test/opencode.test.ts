@@ -46,6 +46,13 @@ describe("opencodeProvider", () => {
       "low-think6144": { reasoning_effort: "low", thinking_budget_tokens: 6144 },
     });
   });
+  // Strata's template puts old turns' reasoning_content back into the prompt. OpenCode always sends old thinking; under a
+  // field name no template reads, it is left out (checked against OpenCode 2.6.6, 2026-12-23).
+  test("dropOldThinking: old thinking goes out under a name the model ignores; otherwise OpenCode's default", () => {
+    const drop = opencodeProvider({ ...s, models: s.models.map((x) => ({ ...x, dropOldThinking: true })) }, "served-x").models.local;
+    expect(drop.interleaved).toEqual({ field: "reasoning_dropped" });
+    expect("interleaved" in local).toBe(false);
+  });
   test("no local-effort copies", () => expect(Object.keys(p.models).some((k) => /effort|think/.test(k))).toBe(false));
   test("every agent's variant exists", () => {
     for (const id of Object.keys(s.agents)) { const v = parseModelRef(agentModel(s, id)).variant; if (v) expect(local.variants[v]).toBeDefined(); }
