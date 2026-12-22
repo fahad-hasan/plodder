@@ -924,7 +924,7 @@ describe("runChain", () => {
     return { ...deps(b), now: () => t, sleep: async (ms: number) => { t += ms; b.seen.push((JSON.parse(readFileSync(join(dirname(f), "state.json"), "utf8")) as any).steps[0].waitingJobs ?? null); } };
   };
 
-  test("a background job still running 20 minutes after the turn ended gets one turn asking to stop it (plan 2026-12-20-chain-job-wait)", async () => {
+  test("a background job still running 3 minutes after the turn ended gets one turn asking to stop it (plan 2026-12-20-chain-job-wait)", async () => {
     const f = chainFile([coder]);
     const b = new JobBackend(root, ({ text }) => (/still running/.test(text) ? "Stopped the server." : "Done."));
     const st = await runChain(f, clocked(b, f));
@@ -934,8 +934,8 @@ describe("runChain", () => {
     expect(p[1].text).toContain("still running: `node server.mjs`");
     expect(p[1].text).toContain("If one is a result you are waiting for, say so and leave it running.");
     const sleptMs = b.seen.length * 5_000;
-    expect(sleptMs).toBeGreaterThanOrEqual(20 * 60_000);       // not before the limit
-    expect(sleptMs).toBeLessThan(21 * 60_000);                  // and not long after it
+    expect(sleptMs).toBeGreaterThanOrEqual(3 * 60_000);       // not before the limit
+    expect(sleptMs).toBeLessThan(4 * 60_000);                  // and not long after it
     const turns = readFileSync(join(dirname(f), "turns.jsonl"), "utf8");
     expect(turns).toContain('"jobsAsked":["node server.mjs"]');
   });
@@ -1139,6 +1139,19 @@ describe("runChain", () => {
     const j = b.prompts("judge-local")[0].text!;
     expect(j).toContain("SPEC (the request):\nMake the tests runnable by stage.");
     expect(j).not.toContain("Shadows everywhere.");
+  });
+  // plan 2026-12-22-model-setup-review #4: the chain read the Coder's report for a local Judge and dropped it.
+  test("a local judge gets the Coder's report and changed files as claims to check; a later judge gets the findings instead", async () => {
+    const f = chainFile([coder, { agent: "judge", model: "local" }, { agent: "judge", model: "local" }, coder], { request: "Add a pause key." });
+    let n = 0;
+    const b = new FakeBackend(root, ({ agent }) => (agent.startsWith("judge") ? (n++ ? "NOTES\nnone" : "NOTES\n- [major] pause does nothing (ui.js:3)") : "Pause key added in ui.js."));
+    await runChain(f, deps(b));
+    const [j1, j2] = b.prompts("judge-local").map((p) => p.text!);
+    expect(j1).toContain("THE BUILDER'S REPORT");
+    expect(j1).toContain("Pause key added in ui.js.");
+    expect(j1).toContain("Changed files:");
+    expect(j2).not.toContain("THE BUILDER'S REPORT");
+    expect(j2.split("pause does nothing (ui.js:3)")).toHaveLength(2);   // once, as an earlier finding
   });
   test("a cloud judge in a chain with no planner packs only the request as the spec", async () => {
     projectPlan();

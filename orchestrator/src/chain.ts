@@ -79,7 +79,7 @@ const MAX_TURNS = 60;
 const TURN_TIMEOUT_MS = 8 * 3600_000;
 const CARRY_ON = "Use your best judgement and carry on.";
 /** How long an idle session may wait on background jobs it was not yet asked about (plan 2026-12-20-chain-job-wait). */
-export const JOB_IDLE_MS = 20 * 60_000;
+export const JOB_IDLE_MS = 3 * 60_000;    // was 20: a server left running cost all of it (plan 2026-12-22-model-setup-review)
 const STOP_JOBS = (cmds: string[]) => `These background jobs you started are still running: ${cmds.map((c) => `\`${c || "(no command shown)"}\``).join(", ")}. `
   + "Stop the ones you no longer need, such as servers, and do not restart them. If one is a result you are waiting for, say so and leave it running.";
 // At an agent's step cap OpenCode ends the request on an assistant message, which Claude models (and others) refuse
@@ -640,11 +640,13 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
   };
 
   async function localJudge(i: number): Promise<string> {
-    inputBlocks(i);                                          // a missing carried-forward input fails here too
+    const input = inputBlocks(i);                            // a missing carried-forward input fails here too
+    // What the step before says it did and touched, as the cloud Judge gets it (plan 2026-12-22-model-setup-review #4).
+    const report = input.length && !reviewsBefore(i).length ? `THE BUILDER'S REPORT (what it says it did and the files it changed; claims to check, not proof):\n\n${blocksText(input)}` : "";
     const pj = planJsonFor(judgePlan());
     const requirements = pj ? readJson(pj).requirements : undefined;
     const request = opFindings ? "(none given: judge the product against what it is plainly for)" : chain.request;
-    return [judgePrompt({ requirements, request }), opFindings ? requestText() : "", newerText(), `PROJECT: ${dir}`, earlierFindings(i), noteText(i), imagesText(), guide("Check")].filter(Boolean).join("\n\n");
+    return [judgePrompt({ requirements, request }), opFindings ? requestText() : "", newerText(), `PROJECT: ${dir}`, report, earlierFindings(i), noteText(i), imagesText(), guide("Check")].filter(Boolean).join("\n\n");
   }
 
   /** The cloud Judge reads code only: judge_pack.ps1 packs the spec, the builder's notes, the test run and the source,
