@@ -87,7 +87,8 @@ function startEnv() {
     fs.writeFileSync(path.join(env.fixtures, 'ui2.json'), JSON.stringify({ rounds: [[Q('q1', 'Show a reset button?'), Q('q2', 'Confirm before reset?')], [Q('q3', 'Where does it go?')]] }));
 
     browser = await chromium.launch({ executablePath: CHROME });
-    const p = await browser.newPage({ viewport: { width: 1400, height: 1000 } });
+    // The Queue's cards are checked in one column first; from the Projects part on the window is a desktop's.
+    const p = await browser.newPage({ viewport: { width: 950, height: 1000 } });
     const errs = [];
     p.on('pageerror', (e) => errs.push(e.message));
     // The new project checks are refused on purpose (400): the browser logs those, they are not page errors.
@@ -126,8 +127,8 @@ function startEnv() {
       const sel = e.querySelector('select:not([data-seffort])'); const m = sel ? sel.options[sel.selectedIndex].text : (e.querySelector('.smodel')?.textContent ?? '');
       return e.querySelector('b').textContent + (m ? ` (${m})` : '');
     }))).join(' > ');
-    /** Opens a finished job's row in place; a card that is already open stays as it is. */
-    const openJob = async (id) => { const o = p.locator(`#q-${id} [data-qopen]`); if (await o.count()) { await o.first().click({ timeout: 5000 }).catch(() => {}); await p.waitForTimeout(300); } };
+    /** Opens a job: on a desktop its row on the left, else a finished job's row in place (an open card stays as it is). */
+    const openJob = async (id) => { const side = p.locator(`#qr-${id} [data-qtask]`), o = await side.count() ? side : p.locator(`#q-${id} [data-qopen]`); if (await o.count()) { await o.first().click({ timeout: 5000 }).catch(() => {}); await p.waitForTimeout(300); } };
     const rows = async (id) => (await openJob(id), await p.locator(`#q-${id} .cstep`).evaluateAll((els) => els.map((e) => e.querySelector('b').textContent + ':' + e.querySelector('.chip').textContent))).join(' ');
     const queueJson = async () => (await fetch(`${DASH}/api/queue`)).json();
     const taskOf = async (proj) => (await queueJson()).tasks.find((t) => t.dir.endsWith(`/${proj}`));
@@ -361,7 +362,7 @@ function startEnv() {
     await p.locator('#main [data-stab="steps"]').click(); await p.setViewportSize({ width: 1400, height: 1000 }); await p.waitForTimeout(300);
     expect('session page: a wide screen shows steps and charts together', String(await p.locator('#main .spane[data-spane="steps"]').isVisible()) + ' ' + await p.locator('#main .spane[data-spane="charts"]').isVisible(), 'true true');
     expect('session page: back to the steps tab', String(await p.locator('#main .spane[data-spane="steps"]').isVisible()), 'true');
-    await p.goto(p.url().split('#')[0] + '#queue'); await p.waitForTimeout(800);
+    await p.setViewportSize({ width: 950, height: 1000 }); await p.goto(p.url().split('#')[0] + '#queue'); await p.waitForTimeout(800);
     expect('ui8 rows after retry', await rows(t8.id), 'Coder:done');
     for (const id of [t2.id, t5.id, t6.id, t8.id]) await openJob(id);
     for (const [id, name] of [[t2.id, 'ui2'], [t5.id, 'ui5'], [t6.id, 'ui6'], [t8.id, 'ui8']]) await shot(`${name}-done`, p.locator(`#q-${id}`));
@@ -642,6 +643,7 @@ function startEnv() {
     // The project details page has its own Add task button, which opens the form on that project
     // (plan 2026-12-17-project-add-task; on the phone the details page is the only view of a project).
     await p.keyboard.press('Escape'); await p.waitForTimeout(300);
+    await p.setViewportSize({ width: 1400, height: 1000 });
     await p.goto(`${DASH}/#projects`); await p.waitForTimeout(2500);
     await p.locator('.rhead[data-proj$="ui2"] .rname').first().click(); await p.waitForTimeout(1500);
     expect('project page: Add task in its header', String(await p.locator('#main .dhead [data-addtask]').count()), '1');
@@ -667,10 +669,11 @@ function startEnv() {
       await p.locator('#ask-field').fill('Reset Demo'); await p.locator('#ask-yes').click();
       await waitUntil('project page title renamed', async () => (await p.locator('#main .dhead .title').textContent()).trim() === 'Reset Demo');
       expect('projects list: row shows the new name', (await card2.locator('.rname').textContent()).trim(), 'Reset Demo');
-      // The Now page's project list and the queue cards use the saved name too (operator 2026-12-19: "Doesnt show updated names").
-      const projUrl = p.url();
-      await p.goto(projUrl.split('#')[0] + '#now'); await p.waitForTimeout(2500);
+      // The phone's Now page and the queue cards use the saved name too (operator 2026-12-19: "Doesnt show updated names").
+      const projUrl = p.url(), full = p.viewportSize();
+      await p.setViewportSize({ width: 430, height: 900 }); await p.goto(projUrl.split('#')[0] + '#now'); await p.waitForTimeout(2500);
       expect('now page: project row shows the new name', (await p.locator('.nowpage .prow[data-goto-repo$="ui2"] b').first().textContent()).trim(), 'Reset Demo');
+      await p.setViewportSize(full);
       await p.goto(projUrl.split('#')[0] + '#queue'); await p.waitForTimeout(2500); await openJob(t2.id);
       expect('queue card: names the project by its new name', String((await p.locator(`#q-${t2.id} .qmeta`).textContent()).trim().startsWith('Reset Demo ·')), 'true');
       await p.goto(projUrl); await p.waitForTimeout(2500);
@@ -687,15 +690,33 @@ function startEnv() {
       await p.locator('#main .dhead [data-pin]').click();
       await waitUntil('pin: the button is on', async () => (await p.locator('#main .dhead [data-pin]').getAttribute('aria-pressed')) === 'true');
       expect('pin: first in the Projects list, with a pin mark', String(await p.locator('.card.repo').first().locator('.rhead[data-proj$="ui2"] .pinm').count()), '1');
+      const full = p.viewportSize(); await p.setViewportSize({ width: 430, height: 900 });
       await p.goto(purl.split('#')[0] + '#now'); await p.reload(); await p.waitForTimeout(2500);
       expect('pin: first on the Now page after a reload', String(await p.locator('.nowpage .prow').first().evaluate((el) => /ui2$/.test(el.dataset.gotoRepo) && !!el.querySelector('.pinm'))), 'true');
-      await p.goto(purl); await p.waitForTimeout(2500);
+      await p.setViewportSize(full); await p.goto(purl); await p.waitForTimeout(2500);
       await p.locator('#main .dhead [data-pin]').click();
       await waitUntil('unpin: the button is off', async () => (await p.locator('#main .dhead [data-pin]').getAttribute('aria-pressed')) === 'false');
     } else expect('project page: a Pin button beside Rename', '0', '1');
-    // A plain address opens on Now, on the desktop too (operator 2026-12-23).
-    { const back = p.url(); await p.goto('about:blank'); await p.goto(`${DASH}/`); await p.waitForSelector('.nowpage', { timeout: 20_000 }).catch(() => {});
-      expect('desktop: the plain address opens on Now', String(await p.locator('.nowpage').count()), '1'); await p.goto(back); await p.waitForTimeout(2500); }
+    // On a desktop Now is the top row of Projects, not a page of its own (operator 2026-12-23): a plain address and an
+    // old #now link both land there, and Back does not get stuck on #now.
+    { const back = p.url(); await p.goto('about:blank'); await p.goto(`${DASH}/`); await p.waitForSelector('#nowrow', { timeout: 20_000 }).catch(() => {});
+      expect('desktop: the plain address opens on Projects with the Now row', `${await p.locator('#nowrow + .layout').count()} ${await p.locator('.nowpage').count()}`, '1 0');
+      expect('desktop: the row says what the stack does', String(await p.locator('#nowrow .nowcard').count() > 0), 'true');
+      await p.goto(`${DASH}/#queue`); await p.waitForTimeout(1500); await p.evaluate(() => { location.hash = '#now'; }); await p.waitForTimeout(1500);
+      expect('desktop: #now becomes #projects', new URL(p.url()).hash, '#projects');
+      await p.goBack(); await p.waitForTimeout(1500);
+      expect('desktop: Back from there reaches the Queue', new URL(p.url()).hash, '#queue');
+      // The Queue on a desktop: jobs on the left, the chosen one on the right with a project page's parts.
+      const seen = async () => p.evaluate(() => ({ on: document.querySelector('.qsplit .side .jobcard.on')?.id.slice(3), page: document.querySelector('.qsplit .detail .jobpage')?.id.slice(2), cards: document.querySelectorAll('.side .qcard').length }));
+      const s0 = await seen(); expect('queue: a job is shown without a click, marked on the left', String(!!s0.on && s0.on === s0.page && s0.cards === 0), 'true');
+      await openJob(t2.id); expect('queue: a click shows that job at once', JSON.stringify(await seen()), JSON.stringify({ on: t2.id, page: t2.id, cards: 0 }));
+      await p.locator('[data-qtab="overview"]').click(); await waitUntil('job page: numbers of its sessions', async () => /tokens/.test(await p.locator('.jobpage .strip').innerText()));
+      expect('job page: tabs', (await p.locator('.jobpage .dtabs button').allTextContents()).map((x) => x.replace(/[\d+●\s]+$/, '')).join(' '), 'Overview Sessions Screenshots Log');
+      await p.locator('[data-qtab="sessions"]').click(); expect('job page: only its own sessions', String(await p.locator('.jobpage .srow').count()), (await p.locator('[data-qtab="sessions"] i').textContent()).trim());
+      await p.locator('[data-qtab="log"]').click(); await waitUntil('job page: the log loads', async () => /chain/.test(await p.locator('.jobpage pre[data-log]').innerText()));
+      await p.waitForTimeout(6000); expect('job page: the poll keeps the job and the tab', `${(await seen()).page === t2.id} ${await p.locator('[data-qtab="log"]').getAttribute('aria-selected')}`, 'true true');
+      await shot('queue-split'); await p.locator('[data-qtab="overview"]').click();
+      await p.goto(back); await p.waitForTimeout(2500); }
 
     // A tab switch during an in-flight refresh paints right after it, not at the next 5 s tick (plan 2026-12-14-dash-click-lag).
     await p.keyboard.press('Escape'); await p.waitForTimeout(300);
@@ -707,7 +728,7 @@ function startEnv() {
     const tq = Date.now();
     await p.locator('a[data-view="queue"]:visible').first().click();
     await p.waitForTimeout(100);
-    await p.waitForFunction(() => !!document.querySelector('#main .qhist') && !document.querySelector('#main .layout'), null, { timeout: 8000, polling: 20 }).catch(() => {});
+    await p.waitForFunction(() => !!document.querySelector('#main .qhist') && !document.querySelector('#nowrow'), null, { timeout: 8000, polling: 20 }).catch(() => {});
     const lag = Date.now() - tq;
     await p.unroute('**/api/sessions?*');
     expect('tab click during a refresh paints within 4 s', lag < 4000, true);
@@ -723,6 +744,7 @@ function startEnv() {
       images: ['data:image/png;base64,' + png1.toString('base64')], imageNames: ['sky-ref.png'] });
     const c10 = `#q-${r10.task.id}`;
     await p.goto(`${DASH}/#queue`); await p.waitForTimeout(2500);
+    await openJob(r10.task.id);
     await p.locator(`${c10} [data-qedit]`).click(); await p.waitForTimeout(1500);
     expect('edit: form title', /^Edit queued job in /.test(await p.locator('#at-title').textContent()), true);
     expect('edit: text, steps and image filled in', `${await p.inputValue('#at-text')} | ${await chips()} | ${await p.locator('#at-thumbs img').count()}`,
@@ -795,6 +817,15 @@ function startEnv() {
     expect('new task: empty new projects listed', ['/my-racer', '/enter-test'].every((s) => opts.some((v) => v.endsWith(s))), true);
     expect('new task: no New project button', String(await p.locator('#at-newp').count()), '0');
     expect('new task: title', await p.locator('#at-title').textContent(), 'Add a task');
+    // Dropdowns are ours, over a real select (operator 2026-12-23): mouse, Escape, keyboard, and the value reaches the form.
+    { const lists = () => p.locator('#ddlist').count(), dd = p.locator('.dd:has(#at-tpl)'), tpl0 = await p.locator('#at-tpl').inputValue();
+      await dd.click(); expect('dropdown: opens our list with every option', `${await lists()} ${await p.locator('.ddo').count() === await p.locator('#at-tpl option').count()}`, '1 true');
+      await p.keyboard.press('Escape'); await p.waitForTimeout(200); expect('dropdown: Escape closes the list, not the form', `${await lists()} ${await p.locator('#addtask').evaluate((x) => x.open)}`, '0 true');
+      await dd.click(); await p.locator('.ddo', { hasText: 'Feature' }).first().click(); await p.waitForTimeout(400);
+      expect('dropdown: a click picks and the steps follow', `${await p.locator('#at-tpl').inputValue()} ${await p.locator('#at-chain .stepchip').count() > 1} ${await lists()}`, 'feature true 0');
+      await p.locator('#at-tpl').focus(); await p.keyboard.press('ArrowDown'); await p.keyboard.press('Home'); await p.keyboard.press('Enter'); await p.waitForTimeout(400);
+      expect('dropdown: works from the keyboard', `${await p.locator('#at-tpl').evaluate((x) => x.selectedIndex)} ${await lists()}`, '0 0');
+      await p.selectOption('#at-tpl', tpl0); await p.waitForTimeout(300); }
     await p.keyboard.press('Escape'); await p.waitForTimeout(300);
     // From the Queue the form starts on the project of the last job added (UX review 2026-12-22, A4).
     await p.goto(`${DASH}/#queue`); await p.waitForTimeout(1200);
@@ -802,8 +833,8 @@ function startEnv() {
     expect('add from the Queue: starts on the last project', String(await p.evaluate(() => !!localStorage['plodder.lastDir'] && document.querySelector('#at-dir').value === localStorage['plodder.lastDir'])), 'true');
     expect('add: no warning before anything was typed', await p.locator('#at-warn li').count(), 0);
     await p.keyboard.press('Escape'); await p.waitForTimeout(300);
-    await p.locator('nav.tabs a[data-view="now"]').click(); await p.waitForTimeout(1200);
-    expect('desktop: a Now tab, marked as the current page', `${await p.locator('.nowpage').isVisible()} ${await p.locator('nav.tabs a[aria-current="page"]').textContent()}`, 'true Now');
+    await p.locator('nav.tabs a[data-view="projects"]').click(); await p.waitForTimeout(1200);
+    expect('desktop: no Now tab, Projects marked as the current page', `${await p.locator('nav.tabs a[data-view="now"]').count()} ${await p.locator('nav.tabs a[aria-current="page"]').textContent()}`, '0 Projects');
     await p.goto(`${DASH}/#projects`); await p.waitForTimeout(1500);
 
     // Stats prompt chart (plan 2026-12-14-prompt-chart-honest): the header is the mean of the points shown, a lone point
@@ -890,7 +921,7 @@ function startEnv() {
     expect('a plain http endpoint is refused', pushApi.plain, 400);
     expect('unsubscribe forgets the device', pushApi.off, 0);
     await p.goto(`${DASH}/?task=${t2.id}#queue`); await p.waitForTimeout(2500);
-    expect('a notification link opens that chain', `${await p.evaluate(() => location.search)}|${await p.locator(`#q-${t2.id}`).getAttribute('class')}`.replace(/card qcard\s*/, ''), '|hl');
+    expect('a notification link opens that chain', `${await p.evaluate(() => location.search)}|${await p.locator(`#q-${t2.id}`).getAttribute('class')}`.replace(/(card|jobpage) qcard\s*/, ''), '|hl');
     const slog = fs.readFileSync(path.join(env.tmp, 'logs', 'server.log'), 'utf8');
     console.log('notifier log:', slog.split('\n').filter((l) => l.startsWith('notify:')).join(' / ') || '(none)');
     expect('notifier announced a step or a chain end', /notify: .*(done|failed|stopped)/.test(slog), true);
