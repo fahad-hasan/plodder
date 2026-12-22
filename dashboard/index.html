@@ -748,7 +748,7 @@ function ask(text, { ok = "OK", cancel = "Cancel", danger = false, field = null 
 const askConfirm = (text, ok, opts = {}) => ask(text, { ok, ...opts }).then((v) => v !== null);
 const askText = (text, value, ok = "Save") => ask(text, { ok, field: value ?? "" });
 const notice = (text) => ask(text, { ok: "OK", cancel: null }).then(() => {});
-const dur = (ms) => { if (!(ms > 0)) return "0 s"; const s = Math.round(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return h ? `${h} h ${m} m` : m ? `${m} m ${s % 60} s` : `${s} s`; };
+const dur = (ms) => { if (!(ms > 0)) return "0s"; const s = Math.round(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return h ? `${h}h ${m}m` : m ? `${m}m ${s % 60}s` : `${s}s`; };
 const clock = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 const kt = (n) => n >= 1000 ? (n / 1000).toFixed(n >= 100000 ? 0 : 1).replace(/\.0$/, "") + " k" : String(Math.round(n || 0));
 const tps = (n) => n > 0 ? `${n >= 100 ? Math.round(n) : n.toFixed(1)} tok/s` : "-";
@@ -799,7 +799,7 @@ function sessionRow(x, now) {
 }
 const normDir = (p) => String(p || "").toLowerCase().replace(/\//g, "\\").replace(/\\+$/, "");
 const dirName = (p) => String(p || "").split(/[\\/]/).filter(Boolean).pop() || p;
-const HOURS = [[1, "1 h"], [6, "6 h"], [24, "24 h"], [168, "7 d"]];
+const HOURS = [[1, "1h"], [6, "6h"], [24, "24h"], [168, "7d"]];
 // The detail views (a run, a folder) read their folder's sessions from detailSess (the last 7 days, whatever the project
 // list's time filter); the project list on the left keeps the filter (operator 2026-12-09).
 const groupFor = (dir) => detailSess?.groups?.find((g) => normDir(g.dir) === normDir(dir)) ?? sess?.groups?.find((g) => normDir(g.dir) === normDir(dir)) ?? null;
@@ -1204,7 +1204,7 @@ function projectsHtml() {
   const active = repos.filter((r) => r.working || r.live || tasksFor(r).length || r.updated >= cut || r.key === selRepo);
   const quiet = repos.filter((r) => !active.includes(r));
   if (!localStorage.getItem("openRepos")) for (const r of active) if (r.working || r.live) openRepos.add(r.key);
-  const hl = HOURS.find(([v]) => v === sessHours)?.[1] ?? `${sessHours} h`;
+  const hl = HOURS.find(([v]) => v === sessHours)?.[1] ?? `${sessHours}h`;
   let h = `<div class="phead"><h3>Projects</h3><div class="pacts"><div class="seg" title="Sessions from this period">${HOURS.map(([v, l]) => `<button class="${v === sessHours ? "on" : ""}" data-hours="${v}">${l}</button>`).join("")}</div>${edit ? `<button class="iconbtn" data-newproject title="New project or task" aria-label="New project or task" aria-haspopup="menu" aria-expanded="${!$("#pmenu").hidden}">${ic(ICON.plus, 18)}</button>` : ""}</div></div>`;
   if (!repos.length) h += '<p class="empty">No harness runs or OpenCode sessions yet.</p>';
   for (const r of active) {
@@ -2179,16 +2179,17 @@ function chartHover(e) {
 
 function statsHtml(st, hist) {
   const sys = st.sys ?? {}, hr = st.hour, sv = st.server ?? {};
-  const R = [[900, "15 m"], [3600, "1 h"], [21600, "6 h"]];
+  const R = [[900, "15m"], [3600, "1h"], [21600, "6h"]];
   const label = { 900: "15 minutes", 3600: "hour", 21600: "6 hours" }[range] ?? "range";
   // A switch restarts the model and OpenCode: not counted down while it runs (plan 2026-12-19-switch-progress).
   const sw = switching(nowd), restarting = (x) => sw && !sw.stop && (x.name === "Model server" || x.name === "OpenCode");
   const down = st.services.filter((x) => !x.up && !restarting(x)), model = st.services[0] ?? {};
   const head = sw ? `${ic(ICON.play, 24)}<h1 class="title">${esc(sw.title)}</h1>` : down.length ? `${ic(ICON.warn, 24).replace('class="ic"', 'class="ic warn"')}<h1 class="title">${down.length === 1 ? `${esc(down[0].name)} is down` : `${down.length} services are down`}</h1>`
     : `${ic(ICON.ok, 24).replace('class="ic"', 'class="ic ok"')}<h1 class="title">The stack is healthy</h1>`;
-  const sub = sw ? `${sw.status.replace(/^.*\(([^)]*)\)\s*$/, "$1 so far")}. The model and OpenCode restart, about a minute.` : [model.detail, model.since ? `up ${dur(st.now - model.since)}` : "", `busy ${pct(sv.busy ?? 0)} of the last ${label}${hr.generated ? `, ${pct(hr.thinking ?? 0)} of the output was thinking` : ""}`].filter(Boolean).join(" · ");
+  const sub = sw ? "The model and OpenCode restart, about a minute."   // the Model card has the time and the bar (operator 2026-12-22)
+    : [model.detail, model.since ? `up ${dur(st.now - model.since)}` : "", `busy ${pct(sv.busy ?? 0)} of the last ${label}${hr.generated ? `, ${pct(hr.thinking ?? 0)} of the output was thinking` : ""}`].filter(Boolean).join(" · ");
   // The Model card first (operator 2026-12-19: "move the models on top of the stats").
-  let h = `<div class="shead"><div class="grow"><div class="row nowrap">${head}</div><div class="muted" style="margin-top:6px">${esc(sub)}</div>${sw ? switchBar() : ""}</div><div class="seg">${R.map(([v, l]) => `<button data-range="${v}" class="${range === v ? "on" : ""}">${l}</button>`).join("")}</div></div>`;
+  let h = `<div class="shead"><div class="grow"><div class="row nowrap">${head}</div><div class="muted" style="margin-top:6px">${esc(sub)}</div></div><div class="seg">${R.map(([v, l]) => `<button data-range="${v}" class="${range === v ? "on" : ""}">${l}</button>`).join("")}</div></div>`;
   // Desktop: the Model card and the tiles share one row, 1/3 and 2/3 (operator 2026-12-19); stacked on narrow screens.
   const mc = modelCardHtml(nowd);   // after the header and its lines, before the tiles (operator 2026-12-19)
   h += mc ? `<div class="toprow">${mc}` : "";
@@ -2633,7 +2634,7 @@ function qCard(t) {
   const links = (t.session ? openBtn(t.session) : "") + (t.runId ? `<button class="btn" data-sel-run="${esc(dirName(t.dir))}|${esc(t.runId)}">Open the run</button>` : "");
   const retry = edit && chain && t.state === "failed" ? `<button class="btnp" data-retry="${esc(t.id)}" title="Finished steps are not run again">Retry from step ${esc(t.step ?? 1)}</button>` : "";
   const stop = edit && qActive(t) && t.state !== "plan_ready" ? `<button class="btn ghost" data-stop="${esc(t.id)}">Stop</button>` : "";
-  const editB = edit && chain && t.editable ? `<button class="btn" data-qedit="${esc(t.id)}" title="Change this job before it starts; it keeps its place">Edit</button>` : "";
+  const editB = edit && chain && t.editable ? `<button class="btn" data-qedit="${esc(t.id)}" title="${t.state === "failed" ? "Change this job and run it again; no step had finished" : "Change this job before it starts; it keeps its place"}">Edit</button>` : "";
   return `<div class="card qcard ${highlightTask === t.id ? "hl" : ""}" id="q-${esc(t.id)}">
     <div class="row nowrap"><span class="kchip">${esc(t.kind)}</span><b class="grow clamp2">${esc(t.title)}</b>${pill(cls, word)}</div>
     <div class="small muted qmeta">${esc(dname(t.dir))} · ${esc(t.priority)} priority · added ${fmtWhen(t.created)}${t.model ? ` · local model ${esc((nowd?.queue?.models ?? []).find((m) => m.id === t.model)?.label ?? t.model)}` : ""}${chain && costCache[t.id]?.cost > 0 ? ` · cloud ${usd(costCache[t.id].cost)}` : ""}${t.finished ? ` · finished ${fmtWhen(t.finished)}` : ""}</div>
@@ -2827,7 +2828,7 @@ async function openEditTask(id) {
   if (!j) { alert("That job has started or is gone, so it can no longer be edited."); refresh(); return; }
   await openAddTask(j.dir, "fixed");
   atEditId = id;
-  $("#at-dir").disabled = true; $("#at-submit").textContent = "Save changes";
+  $("#at-dir").disabled = true; $("#at-submit").textContent = j.failed ? "Save and run again" : "Save changes";
   const f = $("#atform");
   $("#at-text").value = j.text ?? "";
   const pr = f.querySelector(`input[name="priority"][value="${j.priority}"]`); if (pr) pr.checked = true;
@@ -2849,12 +2850,11 @@ const madeModels = (k) => Object.keys(regAgent(k)?.models ?? {}).filter((m) => m
 /** A preset's step on a model that was not made moves to the agent's local model, or goes when it has none. */
 const onMade = (s) => s.agent === "approval" || made(s.agent, s.model) ? s : made(s.agent, "local") ? { ...s, model: "local" } : null;
 const tplSteps = (t) => rules().withAutoCoders(t[2].map((s) => onMade({ ...s })).filter(Boolean));
-// Effort per local Coder step (plan 2026-12-15-coder-effort-dropdown): High unless the operator picks another level.
-const EFFORT_LEVELS = [["low", "Low"], ["high", "High"], ["xhigh", "Extra high"]];
+// Effort per local Coder step (plan 2026-12-15-coder-effort-dropdown): the loaded model's own level (its preset) unless
+// the operator picks one (operator 2026-12-22; was High). A step without a pick carries no effort.
+const EFFORT_LEVELS = [["", "Model default"], ["low", "Low"], ["high", "High"], ["xhigh", "Extra high"]];
 const takesEffort = (s) => rules().takesEffort ? rules().takesEffort(s) : ((s.agent === "coder" || s.agent === "task-coder") && s.model === "local") || s.agent === "visual-review";
-const effortOf = (s) => s.effort ?? rules().DEFAULT_EFFORT ?? "high";
-/** The steps as queued: every step that takes an effort carries the one its dropdown shows. */
-const withEfforts = (steps) => steps.map((s) => takesEffort(s) ? { ...s, effort: effortOf(s) } : s);
+const effortOf = (s) => s.effort ?? "";
 let atTplPrev = "change";
 function atTemplate() {
   atTplPrev = $("#at-tpl").value;
@@ -2933,7 +2933,7 @@ async function submitAddTask(e) {
   e.preventDefault();
   const f = $("#atform");
   const err = (m) => { $("#at-err").textContent = m; $("#at-err").hidden = false; $("#at-submit").disabled = false; };
-  const body = { dir: f.dir.value, text: f.text.value, kind: "chain", steps: withEfforts(atSteps), continuesFrom: f.from.value || undefined, priority: f.priority.value, model: $("#at-modelrow").hidden ? "default" : f.model.value || "default", images: atImages, imageNames: atNames };
+  const body = { dir: f.dir.value, text: f.text.value, kind: "chain", steps: atSteps, continuesFrom: f.from.value || undefined, priority: f.priority.value, model: $("#at-modelrow").hidden ? "default" : f.model.value || "default", images: atImages, imageNames: atNames };
   if (!body.dir) return err("Choose a project.");
   if (!atSteps.length) return err("Add at least one step.");
   $("#at-submit").disabled = true;
@@ -2962,7 +2962,7 @@ async function submitAddTask(e) {
     const r = e.target.closest("[data-srounds]");
     if (r) { const i = Number(r.dataset.srounds); atSteps[i] = { ...atSteps[i], rounds: Number(r.value) }; atRender(); }
     const ef = e.target.closest("[data-seffort]");
-    if (ef) { const i = Number(ef.dataset.seffort); atSteps[i] = { ...atSteps[i], effort: ef.value }; atRender(); }
+    if (ef) { const i = Number(ef.dataset.seffort); atSteps[i] = { ...atSteps[i], effort: ef.value }; if (!ef.value) delete atSteps[i].effort; atRender(); }
   });
   $("#at-menu").addEventListener("click", (e) => {
     const b = e.target.closest("[data-sadd]");
@@ -3059,7 +3059,7 @@ function setConn(kind) {
   if (!kind) { el.hidden = true; el.innerHTML = ""; }
   else {
     const [head, help] = CONN[kind];
-    el.innerHTML = `<span class="grow"><b>${esc(head)}</b> ${esc(help)} <span class="muted ago">last update ${clock(lastOk)}</span>, retrying every ${POLL_MS / 1000} s.</span><button class="btn" id="retry">Retry now</button>`;
+    el.innerHTML = `<span class="grow"><b>${esc(head)}</b> ${esc(help)} <span class="muted ago">last update ${clock(lastOk)}</span>, retrying every ${POLL_MS / 1000}s.</span><button class="btn" id="retry">Retry now</button>`;
     el.hidden = false;
   }
   shownMood = ""; showMood();

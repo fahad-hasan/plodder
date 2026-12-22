@@ -475,5 +475,20 @@ describe("queue: old task kinds", () => {
       expect(view(b.id).editable).toBe(true);
       expect(q.edit("nope", { dir: proj, text: "x", kind: "chain", steps }, "me")).toMatch(/has not started/);
     });
+    // Operator 2026-12-22: a chain that failed at step 1 had no Edit, only Retry with the same steps.
+    test("a job that failed before finishing a step can be edited and starts over; one with a finished step cannot", () => {
+      const q0 = queue(), a = q0.add({ dir: proj, text: "First.", kind: "chain", steps }, "me") as Task;
+      const qf = join(harness, "queue", "queue.json"), db = readJ(qf); Object.assign(db.tasks[0], { state: "failed", error: "failed at step 1", finished: Date.now(), step: 1 }); writeFileSync(qf, JSON.stringify(db));
+      const sf = join(proj, ".harness", "chains", a.id, "state.json"), one = { status: "failed", sessions: [], error: "x" };
+      const q = queue(), view = () => q.view().tasks.find((t: Task) => t.id === a.id) as Task & { editable?: boolean };
+      writeFileSync(sf, JSON.stringify({ step: 2, result: "failed", steps: [{ status: "done", sessions: [] }, one] }));
+      expect(view().editable).toBeUndefined(); expect(q.job(a.id)).toBeNull();
+      expect(q.edit(a.id, { dir: proj, text: "x", kind: "chain", steps }, "me")).toMatch(/failed before finishing a step/);
+      writeFileSync(sf, JSON.stringify({ step: 1, result: "failed", steps: [one] }));
+      expect(view().editable).toBe(true); expect(q.job(a.id)).toMatchObject({ failed: true, text: "First." });
+      const e = q.edit(a.id, { dir: proj, text: "First.", kind: "chain", steps: [{ agent: "coder", model: "local", effort: "low" }] }, "me") as Task;
+      expect(e).toMatchObject({ id: a.id, state: "queued", chain: [{ agent: "coder", model: "local", effort: "low" }] });
+      expect(e.error).toBeUndefined(); expect(e.finished).toBeUndefined(); expect(existsSync(sf)).toBe(false);
+    });
   });
 });

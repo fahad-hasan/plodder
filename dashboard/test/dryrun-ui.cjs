@@ -203,14 +203,14 @@ function startEnv() {
       });
     // Config 8: Small change with a Coder that stalls.
     const t8 = await addChain('ui8', 'change', 'Rename the button. dry:coder-local=stall', 'Coder (Local)', async () => {
-      // Plan 2026-12-15-coder-effort-dropdown: a local Coder's effort dropdown shows High until changed.
-      expect('effort: a new Coder shows High', await p.locator('#at-chain [data-seffort="0"]').evaluate((x) => x.options[x.selectedIndex].text), 'High');
+      // Plan 2026-12-15-coder-effort-dropdown: a local Coder's effort dropdown shows Model default until changed.
+      expect('effort: a new Coder shows Model default', await p.locator('#at-chain [data-seffort="0"]').evaluate((x) => x.options[x.selectedIndex].text), 'Model default');
       expect('effort: only Coder-like chips have one', await p.locator('#at-chain [data-seffort]').count(), 1);
       await p.selectOption('#at-chain [data-seffort="0"]', 'low'); await p.waitForTimeout(300);
     });
     expect('effort: queued with the chosen level', JSON.stringify(t8?.chain), JSON.stringify([{ agent: 'coder', model: 'local', effort: 'low' }]));
-    expect('submitted steps ui5', JSON.stringify(t5?.chain), JSON.stringify([{ agent: 'planner', model: 'local' }, { agent: 'coder', model: 'local', effort: 'high' }, { agent: 'quick-review', model: 'local' }, { agent: 'coder', model: 'local', effort: 'high' }, { agent: 'judge', model: 'opus' }, { agent: 'coder', model: 'local', effort: 'high' }]));
-    expect('submitted steps ui6', JSON.stringify(t6?.chain), JSON.stringify([{ agent: 'judge', model: 'opus' }, { agent: 'judge', model: 'deepseek' }, { agent: 'coder', model: 'local', effort: 'high' }]));
+    expect('submitted steps ui5', JSON.stringify(t5?.chain), JSON.stringify([{ agent: 'planner', model: 'local' }, { agent: 'coder', model: 'local' }, { agent: 'quick-review', model: 'local' }, { agent: 'coder', model: 'local' }, { agent: 'judge', model: 'opus' }, { agent: 'coder', model: 'local' }]));
+    expect('submitted steps ui6', JSON.stringify(t6?.chain), JSON.stringify([{ agent: 'judge', model: 'opus' }, { agent: 'judge', model: 'deepseek' }, { agent: 'coder', model: 'local' }]));
 
     // Config 2 in the card: round 1, round 2, approval with a note.
     const c2 = `#q-${t2.id}`;
@@ -386,7 +386,7 @@ function startEnv() {
       expect('stats: axis ticks distinct', JSON.stringify(ticks), '[]');
       // A tile with nothing measured shows "-" and says why; it never shows a made-up 0 % or 0 s.
       const tiles = await mp.locator('.strip .sc').evaluateAll((cs) => cs.map((c) => [c.querySelector('.sk').textContent, c.querySelector('.sv').textContent, c.querySelector('.ss').textContent]));
-      const badTiles = tiles.filter(([k, v, sub]) => (v === '-' && !/^(nothing|no )/i.test(sub)) || /^0 reused, 0 read$/.test(sub) || (k === 'First token' && v === '0 s'));
+      const badTiles = tiles.filter(([k, v, sub]) => (v === '-' && !/^(nothing|no )/i.test(sub)) || /^0 reused, 0 read$/.test(sub) || (k === 'First token' && v === '0s'));
       expect('stats: empty tiles say why, no made-up zeros', JSON.stringify(badTiles), '[]');
       expect('stats: tiles or the no-requests line shown', String(tiles.length === 5 || (await mp.locator('.strip-empty').count()) === 1), 'true');
       // One text line per amount (a two-line label makes the whole row tall, so count the text's own lines).
@@ -431,7 +431,7 @@ function startEnv() {
       // model job under way, the model and OpenCode not answering (both restart).
       await mp.route('**/api/now', async (r) => {
         const res = await r.fetch(), j = await res.json();
-        j.modelUp = false; j.queue = { ...j.queue, stackAction: 'Starting Dry Q5', loading: 'default', status: 'Starting Dry Q5 (21 s)' };
+        j.modelUp = false; j.queue = { ...j.queue, stackAction: 'Starting Dry Q5', loading: 'default', status: 'Starting Dry Q5 (21s)' };
         await r.fulfill({ response: res, json: j });
       });
       await mp.route('**/api/stats?*', async (r) => {
@@ -441,10 +441,10 @@ function startEnv() {
       });
       await mp.goto(`${DASH}/#stats`); await mp.waitForSelector('.shead h1', { timeout: 20_000 }).catch(() => {}); await mp.waitForTimeout(2500);
       expect('switch: Stats title says what is starting', await mp.locator('.shead h1').innerText().catch(() => 'none'), 'Starting Dry Q5');
-      expect('switch: Stats header shows the elapsed time', String((await mp.locator('.shead').innerText()).includes('21 s so far. The model')), 'true');
-      expect('switch: a moving bar in the Stats header', String(await mp.locator('.shead .meter.indet').count()), '1');
+      expect('switch: the Model card shows the elapsed time', String((await mp.locator('.mcard').innerText()).includes('Starting Dry Q5 (21s)')), 'true');
+      expect('switch: no second bar in the Stats header', String(await mp.locator('.shead .meter.indet').count()), '0');
       expect('switch: the live row says starting, not stopped', (await mp.locator('.mcard .mdl-row .pill, .mcard .mdl-row .chip').allInnerTexts().catch(() => [])).join(','), 'starting');
-      expect('switch: the Model card shows the bar too', String(await mp.locator('.mcard .meter.indet').count()), '1');
+      expect('switch: the Model card shows the bar', String(await mp.locator('.mcard .meter.indet').count()), '1');
       expect('switch: the top bar does not say Model down', String((await mp.locator('#nowbar').innerHTML()).includes('Model down')), 'false');
       await mp.goto(`${DASH}/#now`); await mp.waitForSelector('.nowpage', { timeout: 20_000 }).catch(() => {}); await mp.waitForTimeout(1500);
       expect('switch: the Now page does not say Model down', String((await mp.locator('.nowpage').innerText()).includes('Model down')), 'false');
@@ -473,7 +473,7 @@ function startEnv() {
       const st = (await (await fetch(`${DASH}/api/queue/chain?id=${t.id}`)).json()).state;
       expect(`${t.id} agent ids`, JSON.stringify(st.steps.map((s) => (s.sessions.length ? [...new Set(s.sessions.map((x) => sesOf(x)?.agent))].join('|') : null))), JSON.stringify(want));
       if (t === t8) expect('effort: the ui8 Coder sessions ran on the low entry', [...new Set(st.steps[0].sessions.map((x) => sesOf(x)?.modelRef))].join('|'), 'strata/m-effort-low');
-      if (t === t6) expect('effort: the ui6 Coder ran on the high entry, the Judges on their own', JSON.stringify(st.steps.map((s) => sesOf(s.sessions[0])?.modelRef ?? null)), JSON.stringify([null, null, 'strata/m-effort-high']));
+      if (t === t6) expect('effort: the ui6 Coder and the Judges ran on their own default', JSON.stringify(st.steps.map((s) => sesOf(s.sessions[0])?.modelRef ?? null)), JSON.stringify([null, null, null]));
       if (t === t2) {
         expect('ui2 note reached step 3', String(sesOf(st.steps[2].sessions[0]).prompts[0].includes('Note from the operator: Keep the reset button small.')), 'true');
         expect('ui2 message reached steps 3 and 5', String([2, 4].every((k) => sesOf(st.steps[k].sessions[0]).prompts[0].includes('Message from the operator: Use 5 runs, not 10.'))), 'true');

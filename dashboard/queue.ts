@@ -260,7 +260,7 @@ export function createQueue(d: QueueDeps) {
             status = mj.label ? `failed: ${mj.label}; see queue\\jobs\\${mj.job}.log` : `model load failed: ${modelOf(mj.target).label}`;
           }
         } else if (!alive(mj.pid) && now - mj.started > 30_000) { db.modelJob = null; save(); status = "model load stopped without a result"; }
-        else { status = `${mj.label ?? `loading model: ${modelOf(mj.target).label}`} (${Math.round((now - mj.started) / 1000)} s)`; return; }
+        else { status = `${mj.label ?? `loading model: ${modelOf(mj.target).label}`} (${Math.round((now - mj.started) / 1000)}s)`; return; }
       }
       // follow the running task (always a chain job: no other kind is ever started)
       const r = running();
@@ -279,7 +279,7 @@ export function createQueue(d: QueueDeps) {
       if (!t) {
         // nothing queued: put the live coder back if the queue loaded another model
         if (db.loaded && db.loaded !== STOPPED && !db.paused) {   // stopped from Plodder: stays stopped until a task needs it
-          if (left > 0) { status = `idle: loads the live coder again in ${Math.ceil(left / 1000)} s`; return; }
+          if (left > 0) { status = `idle: loads the live coder again in ${Math.ceil(left / 1000)}s`; return; }
           if (harnessActivity()) { idleSince = now; status = "idle"; return; }
           loadModel("default"); status = "loading model: the live coder"; return;
         }
@@ -288,7 +288,7 @@ export function createQueue(d: QueueDeps) {
         status = held.length ? `held: ${held.join(", ")} ${held.length === 1 ? "waits" : "wait"} for you` : "idle: nothing queued"; return;
       }
       if (db.paused) { status = "paused"; return; }
-      if (left > 0) { status = `waiting: starts after ${Math.ceil(left / 1000)} s more idle`; return; }
+      if (left > 0) { status = `waiting: starts after ${Math.ceil(left / 1000)}s more idle`; return; }
       const other = harnessActivity();
       if (other) { idleSince = now; status = `waiting: ${other}`; return; }
       const want = modelOf(t.model).id, have = db.loaded ?? "default";
@@ -303,6 +303,9 @@ export function createQueue(d: QueueDeps) {
 
   /** Queued and never launched: no state.json yet (a chain back in the queue after questions or an approval has one). */
   const notStarted = (t: Task) => t.state === "queued" && !existsSync(join(chainDir(t), "state.json"));
+
+  /** Can be edited: not started, or failed with no step finished (nothing to lose; operator 2026-12-22). */
+  const editable = (t: Task) => notStarted(t) || (t.kind === "chain" && t.state === "failed" && !chainState(t)?.steps.some((s) => s.status === "done"));
 
   /** A chain job from the Add form's body, checked; with `prev` it replaces that job in place (plan 2026-12-14-queue-edit). */
   function make(body: any, by: string, prev?: Task): Task | string {
@@ -360,6 +363,7 @@ export function createQueue(d: QueueDeps) {
       const cf: ChainFile = { task: t.id, dir, request: text, images: t.images ?? [], ...(continuesFrom ? { input: continuesFrom } : {}), steps: chain };
       mkdirSync(chainDir(t), { recursive: true });
       writeFileSync(join(chainDir(t), "chain.json"), JSON.stringify(cf, null, 1));
+      if (prev) rmSync(join(chainDir(t), "state.json"), { force: true });   // a failed try: the edited steps start from the first
       if (prev) db.tasks[db.tasks.indexOf(prev)] = t; else db.tasks.push(t);
       save(); return t;
   }
@@ -370,7 +374,7 @@ export function createQueue(d: QueueDeps) {
       // Model labels lose a trailing config file name: "Live coder (stack.json)" reads "Live coder".
       const recent = Date.now() - 7 * 86400_000;
       return { paused: db.paused, status, idleSince, order, models: models().map(({ id, label }) => ({ id, label: label.replace(/\s*\([\w.-]+\.json\)$/, "") })), loaded: db.loaded ?? "default", loading: db.modelJob?.target ?? null, stackAction: db.modelJob?.label ?? null, tasks: db.tasks.filter((t) => !["done", "failed", "cancelled"].includes(t.state) || (t.finished ?? t.updated) > recent).sort((a, b) => b.created - a.created)
-        .map((t) => (notStarted(t) ? { ...t, editable: true } : t)) };
+        .map((t) => (editable(t) ? { ...t, editable: true } : t)) };
     },
     /** The tray's model actions from Plodder (plan 2026-12-19-plodder-model-controls): start (that model becomes
      *  stack.json's defaultModel, the live coder: operator's choice), restart the live coder, or stop the model (OpenCode stays up).
@@ -387,26 +391,27 @@ export function createQueue(d: QueueDeps) {
       const job = `stack-${action}-${Date.now().toString(36)}`;
       const pid = launch(job, action === "start" ? { stack: action, model } : { stack: action });
       db.modelJob = { job, pid, target: "default", started: Date.now(), label, stop: action === "stop" }; save();
-      status = `${label} (0 s)`;
+      status = `${label} (0s)`;
       return null;
     },
     add(body: any, by: string): Task | string { return make(body, by); },
-    /** Replaces a job that has not started (plan 2026-12-14-queue-edit): checked like add; keeps id, place and folder. */
+    /** Replaces a job that has not started, or failed before finishing a step (it is queued again, from step 1; plan
+     *  2026-12-14-queue-edit): checked like add; keeps id, place and folder. */
     edit(id: string, body: any, by: string): Task | string {
       const t = find(id);
-      if (!t || !notStarted(t)) return "only a job that has not started can be edited (it may have started meanwhile)";
+      if (!t || !editable(t)) return "only a job that has not started, or failed before finishing a step, can be edited (it may have started meanwhile)";
       return make({ ...body, dir: t.dir }, by, t);   // the folder never changes (the form fixes it; its spelling may differ)
     },
     /** What the edit form needs to show a job that has not started: its request as the Add form sends it. */
     job(id: string): Record<string, unknown> | null {
       const t = find(id);
-      if (!t || !notStarted(t)) return null;
+      if (!t || !editable(t)) return null;
       let cf: ChainFile | null = null;
       try { cf = JSON.parse(readFileSync(join(chainDir(t), "chain.json"), "utf8")); } catch { /* none */ }
       const from = t.continuesFrom ? readOutputs(t.dir).find((o) => resolve(o.path) === resolve(t.continuesFrom!)) : undefined;
       const mime = (f: string) => (/\.jpe?g$/i.test(f) ? "jpeg" : /\.webp$/i.test(f) ? "webp" : "png");
       const images = (t.images ?? []).filter((f) => existsSync(f)).map((f) => ({ name: basename(f), data: `data:image/${mime(f)};base64,${readFileSync(f).toString("base64")}` }));
-      return { id: t.id, dir: t.dir, text: t.text, priority: t.priority, model: t.model ?? "default", steps: collapseRounds(cf?.steps ?? t.chain ?? []),
+      return { id: t.id, failed: t.state === "failed", dir: t.dir, text: t.text, priority: t.priority, model: t.model ?? "default", steps: collapseRounds(cf?.steps ?? t.chain ?? []),
         continuesFrom: from?.id ?? null, continuesLost: !!t.continuesFrom && !from, images };
     },
     async cancel(id: string): Promise<string | null> {
