@@ -1898,10 +1898,10 @@ function feedHtml(d) {
   return d.feed.map((f) => {
     const liveLine = f.live ? `<div class="row small" style="margin-top:6px"><span class="chip s-active">now</span><span class="grow">${esc(f.live.doing)} for ${dur(d.now - f.live.since)}${d.feed.length === 1 && slot?.processing ? ` · ${kt(slot.decoded)} tokens · ${tps(slot.tps)} · context ${kt(slot.ctx)}` : ""}</span></div>` : "";
     const steps = f.steps.map((st) => `<div class="step">
-      <div class="row"><time class="muted small">${clock(st.at)}</time><span class="grow small">${st.tools.length ? "" : esc(st.text.slice(0, 120)) || "(thinking only)"}</span>
+      <div class="row"><time class="muted small">${clock(st.at)}</time><span class="grow small">${st.tools.length || st.text ? "" : "(thinking only)"}</span>
         <span class="small muted">${kt(st.out)} tok · ${tps(st.genMs > 0 ? st.out / (st.genMs / 1000) : 0)} · ctx ${kt(st.ctx)}</span></div>
       ${toolLines(st.tools)}
-      ${st.tools.length && st.text ? `<div class="small" style="margin-top:3px">${esc(st.text)}</div>` : ""}
+      ${st.text ? `<div class="small" style="margin-top:3px">${esc(st.text)}</div>` : ""}
       ${st.thinkTail || st.tools.some((t) => t.tail) ? `<details data-key="st-${esc(f.session)}-${st.at}"><summary>thinking and tool output</summary>${st.thinkTail ? `<pre>${esc(st.thinkTail)}</pre>` : ""}${st.tools.filter((t) => t.tail).map((t) => `<pre>${esc(t.name)}: ${esc(t.tail)}</pre>`).join("")}</details>` : ""}
     </div>`).join("");
     // bare: the session page, whose heading already has the name, the agent and Open (operator 2026-12-22).

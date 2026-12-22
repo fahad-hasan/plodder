@@ -104,6 +104,14 @@ function startEnv() {
       return [...el.querySelectorAll('.tools')].map((x) => x.textContent).join(' | ');
     });
     expect('repeated tool calls are counted', toolText, 'edit src\\a.js ×3 | edit src\\a.js (error) | edit src\\b.js | read src\\b.js | edit src\\a.js');
+    // A step without tools: its text is a line of its own under the time and the numbers, on a phone too.
+    const say = await p.evaluate(() => {
+      const el = document.createElement('div'); el.style.width = '390px'; document.body.appendChild(el);
+      el.innerHTML = feedHtml({ now: 2, feed: [{ bare: true, session: 'ses_12345678', steps: [{ at: 1, out: 315, genMs: 11000, ctx: 17500, thinkTail: '', tools: [], text: 'Implemented the Imperial Age and its full content: added age 4 research, buildings, Paladin, King, War Training and the fixes for them.' }] }] });
+      const row = el.querySelector('.step .row').getBoundingClientRect(), t = [...el.querySelectorAll('.step .small')].find((x) => x.textContent.startsWith('Implemented')), b = t.getBoundingClientRect();
+      const out = { below: b.top >= row.bottom, left: Math.abs(b.left - row.left) < 1, whole: t.textContent.endsWith('for them.'), oneLine: row.height < 30 }; el.remove(); return out;
+    });
+    expect('a step\'s text is a line of its own', JSON.stringify(say), '{"below":true,"left":true,"whole":true,"oneLine":true}');
 
     // The page repaints every 5 s, which can replace a card under an element screenshot: try again.
     const shot = async (name, loc) => {
