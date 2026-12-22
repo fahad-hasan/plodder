@@ -11,7 +11,7 @@
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { createResolver, strataSlot, strataTimings } from "./modelserver";
+import { createResolver, noStrataMem, strataMemParse, strataSlot, strataTimings, type StrataMem } from "./modelserver";
 import { chainCost, chainSessionIds, transpileTs } from "./chaincost";
 import { createProject } from "./newproject";
 import { listDir, parseRef, projectDir, rawImage, readText, recentImages } from "./files";
@@ -432,37 +432,7 @@ const server = createResolver(cfg);
 // Machine card shows what the live engine's log says instead: where the experts are and how often the GPU cache hits.
 // The newest %LOCALAPPDATA%\Strata\launch\*.engine.log is the live engine; it is read from the last "engine started"
 // on, and after that only the bytes added since the last look.
-interface StrataMem { log: string; pack: string; startedAt: string; gpuGiB: number | null; slots: number | null; ramGiB: number | null;
-  ramMapped: boolean | null; ssdGiB: number | null; kvPinnedGiB: number | null;
-  /** Non-expert weights the engine logs as it loads them: on the GPU, and mapped in host RAM (token embedding). */
-  gpuWeightsGiB: number; hostWeightsGiB: number;
-  /** The engram (PLE) table: its file, and whether the engine reads it straight from the file (no RAM copy). */
-  plePath: string | null; pleDirect: boolean; pleRowsPerSec: number | null; hits: { h: number; l: number }[];
-  /** How it drafts tokens: "DFlash2" (--draft dflash2 on its start line), "MTP" (its draft layer loaded), else null. */
-  drafter: string | null }
 let strataMem: (StrataMem & { size: number }) | null = null;
-function strataMemParse(text: string, m: StrataMem) {
-  for (const line of text.split(/\r?\n/)) {
-    let x: RegExpExecArray | null;
-    if (line.includes("engine started")) {
-      Object.assign(m, { pack: /packs[\\/]([^\s\\/]+)/.exec(line)?.[1] ?? "", startedAt: /\d{4}-\d\d-\d\d \d\d:\d\d:\d\d/.exec(line)?.[0] ?? "",
-        gpuGiB: null, slots: null, ramGiB: null, ramMapped: null, ssdGiB: null, kvPinnedGiB: null, gpuWeightsGiB: 0, hostWeightsGiB: 0, plePath: null, pleDirect: false, pleRowsPerSec: null, hits: [],
-        drafter: (x = /--draft\s+(\S+)/.exec(line)) ? (/^dflash2$/i.test(x[1]) ? "DFlash2" : x[1]) : null });
-    } else if ((x = /expert cache (\d+) slots, ([\d.]+) GiB of VRAM/.exec(line))) { m.slots = +x[1]; m.gpuGiB = +x[2]; }
-    else if ((x = /resident RAM mode: ([\d.]+) GiB of experts in RAM \(([^)]*)\)/.exec(line))) { m.ramGiB = +x[1]; m.ramMapped = /page-locked/.test(x[2]); }
-    else if ((x = /([\d.]+) GiB of experts read from the files/.exec(line))) m.ssdGiB = +x[1];
-    else if ((x = /the K\/V in ([\d.]+) GiB of pinned RAM/.exec(line))) m.kvPinnedGiB = +x[1];
-    // GPU weights: dense projections, the packed decode copies, the hyper-connection and output-head packs, the MTP draft head.
-    else if ((x = /native projection matrices, ([\d.]+) MiB of weights/.exec(line)) || (x = /matrices for decode \(\+([\d.]+) MiB\)/.exec(line))
-      || (x = /packed the output head \([^)]*\+([\d.]+) MiB\)/.exec(line)) || (x = /^.*?([\d.]+) MiB of weights loaded from/.exec(line))
-      || (x = /draft layer loaded[^,]*, ([\d.]+) MiB of VRAM/.exec(line))) { m.gpuWeightsGiB += +x[1] / 1024; if (/draft layer loaded/.test(line)) m.drafter ??= "MTP"; }
-    else if ((x = /([\d.]+) GiB of Q8_0 hyper-connection projections/.exec(line))) m.gpuWeightsGiB += +x[1];
-    else if ((x = /in mapped host memory \(([\d.]+) MiB/.exec(line))) m.hostWeightsGiB += +x[1] / 1024;
-    else if ((x = /PLE on, table \d+ rows of (.+?)\s*$/.exec(line))) m.plePath = x[1];
-    else if ((x = /PLE direct read probe: (\d+) rows\/s/.exec(line))) { m.pleDirect = true; m.pleRowsPerSec = +x[1]; }
-    else if ((x = /decode expert cache hit rate: [\d.]+% \((\d+) hits \/ (\d+) lookups\)/.exec(line))) { m.hits.push({ h: +x[1], l: +x[2] }); if (m.hits.length > 20) m.hits.shift(); }
-  }
-}
 function strataMemory(): (Omit<StrataMem, "hits"> & { hitRate: number | null; hitRequests: number; pleGiB: number | null }) | null {
   try {
     const dir = join(process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "Strata", "launch");
@@ -472,7 +442,7 @@ function strataMemory(): (Omit<StrataMem, "hits"> & { hitRate: number | null; hi
     const { p, st } = logs[0];
     const fresh = !strataMem || strataMem.log !== p || st.size < strataMem.size;
     const from = fresh ? 0 : strataMem!.size;
-    if (fresh) strataMem = { log: p, pack: "", startedAt: "", gpuGiB: null, slots: null, ramGiB: null, ramMapped: null, ssdGiB: null, kvPinnedGiB: null, gpuWeightsGiB: 0, hostWeightsGiB: 0, plePath: null, pleDirect: false, pleRowsPerSec: null, hits: [], drafter: null, size: 0 };
+    if (fresh) strataMem = { ...noStrataMem(), log: p, size: 0 };
     if (st.size > from) {
       const fd = openSync(p, "r");
       try {

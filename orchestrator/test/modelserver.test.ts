@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { strataPorts, strataSlot, strataTimings } from "../../dashboard/modelserver";
+import { strataPorts, strataSlot, strataTimings, strataMemParse, noStrataMem } from "../../dashboard/modelserver";
 
 // Shapes as Strata 0.2.28 serves them (/slots, /metrics), 2026-12-08.
 const raw = [{ id: 0, n_ctx: 98304, is_processing: true, n_prompt_tokens: 33054 }];
@@ -52,4 +52,22 @@ describe("strata on the dashboard", () => {
     expect(strataPorts(f)).toEqual([]);
     expect(strataPorts(join(d, "missing.json"))).toEqual([]);
   });
+});
+
+// The memory split on Stats: each engine family writes its own lines.
+test("memory split: the NemoChonk engine's lines", () => {
+  const m = noStrataMem();
+  strataMemParse(["[strata] 2026-12-22 21:38:27 engine started: strata-nemochonk.exe --serve --ctx 262144",
+    "[ncx] trunk uploaded: 4.33 GiB in 4.1s",
+    "[ncx] pinned RAM tier: 21.60 GiB allocation failed (out of memory); backing off",
+    "[ncx] experts: POOL 2922 exact-size hot slots + 128 scratch x 3.19 MiB (7.06 GiB VRAM), pinned RAM 12.15 GiB, pageable RAM 7.59 GiB, seeded 2922 hot experts in 44.0s",
+    "[ncx] READY: trunk 4.33 GiB + experts 7.06 GiB (pool) + state 1.59 GiB; GPU used 15.10 GiB of 15.98 GiB"].join("\r\n"), m);
+  expect(m).toMatchObject({ gpuGiB: 7.06, slots: 2922, gpuWeightsGiB: 4.33, ramGiB: 12.15, ramMapped: true, ramPageableGiB: 7.59, kvGpuGiB: 1.59 });
+});
+test("memory split: the Qwen engine's lines, and a restart clears the old figures", () => {
+  const m = noStrataMem();
+  strataMemParse("expert cache 1500 slots, 9.50 GiB of VRAM\nresident RAM mode: 20.00 GiB of experts in RAM (page-locked)", m);
+  expect(m).toMatchObject({ gpuGiB: 9.5, slots: 1500, ramGiB: 20, ramMapped: true, kvGpuGiB: null, ramPageableGiB: null });
+  strataMemParse("2026-12-22 21:38:27 engine started: x", m);
+  expect(m).toEqual({ ...noStrataMem(), startedAt: "2026-12-22 21:38:27" });
 });

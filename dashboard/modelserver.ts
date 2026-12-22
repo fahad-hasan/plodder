@@ -59,3 +59,42 @@ export function strataTimings(requests: any[], seen: Set<string>): { t: number; 
   }
   return out;
 }
+
+/** What the engine log says about where the model sits (read by server.ts strataMemory). */
+export interface StrataMem { log: string; pack: string; startedAt: string; gpuGiB: number | null; slots: number | null; ramGiB: number | null;
+  ramMapped: boolean | null; ssdGiB: number | null; kvPinnedGiB: number | null;
+  /** NemoChonk's engine: experts in ordinary RAM beside the pinned ones, and the context's share of the card. */
+  ramPageableGiB: number | null; kvGpuGiB: number | null;
+  /** Non-expert weights the engine logs as it loads them: on the GPU, and mapped in host RAM (token embedding). */
+  gpuWeightsGiB: number; hostWeightsGiB: number;
+  /** The engram (PLE) table: its file, and whether the engine reads it straight from the file (no RAM copy). */
+  plePath: string | null; pleDirect: boolean; pleRowsPerSec: number | null; hits: { h: number; l: number }[];
+  /** How it drafts tokens: "DFlash2" (--draft dflash2 on its start line), "MTP" (its draft layer loaded), else null. */
+  drafter: string | null }
+export const noStrataMem = (): StrataMem => ({ log: "", pack: "", startedAt: "", gpuGiB: null, slots: null, ramGiB: null, ramMapped: null, ssdGiB: null, kvPinnedGiB: null, ramPageableGiB: null, kvGpuGiB: null,
+  gpuWeightsGiB: 0, hostWeightsGiB: 0, plePath: null, pleDirect: false, pleRowsPerSec: null, hits: [], drafter: null });
+export function strataMemParse(text: string, m: StrataMem) {
+  for (const line of text.split(/\r?\n/)) {
+    let x: RegExpExecArray | null;
+    if (line.includes("engine started")) {
+      Object.assign(m, noStrataMem(), { log: m.log, pack: /packs[\\/]([^\s\\/]+)/.exec(line)?.[1] ?? "", startedAt: /\d{4}-\d\d-\d\d \d\d:\d\d:\d\d/.exec(line)?.[0] ?? "",
+        drafter: (x = /--draft\s+(\S+)/.exec(line)) ? (/^dflash2$/i.test(x[1]) ? "DFlash2" : x[1]) : null });
+    } else if ((x = /expert cache (\d+) slots, ([\d.]+) GiB of VRAM/.exec(line))) { m.slots = +x[1]; m.gpuGiB = +x[2]; }
+    else if ((x = /resident RAM mode: ([\d.]+) GiB of experts in RAM \(([^)]*)\)/.exec(line))) { m.ramGiB = +x[1]; m.ramMapped = /page-locked/.test(x[2]); }
+    // NemoChonk's engine (shape "nemochonk", tag [ncx]) says the same in its own words.
+    else if ((x = /experts: POOL (\d+) .*?\(([\d.]+) GiB VRAM\), pinned RAM ([\d.]+) GiB(?:, pageable RAM ([\d.]+) GiB)?/.exec(line))) { m.slots = +x[1]; m.gpuGiB = +x[2]; m.ramGiB = +x[3]; m.ramMapped = true; m.ramPageableGiB = x[4] ? +x[4] : null; }
+    else if ((x = /trunk uploaded: ([\d.]+) GiB/.exec(line))) m.gpuWeightsGiB = +x[1];
+    else if ((x = /READY: trunk .*\+ state ([\d.]+) GiB/.exec(line))) m.kvGpuGiB = +x[1];
+    else if ((x = /([\d.]+) GiB of experts read from the files/.exec(line))) m.ssdGiB = +x[1];
+    else if ((x = /the K\/V in ([\d.]+) GiB of pinned RAM/.exec(line))) m.kvPinnedGiB = +x[1];
+    // GPU weights: dense projections, the packed decode copies, the hyper-connection and output-head packs, the MTP draft head.
+    else if ((x = /native projection matrices, ([\d.]+) MiB of weights/.exec(line)) || (x = /matrices for decode \(\+([\d.]+) MiB\)/.exec(line))
+      || (x = /packed the output head \([^)]*\+([\d.]+) MiB\)/.exec(line)) || (x = /^.*?([\d.]+) MiB of weights loaded from/.exec(line))
+      || (x = /draft layer loaded[^,]*, ([\d.]+) MiB of VRAM/.exec(line))) { m.gpuWeightsGiB += +x[1] / 1024; if (/draft layer loaded/.test(line)) m.drafter ??= "MTP"; }
+    else if ((x = /([\d.]+) GiB of Q8_0 hyper-connection projections/.exec(line))) m.gpuWeightsGiB += +x[1];
+    else if ((x = /in mapped host memory \(([\d.]+) MiB/.exec(line))) m.hostWeightsGiB += +x[1] / 1024;
+    else if ((x = /PLE on, table \d+ rows of (.+?)\s*$/.exec(line))) m.plePath = x[1];
+    else if ((x = /PLE direct read probe: (\d+) rows\/s/.exec(line))) { m.pleDirect = true; m.pleRowsPerSec = +x[1]; }
+    else if ((x = /decode expert cache hit rate: [\d.]+% \((\d+) hits \/ (\d+) lookups\)/.exec(line))) { m.hits.push({ h: +x[1], l: +x[2] }); if (m.hits.length > 20) m.hits.shift(); }
+  }
+}
