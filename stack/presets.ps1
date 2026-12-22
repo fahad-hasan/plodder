@@ -6,6 +6,11 @@
 #   STRATA_RESIDENT_HEADROOM_GIB=4    32 GB of RAM: with Strata's 8 GiB default the Q6's RAM copy of the experts
 #                                     shrinks to 12.5 GiB and tg_code falls from 85 to 40 (plan 2026-12-08-strata-research)
 #   STRATA_PLE_AUTO_RAM=0             keeps the n-gram table out of RAM (plan 2026-12-08-strata-research)
+# NemoChonk (its own engine; plan 2026-12-22-nemochonk-nano-trial, 23 -> 34 tok/s writing on this PC):
+#   NCX_CPU_EXPERTS=6, NCX_CPU_ADMIT=2             the CPU's 6 cores work on the experts that are not on the card
+#   NCX_KV_TYPE=q8                                 a smaller context cache, so more experts fit on the card
+#   STRATA_RAM_KEEP_GIB=6.3, NCX_RAM_KEEP_GIB=6    how much RAM stays free for Windows and the tests
+# No drafting: it runs at temperature 0 only and gained 11 %. Effort low: max took 4 times as long on a real job.
 # The Q6 needs no --ple: Strata reads ThinkingCap's part 2, the Q8_0 n-gram table.
 #
 # Stop the model first (Stop model), then:
@@ -26,20 +31,26 @@ param(
     [string]$Strata   # the CLI; default: the desktop app's (Get-StrataCmd)
 )
 . (Join-Path $PSScriptRoot 'Paths.ps1')
-# The operator's two, with what this PC learned (above).
+# The operator's three, with what this PC learned (above).
 $known = @{
     'tcap-iq3-xxs' = @{ model = 'GSQ-RCO-IQ3_XXS'; effort = 'high'; reserve = 1280
         path = 'D:\Models\Qwen4_ThinkingCap_IQ3_XXS\strata-names\Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf' }
     'tcap-q6-k'    = @{ model = 'UD-Q6_K_XL'; effort = 'xhigh'; reserve = 1536
         path = 'D:\Models\Qwen4_ThinkingCap_Q6_K\strata-names\Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf' }
+    # Strata's own download, so no path; no picture reader.
+    'nemochonk-compact' = @{ model = 'Compact'; effort = 'low'; family = 'nemochonk'; vision = 'off'; drafting = 'off'
+        set = @('NCX_CPU_EXPERTS=6', 'NCX_CPU_ADMIT=2', 'NCX_KV_TYPE=q8', 'STRATA_RAM_KEEP_GIB=6.3', 'NCX_RAM_KEEP_GIB=6') }
 }
 if (-not $Strata) { $Strata = Get-StrataCmd }
 if ($known.ContainsKey($Preset) -and -not $Model) {
     $m = $known[$Preset]
-    $a = @('launch', '--family', 'qwen4-35b-a3b', '--model', $m.model, '--model-path', $m.path, '--custom-label', $Preset,
-           '--data-dir', 'D:\Models\_strata', '--context', '256k', '--vision', 'on', '--drafting', 'dflash2', '--effort', $m.effort,
-           '--access', 'local', '--port', '8890', '--tune', 'skip', '--save-preset', $Preset, '--no-tui', '--yes',
-           '--set', "vram-reserve-mib=$($m.reserve)", '--set', 'STRATA_RESIDENT_HEADROOM_GIB=4', '--set', 'STRATA_PLE_AUTO_RAM=0')
+    $family, $vision, $drafting = if ($m.family) { $m.family, $m.vision, $m.drafting } else { 'qwen4-35b-a3b', 'on', 'dflash2' }
+    $set = if ($m.set) { $m.set } else { "vram-reserve-mib=$($m.reserve)", 'STRATA_RESIDENT_HEADROOM_GIB=4', 'STRATA_PLE_AUTO_RAM=0' }
+    $a = @('launch', '--family', $family, '--model', $m.model)
+    if ($m.path) { $a += @('--model-path', $m.path, '--custom-label', $Preset) }
+    $a += @('--data-dir', 'D:\Models\_strata', '--context', '256k', '--vision', $vision, '--drafting', $drafting, '--effort', $m.effort,
+            '--access', 'local', '--port', '8890', '--tune', 'skip', '--save-preset', $Preset, '--no-tui', '--yes')
+    foreach ($v in $set) { $a += @('--set', $v) }
 } else {
     if (-not $Model) { throw "presets.ps1: '$Preset' is not one of $($known.Keys -join ', '); give -Model (and -Family) for another model" }
     $a = @('launch')
