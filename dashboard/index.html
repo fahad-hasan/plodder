@@ -1881,6 +1881,17 @@ function v2TaskCard(d, t, r, tot) {
   </div>`;
 }
 
+/** A step's tool calls, one line each; the same call repeated in a row is one line with a count (11 edits of one file). */
+function toolLines(tools) {
+  const runs = [];
+  for (const t of tools) {
+    const note = t.status && t.status !== "completed" ? t.status : "", last = runs.at(-1);
+    if (last && last.name === t.name && last.brief === t.brief && last.note === note) last.n++;
+    else runs.push({ name: t.name, brief: t.brief, note, n: 1 });
+  }
+  return runs.map((r) => `<div class="tools">${esc(r.name)} ${esc(r.brief)}${r.n > 1 ? ` <span class="muted">×${r.n}</span>` : ""}${r.note ? ` <span class="muted">(${esc(r.note)})</span>` : ""}</div>`).join("");
+}
+
 function feedHtml(d) {
   if (!d.feed?.length) return "";
   const slot = stats?.slots?.[0];
@@ -1889,7 +1900,7 @@ function feedHtml(d) {
     const steps = f.steps.map((st) => `<div class="step">
       <div class="row"><time class="muted small">${clock(st.at)}</time><span class="grow small">${st.tools.length ? "" : esc(st.text.slice(0, 120)) || "(thinking only)"}</span>
         <span class="small muted">${kt(st.out)} tok · ${tps(st.genMs > 0 ? st.out / (st.genMs / 1000) : 0)} · ctx ${kt(st.ctx)}</span></div>
-      ${st.tools.map((t) => `<div class="tools">${esc(t.name)} ${esc(t.brief)}${t.status && t.status !== "completed" ? ` <span class="muted">(${esc(t.status)})</span>` : ""}</div>`).join("")}
+      ${toolLines(st.tools)}
       ${st.tools.length && st.text ? `<div class="small" style="margin-top:3px">${esc(st.text)}</div>` : ""}
       ${st.thinkTail || st.tools.some((t) => t.tail) ? `<details data-key="st-${esc(f.session)}-${st.at}"><summary>thinking and tool output</summary>${st.thinkTail ? `<pre>${esc(st.thinkTail)}</pre>` : ""}${st.tools.filter((t) => t.tail).map((t) => `<pre>${esc(t.name)}: ${esc(t.tail)}</pre>`).join("")}</details>` : ""}
     </div>`).join("");

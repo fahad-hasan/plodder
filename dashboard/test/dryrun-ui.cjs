@@ -95,6 +95,16 @@ function startEnv() {
     await p.goto(`${DASH}/#queue`);
     await p.waitForTimeout(3000);
 
+    // A step's repeated tool calls are one line with a count; a different file, a failed call or a later repeat gets its own line.
+    const toolText = await p.evaluate(() => {
+      const t = (name, brief, status = 'completed') => ({ name, brief, status }), a = 'src\\a.js', b = 'src\\b.js';
+      const el = document.createElement('div');
+      el.innerHTML = feedHtml({ now: 2, feed: [{ task: 't1', phase: 'code', session: 'ses_12345678', steps: [{ at: 1, out: 9, genMs: 1, ctx: 9, text: '', thinkTail: '',
+        tools: [t('edit', a), t('edit', a), t('edit', a), t('edit', a, 'error'), t('edit', b), t('read', b), t('edit', a)] }] }] });
+      return [...el.querySelectorAll('.tools')].map((x) => x.textContent).join(' | ');
+    });
+    expect('repeated tool calls are counted', toolText, 'edit src\\a.js ×3 | edit src\\a.js (error) | edit src\\b.js | read src\\b.js | edit src\\a.js');
+
     // The page repaints every 5 s, which can replace a card under an element screenshot: try again.
     const shot = async (name, loc) => {
       const f = path.join(OUT, `${name}.png`);
