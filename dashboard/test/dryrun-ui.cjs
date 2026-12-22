@@ -331,6 +331,9 @@ function startEnv() {
     await p.goto(p.url().split('#')[0] + '#projects/sess%3A' + gst2.steps[4].sessions[0]); await p.waitForTimeout(2500);
     // Recent steps and Screenshots are two tabs (operator 2026-12-19); the second is the same gallery as the queue's.
     expect('session page: steps tab shown first', String(await p.locator('#main .spane[data-spane="steps"]').isVisible()), 'true');
+    // No name line above the steps: the page's own heading has it, with Open (operator 2026-12-22).
+    expect('session page: no session line above the steps', String(await p.locator('#main .spane[data-spane="steps"] .tid').count()), '0');
+    expect('session page: Open is still in the heading', String(await p.locator('#main a, #main button').filter({ hasText: /^\s*Open/ }).count() > 0), 'true');
     await p.locator('#main [data-stab="shots"]').click();
     await waitUntil('session screenshots tab shows', async () => await p.locator('#main .spane[data-spane="shots"] .shotgrid .shot').first().isVisible().catch(() => false));
     expect('session page gallery: the pictures saved since the session started', String(await p.locator('#main .shotgrid .shot').count()), '2');

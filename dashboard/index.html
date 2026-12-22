@@ -1371,7 +1371,7 @@ function sessionTabs(d, feed) {
 }
 function sessionDetailHtml(d) {
   const st = d.stats ?? {};
-  const feed = { now: d.now, feed: [{ session: d.id, task: d.harness ? "harness" : (d.agent || "session"), phase: d.title, live: d.busy ? d.live : null, steps: d.steps ?? [] }] };
+  const feed = { now: d.now, feed: [{ session: d.id, bare: true, live: d.busy ? d.live : null, steps: d.steps ?? [] }] };
   const run = d.harness ? runOfSession({ dir: d.dir, created: d.created }, runs) : null;
   const proj = run?.label ?? String(d.dir || "").split(/[\\/]/).filter(Boolean).pop() ?? "project";
   const crumb = `<div class="crumb"><span class="crumbl" data-sel="dir:${esc(d.dir)}" role="button" tabindex="0">${esc(proj)}</span>${run ? `<span>\u203a</span><span class="crumbl" data-sel="${esc(key(run))}" data-open-tab="sessions" role="button" tabindex="0">Harness run \u00b7 ${esc(fmtDate(run.created))}</span>` : ""}<span>\u203a</span>${esc(cleanTitle(d.title || "session"))}</div>`;
@@ -1904,7 +1904,9 @@ function feedHtml(d) {
       ${st.tools.length && st.text ? `<div class="small" style="margin-top:3px">${esc(st.text)}</div>` : ""}
       ${st.thinkTail || st.tools.some((t) => t.tail) ? `<details data-key="st-${esc(f.session)}-${st.at}"><summary>thinking and tool output</summary>${st.thinkTail ? `<pre>${esc(st.thinkTail)}</pre>` : ""}${st.tools.filter((t) => t.tail).map((t) => `<pre>${esc(t.name)}: ${esc(t.tail)}</pre>`).join("")}</details>` : ""}
     </div>`).join("");
-    return `<div class="card"><div class="row"><span class="tid">${esc(f.task)}</span><span class="grow">${esc(f.phase)}</span><code class="muted">${esc(f.session.slice(-8))}</code>${openBtn(f.session, "Open")}</div>${liveLine}
+    // bare: the session page, whose heading already has the name, the agent and Open (operator 2026-12-22).
+    const head = f.bare ? "" : `<div class="row"><span class="tid">${esc(f.task)}</span><span class="grow">${esc(f.phase)}</span><code class="muted">${esc(f.session.slice(-8))}</code>${openBtn(f.session, "Open")}</div>`;
+    return `<div class="card">${head}${liveLine}
       <div style="margin-top:6px">${steps || '<p class="empty">No finished steps yet.</p>'}</div></div>`;
   }).join("");
 }
