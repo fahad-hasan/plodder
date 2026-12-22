@@ -246,7 +246,9 @@ async function ctxLimit(model: string | undefined, directory: string): Promise<n
   if (!c || Date.now() - c.at > (find(c.limits) ? 60_000 : 3000)) {
     let limits = c?.limits ?? new Map<string, number>();
     try {
-      const r = await fetch(`${cfg.opencode}/api/model?location%5Bdirectory%5D=${encodeURIComponent(directory)}`, { headers: { Authorization: authHeader() }, signal: AbortSignal.timeout(5000) });
+      const ask = (query: string) => fetch(`${cfg.opencode}/api/model${query}`, { headers: { Authorization: authHeader() }, signal: AbortSignal.timeout(5000) });
+      let r = await ask(`?location%5Bdirectory%5D=${encodeURIComponent(directory)}`);
+      if (r.status === 404) r = await ask("");   // the folder is gone
       if (r.ok) limits = new Map((((await r.json()) as any).data ?? []).map((m: any) => [`${m.providerID}/${m.id}`, m.limit?.context ?? 0]));
     } catch { /* OpenCode down: the last list stays */ }
     limitCache.set(directory, c = { at: Date.now(), limits });

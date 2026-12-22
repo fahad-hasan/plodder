@@ -82,8 +82,8 @@ export class FakeOC {
   readonly sessions = new Map<string, FakeSession>();
   readonly calls: FakeCall[] = [];
   script?: Script;
-  /** Folder -> "provider/model" -> context limit (GET /api/model). */
-  models: Record<string, Record<string, number>> = {};
+  /** Folder ("" without one) -> "provider/model" -> context limit (GET /api/model); null: the folder is gone (404). */
+  models: Record<string, Record<string, number> | null> = {};
   behave = false;
   private server: ReturnType<typeof Bun.serve>;
   private seq = 0;
@@ -132,6 +132,7 @@ export class FakeOC {
     }
     if (p === "/api/agent") return json({ data: [] });
     // Models per folder, as OpenCode answers: a folder's own opencode.json only counts with location[directory].
+    if (p === "/api/model" && this.models[url.searchParams.get("location[directory]") ?? ""] === null) return json({ _tag: "LocationNotFoundError" }, 404);
     if (p === "/api/model") return json({ data: Object.entries(this.models[url.searchParams.get("location[directory]") ?? ""] ?? {}).map(([k, context]) => ({ providerID: k.split("/")[0], id: k.split("/").slice(1).join("/"), limit: { context } })) });
     const m = /^\/api\/(experimental\/)?session\/([^/]+)\/(prompt|wait|message|interrupt|compact)$/.exec(p);
     const s = m ? this.sessions.get(m[2]) : undefined;

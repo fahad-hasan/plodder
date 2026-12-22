@@ -608,6 +608,11 @@ test("21. A session's context limit is that of the model it ran on, in its own f
   await limits();   // asked while OpenCode lists nothing yet (it just started): not remembered for long
   d.fake.models[dir] = { "llama/renamed": 131072, "openrouter/deepseek-flash-low": 1000000, "openrouter/other": 200000 };
   await settle([1000000, 131072]);   // the local model was renamed since: its provider's one model answers for it
+  const gone = d.project("c21gone");   // a folder deleted since: OpenCode's list without a folder
+  const g = await add("c21gone", [S("coder")], "Add a jump.");
+  end.sessions = (await waitTask(g.id, isState("done", "failed"), "done")).sessions;
+  d.fake.models[gone] = null; d.fake.models[""] = { "llama/local-coder": 262144 };
+  await settle([262144]);
   expectClean();
 }, T);
 
