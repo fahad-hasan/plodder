@@ -10,8 +10,8 @@
 #   NCX_CPU_EXPERTS=6, NCX_CPU_ADMIT=2             the CPU's 6 cores work on the experts that are not on the card
 #   NCX_KV_TYPE=q8                                 a smaller context cache, so more experts fit on the card
 #   STRATA_RAM_KEEP_GIB=6.3, NCX_RAM_KEEP_GIB=6    how much RAM stays free for Windows and the tests
-#   vram-reserve-mib 1536                          room for a browser test on the card: without it Windows moves 0.75 GiB of
-#                                                  the model to RAM for good and writing halves (34 -> 17 tok/s)
+#   vram-reserve-mib 1536                          room for other programs on the card: in one job Windows moved 0.75 GiB
+#                                                  of the model to RAM at 1024 and writing halved (cause unproven)
 # No drafting: it runs at temperature 0 only and gained 11 %. Effort low: max took 4 times as long on a real job.
 # The Q6 needs no --ple: Strata reads ThinkingCap's part 2, the Q8_0 n-gram table.
 #
