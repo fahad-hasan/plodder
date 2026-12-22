@@ -231,20 +231,27 @@ function ocModel(provider: string, id: string): { name: string; cost: any } | nu
   }
   return ocCfg.models.get(`${provider}/${id}`) ?? (provider ? null : [...ocCfg.models.entries()].find(([k]) => k.endsWith("/" + id))?.[1] ?? null);
 }
-/** A model's context limit as OpenCode has it for that folder (a project's own opencode.json can add models), asked at
- *  most once a minute per folder; null when OpenCode does not list the model. */
+/** A model's context limit as OpenCode has it for that folder (a project's own opencode.json can add models). The list
+ *  is asked at most once a minute per folder, every 3 s while the model is missing from it (OpenCode lists nothing just
+ *  after a start). A model renamed since gets the limit of its provider's only model; null when nothing fits. */
 const limitCache = new Map<string, { at: number; limits: Map<string, number> }>();
 async function ctxLimit(model: string | undefined, directory: string): Promise<number | null> {
+  if (!model) return null;
+  const find = (l?: Map<string, number>) => {
+    if (!l) return null;
+    const same = [...l].filter(([k]) => k.startsWith(model.split("/")[0] + "/"));
+    return l.get(model) || (same.length === 1 ? same[0][1] : 0) || null;
+  };
   let c = limitCache.get(directory);
-  if (!c || Date.now() - c.at > 60_000) {
+  if (!c || Date.now() - c.at > (find(c.limits) ? 60_000 : 3000)) {
+    let limits = c?.limits ?? new Map<string, number>();
     try {
       const r = await fetch(`${cfg.opencode}/api/model?location%5Bdirectory%5D=${encodeURIComponent(directory)}`, { headers: { Authorization: authHeader() }, signal: AbortSignal.timeout(5000) });
-      if (!r.ok) throw new Error(`models HTTP ${r.status}`);
-      c = { at: Date.now(), limits: new Map((((await r.json()) as any).data ?? []).map((m: any) => [`${m.providerID}/${m.id}`, m.limit?.context ?? 0])) };
-    } catch { c = { at: Date.now(), limits: c?.limits ?? new Map() }; }
-    limitCache.set(directory, c);
+      if (r.ok) limits = new Map((((await r.json()) as any).data ?? []).map((m: any) => [`${m.providerID}/${m.id}`, m.limit?.context ?? 0]));
+    } catch { /* OpenCode down: the last list stays */ }
+    limitCache.set(directory, c = { at: Date.now(), limits });
   }
-  return c.limits.get(model ?? "") || null;
+  return find(c.limits);
 }
 /** OpenRouter's billed spend for the key (GET /api/v1/key), asked at most once a minute. The key is read here from its
  *  file and never leaves the server. null when no key file is set up. */
