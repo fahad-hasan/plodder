@@ -137,6 +137,18 @@ describe("runChain", () => {
     expect(b.calls.find((c) => c.op === "create")!.text).toContain("effort low");
     expect(st.result).toBe("done");
   });
+  test("a local Planner's and Judge's effort reach their sessions; without one the agent's own model is used", async () => {
+    const effortModels = () => ({ low: "strata/m#low", high: "strata/m#high", xhigh: "strata/m#xhigh" });
+    const b = new FakeBackend(root, () => "NOTES\nnone");
+    onSpawn = (a) => { const o = arg(a, "--out"); if (o) { mkdirSync(o, { recursive: true }); writeFileSync(join(o, "plan.json"), "{}"); writeFileSync(join(o, "plan.md"), "# Plan"); } return 0; };
+    await runChain(chainFile([{ agent: "planner", model: "local", effort: "high" }, { agent: "judge", model: "local", effort: "low" }]), { ...deps(b), effortModels });
+    expect(arg(spawns[0], "--model")).toBe("strata/m#high");
+    expect(b.models).toEqual(["strata/m#low"]);
+  });
+  test("a Planner effort with no effort model fails the step before its command starts", async () => {
+    const st = await runChain(chainFile([{ agent: "planner", model: "local", effort: "high" }, { agent: "coder", model: "local" }]), { ...deps(new FakeBackend(root, () => "x")), effortModels: () => null });
+    expect(st.steps[0].status).toBe("failed"); expect(st.steps[0].error).toContain("effort high"); expect(spawns).toEqual([]);
+  });
   test("a Coder effort with no effort model fails the step instead of running at another level", async () => {
     const b = new FakeBackend(root, () => "Done.");
     const f = chainFile([{ agent: "coder", model: "local", effort: "high" }]);
@@ -211,6 +223,22 @@ describe("runChain", () => {
     expect(st.steps[1].status).toBe("done");
     expect(b.prompts("coder-local")[0].text).toContain("the button does nothing");
     expect(b.prompts("coder-local")[0].text).toContain("Input (Judge findings)");
+  });
+
+  // Operator 2026-12-22: a running Planner could not be opened, its session was only known once its command ended.
+  test("a running planner's session is in state.json before its command ends", async () => {
+    const f = chainFile([{ agent: "planner", model: "opus" }, coder]);
+    let live: string[] = [];
+    const spawn = async (argv: string[]) => {
+      const out = arg(argv, "--out");
+      writeFileSync(join(out, "sessions.json"), JSON.stringify({ sessions: ["p1"] }));
+      for (let i = 0; i < 40 && !live.length; i++) { await new Promise((r) => setTimeout(r, 100)); live = JSON.parse(readFileSync(join(dirname(f), "state.json"), "utf8")).steps[0].sessions; }
+      writeFileSync(join(out, "plan.json"), "{}"); writeFileSync(join(out, "plan.md"), "# Plan");
+      return 0;
+    };
+    const st = await runChain(f, { ...deps(new FakeBackend(root, () => "Done.")), spawn });
+    expect(live).toEqual(["p1"]);
+    expect(st.steps[0].sessions).toEqual(["p1"]);
   });
 
   test("planner asks when last", async () => {

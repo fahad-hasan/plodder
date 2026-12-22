@@ -34,6 +34,7 @@ export interface PlanResult { scope: Scope; answers: Record<string, string>; pla
 export interface PlannerOptions {
   backend: Backend;
   agent?: string;                       // the planner's OpenCode agent (default planner-local; cli.ts plan --agent)
+  model?: string;                       // its model entry, for an effort level (default the agent's own; cli.ts plan --model)
   root: string;                         // project directory
   request: string;
   testCommand: string;
@@ -280,7 +281,7 @@ export async function scopeStage(o: PlannerOptions): Promise<ScopeResult> {
   const domains = join(o.skillsDir, "domains");
   const briefs = briefFiles(domains);
   const briefExists = (slug: string) => briefs.some((b) => b.slug === slug);
-  const session = await o.backend.createSession(o.root, o.agent ?? PLANNER_AGENT, "harness: planner");
+  const session = await o.backend.createSession(o.root, o.agent ?? PLANNER_AGENT, "harness: planner", o.model);
 
   o.say?.("Scoping the request...");
   const briefList = briefs.length ? briefs.map((b) => `- ${b.slug}${b.draft ? " (draft)" : ""}: ${o.lenient ? b.title.replace(/[ \t]*\([^)]*\)[ \t]*$/, "") : b.title}`).join("\n") : "- none yet";

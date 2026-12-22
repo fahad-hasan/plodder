@@ -1710,7 +1710,7 @@ function turnTitle(t, d) {
 function safetyText(e) {
   if (e.type === "rollback") return `${e.reason || "rolled back"}${e.files?.length ? ` (${e.files.length} file${e.files.length === 1 ? "" : "s"} put back)` : ""}`;
   if (e.type === "regression") return `${e.command}: ${e.detail.split("\n").filter(Boolean).slice(-2).join(" ")}`;
-  if (e.type === "watchdog") return `no tool call for ${e.idleMin} min, nudged`;
+  if (e.type === "watchdog") return `no tool call for ${e.idleMin}m, nudged`;
   if (e.type === "deadline") return e.action || "run deadline passed";
   return `${e.source ? e.source + ": " : ""}${e.text}`;
 }
@@ -2343,11 +2343,11 @@ function topbar() {
 function qSub(t) {
   const q = nowd?.queue, pos = q?.order?.indexOf(t.id) ?? -1;
   if (t.state === "queued") {
-    if (pos === 0) return `<span class="warnt">next · ${esc(q.paused ? "queue paused" : String(q.status).replace(/^waiting: /, "").replace(/^running: .*/, "after the running task").replace(/^idle: nothing queued/, "starts after 1 min idle"))}</span>`;
+    if (pos === 0) return `<span class="warnt">next · ${esc(q.paused ? "queue paused" : String(q.status).replace(/^waiting: /, "").replace(/^running: .*/, "after the running task").replace(/^idle: nothing queued/, "starts after 1m idle"))}</span>`;
     return `queued #${pos + 1} · ${t.priority} priority`;
   }
   const stuck = nowd?.stalls?.[t.id];   // plan 2026-12-20-chain-stall-alert
-  if (t.state === "running" && stuck) return `<span class="warnt">stuck ${stuck.minutes} min · ${esc(stuck.why)}</span>`;
+  if (t.state === "running" && stuck) return `<span class="warnt">stuck ${mins(stuck.minutes)} · ${esc(stuck.why)}</span>`;
   if (t.state === "running") return `<span class="runt">${esc(chainNow(t))} · ${dur(Date.now() - (t.started ?? t.created))}</span>`;
   if (t.state === "questions") { const n = t.questions?.length ?? 0; return `<span class="warnt">${n} question${n === 1 ? "" : "s"} to answer</span>`; }
   if (t.state === "plan_ready") return `<span class="warnt">waits for your approval${t.step ? ` at step ${t.step}` : ""}</span>`;
@@ -2560,7 +2560,7 @@ function chainNow(t) {
 }
 const SSTAT = { pending: ["s-pending", "to do"], running: ["s-active", "working"], waiting: ["s-warn", "waits for you"], done: ["s-done", "done"], skipped: ["s-idle", "skipped"], failed: ["s-failed", "failed"] };
 const fileName = (p) => String(p ?? "").split(/[\\/]/).pop();
-const mins = (m) => m == null ? "" : m < 1 ? "under 1 min" : `${Math.round(m)} min`;
+const mins = (m) => { if (m == null) return ""; const r = Math.round(m); return m < 1 ? "under 1m" : r < 60 ? `${r}m` : `${Math.floor(r / 60)}h ${r % 60}m`; };
 /** One row per step: agent, model, status, minutes, findings, cost (cloud steps), output, note, error, its session. */
 function chainRows(t) {
   const c = chainCache[t.id], st = c?.state, costOf = new Map((costCache[t.id]?.sessions ?? []).map((x) => [x.id, x.cost]));
@@ -2675,7 +2675,7 @@ function nowHtml() {
   // A running chain gone quiet for 20 minutes (plan 2026-12-20-chain-stall-alert): said before anything else.
   for (const [id, st] of Object.entries(d?.stalls ?? {})) {
     const t = qTasks().find((x) => x.id === id);
-    if (t) h += `<div class="nowcard rest" data-qtask="${esc(id)}" role="button" tabindex="0"><div class="row nowrap"><span class="dot bad"></span><b class="grow">Chain stuck for ${st.minutes} min</b></div>
+    if (t) h += `<div class="nowcard rest" data-qtask="${esc(id)}" role="button" tabindex="0"><div class="row nowrap"><span class="dot bad"></span><b class="grow">Chain stuck for ${mins(st.minutes)}</b></div>
       <div class="small muted" style="margin-top:6px">${esc(dname(t.dir))} · step ${st.step}: ${esc(st.why)}</div></div>`;
   }
   if (w.length) {
@@ -2850,10 +2850,10 @@ const madeModels = (k) => Object.keys(regAgent(k)?.models ?? {}).filter((m) => m
 /** A preset's step on a model that was not made moves to the agent's local model, or goes when it has none. */
 const onMade = (s) => s.agent === "approval" || made(s.agent, s.model) ? s : made(s.agent, "local") ? { ...s, model: "local" } : null;
 const tplSteps = (t) => rules().withAutoCoders(t[2].map((s) => onMade({ ...s })).filter(Boolean));
-// Effort per local Coder step (plan 2026-12-15-coder-effort-dropdown): the loaded model's own level (its preset) unless
+// Effort per local Planner, Coder and Judge step (plan 2026-12-15-coder-effort-dropdown): the loaded model's own level (its preset) unless
 // the operator picks one (operator 2026-12-22; was High). A step without a pick carries no effort.
 const EFFORT_LEVELS = [["", "Model default"], ["low", "Low"], ["high", "High"], ["xhigh", "Extra high"]];
-const takesEffort = (s) => rules().takesEffort ? rules().takesEffort(s) : ((s.agent === "coder" || s.agent === "task-coder") && s.model === "local") || s.agent === "visual-review";
+const takesEffort = (s) => rules().takesEffort ? rules().takesEffort(s) : (["planner", "coder", "task-coder", "judge"].includes(s.agent) && s.model === "local") || s.agent === "visual-review";
 const effortOf = (s) => s.effort ?? "";
 let atTplPrev = "change";
 function atTemplate() {

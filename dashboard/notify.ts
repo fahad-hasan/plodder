@@ -7,7 +7,7 @@ export interface TaskSnap { id: string; project: string; title: string; state: s
 export interface Note { title: string; body: string; tag: string; task?: string }
 
 const FINISHED = ["done", "failed", "cancelled"];
-const mins = (m?: number) => `${Math.max(0, Math.round(m ?? 0))} min`;
+const mins = (m?: number) => { const r = Math.max(0, Math.round(m ?? 0)); return r < 60 ? `${r}m` : `${Math.floor(r / 60)}h ${r % 60}m`; };
 const firstLine = (s?: string) => String(s ?? "").split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? "";
 
 /** The notifications between two looks at the chains. `prev` null is the first look: it only records. */

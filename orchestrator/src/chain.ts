@@ -439,11 +439,9 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     const b = deps.backend;
     if (s.ended) return said(await b.lastTurn({ id: s.sessions.at(-1)! }));
     if (!s.sent && s.next === undefined) {
-      // A local Coder step's effort (plan 2026-12-15-coder-effort-dropdown): the session runs on that effort's entry of
-      // the live model; without its entry the step fails rather than run at another level.
       const effort = who.model === "local" ? who.effort : undefined;
-      const effortModel = effort ? (deps.effortModels ?? effortFile)()?.[effort] : undefined;
-      if (effort && !effortModel) return { fail: `effort ${effort}: the local model has no effort entry (run opencode\\apply-config.ps1)` };
+      const { model: effortModel, fail } = effortEntry(effort);
+      if (fail) return { fail };
       const text = await first();
       const ses = await b.createSession(dir, `${who.agent}-${who.model}`, `harness: chain ${chain.task} step ${i + 1} ${who.title} (${modelLabel(who.model)}${effort ? `, effort ${effort}` : ""})`, effortModel);
       s.sessions.push(ses.id);
@@ -703,6 +701,12 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
 
   /** Through `cli.ts plan`: --ask (then --continue per answered round) when nothing automatic follows, else
    *  --accept-recommendations. A second question round waits again at the same step. */
+  /** A local step's effort (plan 2026-12-15-coder-effort-dropdown): its session runs on that effort's entry of the live
+   *  model; without its entry the step fails rather than run at another level. */
+  function effortEntry(effort?: Effort): { model?: string; fail?: string } {
+    const model = effort ? (deps.effortModels ?? effortFile)()?.[effort] : undefined;
+    return effort && !model ? { fail: `effort ${effort}: the local model has no effort entry (run opencode\\apply-config.ps1)` } : { model };
+  }
   async function plannerStep(i: number): Promise<Outcome> {
     const step = chain.steps[i] as Exclude<Step, { agent: "approval" }>;
     const s = st.steps[i];
@@ -714,14 +718,18 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     const hasPlan = () => existsSync(join(pdir, "plan.json"));
     const round = () => (existsSync(scopeF) ? readJson(scopeF).round ?? 1 : 0);
     const collect = () => {
-      for (const f of ["scope.json", "meta.scope.json", "meta.followup.json", "meta.json"]) {
+      for (const f of ["sessions.json", "scope.json", "meta.scope.json", "meta.followup.json", "meta.json"]) {
         const p = join(pdir, f);
         if (!existsSync(p)) continue;
         for (const id of readJson(p).sessions ?? []) if (!s.sessions.includes(id)) s.sessions.push(id);
       }
     };
+    const { model, fail } = effortEntry(step.model === "local" ? step.effort : undefined);
+    if (fail) throw new Error(fail);
     const plan = async (args: string[]) => {
-      const code = await deps.spawn([process.execPath, "run", CLI, "plan", dir, ...args, "--agent", `planner-${step.model}`], dir);
+      // The session is recorded while the command works, so Plodder can open it (a file half written is read next time).
+      const live = setInterval(() => { const n = s.sessions.length; try { collect(); } catch { /* next time */ } if (s.sessions.length > n) save(); }, 1000);
+      const code = await deps.spawn([process.execPath, "run", CLI, "plan", dir, ...args, "--agent", `planner-${step.model}`, ...(model ? ["--model", model] : [])], dir).finally(() => clearInterval(live));
       collect();
       save();
       if (code !== 0) throw new Error(`cli.ts plan exited ${code}`);

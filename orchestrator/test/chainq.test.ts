@@ -312,7 +312,7 @@ describe("queue: chain tasks", () => {
     expect(t.chain).toEqual([{ agent: "coder", model: "local", effort: "low" }, { agent: "visual-review", model: "opus" }, { agent: "coder", model: "local", effort: "high" }, { agent: "task-coder", model: "local" }]);
     expect(readJ(join(proj, ".harness", "chains", t.id, "chain.json")).steps[0]).toEqual({ agent: "coder", model: "local", effort: "low" });
     expect(q.add({ dir: proj, text: "x", kind: "chain", steps: [{ agent: "coder", model: "local", effort: "max" }] }, "me")).toBe("step 1: Coder effort must be low, high or xhigh");
-    expect(q.add({ dir: proj, text: "x", kind: "chain", steps: [{ agent: "judge", model: "local", effort: "low" }] }, "me")).toBe("step 1: Judge takes no effort setting");
+    expect(q.add({ dir: proj, text: "x", kind: "chain", steps: [{ agent: "judge", model: "opus", effort: "low" }] }, "me")).toBe("step 1: Judge takes no effort setting");
     expect(q.add({ dir: proj, text: "x", kind: "chain", steps: [{ agent: "investigate", model: "opus", effort: "low" }] }, "me")).toBe("step 1: Investigate takes no effort setting");
   });
 

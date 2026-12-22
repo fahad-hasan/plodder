@@ -239,12 +239,16 @@ describe("pendingJobs (plan 2026-12-15-background-shell-step-end)", () => {
 
 // plan 2026-12-15-coder-effort-dropdown
 describe("effort", () => {
-  test("only local Coders, local Task Coders and Visual Reviews take an effort", () => {
+  test("only local Planners, Coders, Task Coders and Judges, and Visual Reviews, take an effort", () => {
     expect(takesEffort({ agent: "coder", model: "local" })).toBe(true);
     expect(takesEffort({ agent: "task-coder", model: "local" })).toBe(true);
     expect(takesEffort({ agent: "visual-review", model: "opus" })).toBe(true);
     expect(takesEffort({ agent: "coder", model: "opus" })).toBe(false);
-    expect(takesEffort({ agent: "judge", model: "local" })).toBe(false);
+    expect(takesEffort({ agent: "judge", model: "local" })).toBe(true);
+    expect(takesEffort({ agent: "planner", model: "local" })).toBe(true);
+    expect(takesEffort({ agent: "judge", model: "opus" })).toBe(false);
+    expect(takesEffort({ agent: "planner", model: "opus" })).toBe(false);
+    expect(takesEffort({ agent: "quick-review", model: "local" })).toBe(false);
     expect(takesEffort({ agent: "approval" })).toBe(false);
   });
   test("a Visual Review's effort goes to its Coder rounds and comes back on collapse", () => {

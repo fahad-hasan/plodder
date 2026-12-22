@@ -140,7 +140,7 @@ Check 'same id again: unchanged' (Add-StackModel $sj (Join-Path $root 'stack.exa
 $e2 = New-ModelEntry ([pscustomobject]@{ Label = 'Other'; Context = $null; Vision = $true; Port = $null }) 'other'
 Check 'user models: added' (Add-StackModel $sj (Join-Path $root 'stack.example.json') $e2) 'added'
 Check 'both kept' ((@((Get-Content $sj -Raw | ConvertFrom-Json).models) | ForEach-Object { $_.id }) -join ',') 'strata-other,strata-my-q4'
-Check 'the rest of the file kept' ((Get-Content $sj -Raw | ConvertFrom-Json).agents.'judge-local'.effort) 'xhigh'
+Check 'the rest of the file kept' ((Get-Content $sj -Raw | ConvertFrom-Json).agents.'harness-judge'.effort) 'xhigh'
 
 # ---- 9. the launch file a preset made ----
 $t0 = (Get-Date).AddSeconds(-2)

@@ -45,9 +45,6 @@
   ],
   "agents": {
     "_notes": "Keys: a generated local agent id from opencode\\agents.json (<key>-local) or a hidden harness agent. History: roles.json in git before 2026-12-19.",
-    "judge-local": {
-      "effort": "xhigh"
-    },
     "harness-worker": {
       "effort": "high",
       "thinking": 6144

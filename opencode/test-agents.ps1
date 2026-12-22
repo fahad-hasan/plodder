@@ -95,9 +95,8 @@ try {
         Check 'judge-local allows shell' (Allowed 'judge-local' 'shell')
         Check 'coder-local allows edit and shell' ((Allowed 'coder-local' 'edit') -and (Allowed 'coder-local' 'shell'))
         Check "default_agent -eq coder-local (got: $($out.default_agent))" ($out.default_agent -eq 'coder-local')
-        # The coders run on the plain default model, as the old code agent did: no model key, so no effort or thinking.
-        foreach ($id in 'coder-local', 'task-coder-local') { Check "$id has no model key (default model, no effort/thinking)" (-not $agents.$id.PSObject.Properties['model']) }
-        Check "judge-local runs on the xhigh variant (got: $($agents.'judge-local'.model))" ([string]$agents.'judge-local'.model -eq 'strata/local#xhigh')
+        # The planner, coders and judge run on the plain default model (a chain step may pick an effort), as the old code agent did: no model key, so no effort or thinking.
+        foreach ($id in 'planner-local', 'coder-local', 'task-coder-local', 'judge-local') { Check "$id has no model key (default model, no effort/thinking)" (-not $agents.$id.PSObject.Properties['model']) }
         Check "harness-worker runs on high with a 6144 cap (got: $($agents.'harness-worker'.model))" ([string]$agents.'harness-worker'.model -eq 'strata/local#high-think6144')
         Check 'that variant caps thinking at 6144' ($out.provider.strata.models.local.variants.'high-think6144'.thinking_budget_tokens -eq 6144)
 

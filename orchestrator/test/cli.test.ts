@@ -29,9 +29,9 @@ describe("whoAnswers: operator-inclusive by default", () => {
 // The chain runner reads meta.json's sessions for the Planner step's cost: every session the plan command used,
 // the ask stage's and the --continue one's (plan 2026-12-12-agent-chains, Task 2).
 class ScriptedSessions implements Backend {
-  agents: string[] = [];
+  agents: string[] = []; models: (string | undefined)[] = [];
   private out = new Map<string, string>();
-  async createSession(_dir: string, agent: string): Promise<Session> { this.agents.push(agent); return { id: `ses_${this.agents.length}` }; }
+  async createSession(_dir: string, agent: string, _title?: string, model?: string): Promise<Session> { this.agents.push(agent); this.models.push(model); return { id: `ses_${this.agents.length}` }; }
   async prompt(s: Session, text: string) {
     const scope = { goal: "Build the small test product the request describes.", domain: "test product", domain_slug: "test-product",
       features: ["a", "b", "c", "d", "e"].map((name) => ({ name, priority: "must", reason: "in the request" })), questions: [] };
@@ -53,12 +53,14 @@ describe("plan: meta.json", () => {
     writeFileSync(answers, "{}");
     try {
       const b = new ScriptedSessions();
-      await planOnly(root, "Build a small test product.", { out, ask: true, lenient: true, backend: b, agent: "planner-opus" });
-      await planOnly(root, "", { cont: out, answersFile: answers, lenient: true, backend: b, agent: "planner-opus" });
+      await planOnly(root, "Build a small test product.", { out, ask: true, lenient: true, backend: b, agent: "planner-opus", model: "strata/local#high" });
+      await planOnly(root, "", { cont: out, answersFile: answers, lenient: true, backend: b, agent: "planner-opus", model: "strata/local#high" });
+      expect(b.models).toEqual(["strata/local#high", "strata/local#high"]);
       expect(existsSync(join(out, "plan.json"))).toBe(true);
       const meta = JSON.parse(readFileSync(join(out, "meta.json"), "utf8"));
       expect(meta.sessions.length).toBe(2);                 // the scope turn's session, then the plan's (--continue)
       expect(meta.sessions).toEqual(["ses_1", "ses_2"]);
+      expect(JSON.parse(readFileSync(join(out, "sessions.json"), "utf8")).sessions).toEqual(["ses_1", "ses_2"]);   // written at each first turn, for the chain's live view
       expect(b.agents).toEqual(["planner-opus", "planner-opus"]);
     } finally { rmSync(root, { recursive: true, force: true }); }
   });

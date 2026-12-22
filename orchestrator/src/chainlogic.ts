@@ -9,9 +9,10 @@ export type Step =
   | { agent: "visual-review"; model: ModelKey; rounds?: number; effort?: Effort }   // rounds: the form's dropdown, expanded on add; effort: its Coder rounds'
   | { agent: "approval" };
 
-/** A local Coder or Task Coder takes an effort level, and so does a Visual Review, for the Coder rounds it expands to. */
+/** A local Planner, Coder, Task Coder or Judge takes an effort level (none: the loaded model's own), and so does a Visual
+ *  Review, for the Coder rounds it expands to. */
 export const takesEffort = (s: { agent: string; model?: string }): boolean =>
-  ((s.agent === "coder" || s.agent === "task-coder") && s.model === "local") || s.agent === "visual-review";
+  (["planner", "coder", "task-coder", "judge"].includes(s.agent) && s.model === "local") || s.agent === "visual-review";
 
 const isReview = (s: Step) => s.agent === "judge" || s.agent === "quick-review" || s.agent === "investigate";
 

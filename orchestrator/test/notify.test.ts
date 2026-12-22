@@ -16,19 +16,19 @@ describe("chain notifications", () => {
     const a = snap("running", [["planner", "done"], ["coder", "running"], ["judge", "pending"]]);
     const b = snap("running", [["planner", "done"], ["coder", "done", { minutes: 49.2 }], ["judge", "running"]]);
     const c = snap("running", [["planner", "done"], ["coder", "done"], ["judge", "done", { minutes: 1.1, findings: 5 }]]);
-    expect(taskNotes(m(a), [b], label)).toEqual([{ title: "Islewright: Coder done", body: "49 min. Restyle the world", tag: "t1-2", task: "t1" }]);
-    expect(taskNotes(m(b), [c], label)[0].body).toBe("1 min, 5 findings. Restyle the world");
+    expect(taskNotes(m(a), [b], label)).toEqual([{ title: "Islewright: Coder done", body: "49m. Restyle the world", tag: "t1-2", task: "t1" }]);
+    expect(taskNotes(m(b), [c], label)[0].body).toBe("1m, 5 findings. Restyle the world");
   });
 
   test("the chain ending is one notification with minutes and cost; its last step is folded in", () => {
     const a = snap("running", [["coder", "done"], ["coder", "running"]]);
     const b = snap("done", [["coder", "done"], ["coder", "done", { minutes: 54.5 }]], { minutes: 106.3, cost: 1.5788 });
-    expect(taskNotes(m(a), [b], label)).toEqual([{ title: "Islewright: chain done", body: "2 steps, 106 min, $1.58. Restyle the world", tag: "t1-end", task: "t1" }]);
+    expect(taskNotes(m(a), [b], label)).toEqual([{ title: "Islewright: chain done", body: "2 steps, 1h 46m, $1.58. Restyle the world", tag: "t1-end", task: "t1" }]);
   });
 
   test("a local-only chain says no cost", () => {
     const b = snap("done", [["coder", "done"]], { minutes: 30, cost: 0 });
-    expect(taskNotes(m(snap("running", [["coder", "running"]])), [b], label)[0].body).toBe("1 step, 30 min. Restyle the world");
+    expect(taskNotes(m(snap("running", [["coder", "running"]])), [b], label)[0].body).toBe("1 step, 30m. Restyle the world");
   });
 
   test("a failed chain names the failed step and the first line of the error", () => {
@@ -89,9 +89,9 @@ describe("downs", () => {
     const w = new DownWatch(120_000);
     expect(w.update("The model server", false, 0)).toBeNull();
     expect(w.update("The model server", false, 119_000)).toBeNull();
-    expect(w.update("The model server", false, 120_000)).toEqual({ title: "The model server is down", body: "Not answering for 2 min.", tag: "down-The model server" });
+    expect(w.update("The model server", false, 120_000)).toEqual({ title: "The model server is down", body: "Not answering for 2m.", tag: "down-The model server" });
     expect(w.update("The model server", false, 400_000)).toBeNull();
-    expect(w.update("The model server", true, 410_000)).toEqual({ title: "The model server is back up", body: "Down for 7 min.", tag: "down-The model server" });
+    expect(w.update("The model server", true, 410_000)).toEqual({ title: "The model server is back up", body: "Down for 7m.", tag: "down-The model server" });
   });
 
   test("a blip under 2 minutes says nothing either way", () => {
@@ -139,7 +139,7 @@ describe("stalls", () => {
     const w = new StallWatch();
     expect(w.update(inp(q), t0 + 19 * MIN)).toBeNull();
     const n = w.update(inp(q), t0 + 20 * MIN)!;
-    expect(n.title).toBe("racer: Coder stuck for 20 min");
+    expect(n.title).toBe("racer: Coder stuck for 20m");
     expect(n.body).toBe("The step finished its turn; the chain waits for the background job `node server.mjs`. Add two new tracks");
     expect(n.task).toBe("t1");
     expect(w.update(inp(q), t0 + 30 * MIN)).toBeNull();
@@ -149,7 +149,7 @@ describe("stalls", () => {
     const w = new StallWatch();
     w.update(inp(q), t0 + 20 * MIN);
     expect(w.update(inp(q), t0 + 79 * MIN)).toBeNull();
-    expect(w.update(inp(q), t0 + 80 * MIN)?.title).toBe("racer: Coder stuck for 80 min");
+    expect(w.update(inp(q), t0 + 80 * MIN)?.title).toBe("racer: Coder stuck for 1h 20m");
   });
 
   test("moving again when it is no longer quiet, or the chain went on to another step; nothing if it was never said", () => {
@@ -157,7 +157,7 @@ describe("stalls", () => {
     w.update(inp(q), t0 + 25 * MIN);
     const n = w.update(inp(null), t0 + 31 * MIN)!;
     expect(n.title).toBe("racer: Coder moving again");
-    expect(n.body).toBe("After 31 min. Add two new tracks");
+    expect(n.body).toBe("After 31m. Add two new tracks");
     expect(w.update(inp(null), t0 + 32 * MIN)).toBeNull();
     w.update(inp(q), t0 + 40 * MIN);
     expect(w.update(inp({ since: t0 + 41 * MIN, why: "x" }, 3), t0 + 42 * MIN)?.title).toBe("racer: Coder moving again");

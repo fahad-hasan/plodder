@@ -60,9 +60,10 @@ export function whoAnswers(o: { cmd: string; planDir?: string; ask?: boolean; co
 // plan <dir> --continue <plandir>    after --ask, with --answers (letters or text; {} accepts the recommendations):
 //                                    round 2 questions if the answers unlocked any (at most once), else stage 2
 // --agent <id>                       the planner's OpenCode agent (default planner-local)
+// --model <provider/model#variant>    plan: its model entry, for an effort level (default the agent's own)
 // meta*.json and scope.json list `sessions`: every session the plan used so far, the ask stage's and each --continue's
 // (the chain runner sums their cost). `backend` is for tests; the command line talks to OpenCode.
-export async function planOnly(root: string, request: string, o: { answersFile?: string; out?: string; ask?: boolean; cont?: string; lenient?: boolean; agent?: string; backend?: Backend }) {
+export async function planOnly(root: string, request: string, o: { answersFile?: string; out?: string; ask?: boolean; cont?: string; lenient?: boolean; agent?: string; model?: string; backend?: Backend }) {
   const dir = o.cont ? resolve(o.cont) : o.out ? resolve(o.out) : join(root, ".harness", "plans", new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19));
   mkdirSync(dir, { recursive: true });
   const saved = o.cont ? JSON.parse(readFileSync(join(dir, "scope.json"), "utf8")) : null;
@@ -78,7 +79,7 @@ export async function planOnly(root: string, request: string, o: { answersFile?:
   const timeout = Number(process.env.HARNESS_TURN_TIMEOUT_MS ?? 45 * 60_000);   // planner turns: see PLAN_TIMEOUT_MS
   const turns: Turn[] = [];
   const turn = async (s: Session, text: string): Promise<Turn> => {
-    if (!sessions.includes(s.id)) sessions.push(s.id);
+    if (!sessions.includes(s.id)) { sessions.push(s.id); writeFileSync(join(dir, "sessions.json"), JSON.stringify({ sessions })); }   // now, so the chain shows it while it works
     await client.prompt(s, text);
     let t: Turn;
     try { await client.wait(s, timeout); t = await client.lastTurn(s); }
@@ -87,7 +88,7 @@ export async function planOnly(root: string, request: string, o: { answersFile?:
     return t;
   };
   const given = o.answersFile ? JSON.parse(readFileSync(o.answersFile, "utf8")) : undefined;
-  const opts: PlannerOptions = { backend: client, root, request, testCommand: detectTestCommand(root), repoMap: repoMap(root, 12_000), skillsDir: process.env.HARNESS_SKILLS_DIR ?? join(import.meta.dir, "..", "..", "skills"), turn, say, event , lenient: o.lenient, agent };
+  const opts: PlannerOptions = { backend: client, root, model: o.model, request, testCommand: detectTestCommand(root), repoMap: repoMap(root, 12_000), skillsDir: process.env.HARNESS_SKILLS_DIR ?? join(import.meta.dir, "..", "..", "skills"), turn, say, event , lenient: o.lenient, agent };
   const stats = () => ({ seconds: Math.round((Date.now() - started) / 1000), turns: turns.length, generated: turns.reduce((a, t) => a + t.outputTokens, 0), toolCalls: turns.reduce((a, t) => a + t.toolCalls, 0), sessions: [...sessions] });
   const metaFile = join(dir, o.ask ? "meta.scope.json" : "meta.json");
   try {
@@ -102,7 +103,7 @@ export async function planOnly(root: string, request: string, o: { answersFile?:
     }
     if (saved) {
       // A fresh session each time: everything is resent, so it works even if OpenCode restarted in between.
-      const session = await client.createSession(root, agent, "harness: planner (continued)");
+      const session = await client.createSession(root, agent, "harness: planner (continued)", o.model);
       const sr: ScopeResult = { scope: saved.scope, session, briefText: saved.briefText ?? "", briefPath: saved.briefPath, briefIsNew: !!saved.briefIsNew };
       const answers: Record<string, string> = { ...(saved.answers ?? {}), ...(given ? resolveAnswers(sr.scope, given) : {}) };
       if ((saved.round ?? 1) === 1 && given) {
@@ -207,7 +208,7 @@ async function main() {
   // --worker continuous is still accepted, so older scripts and queue jobs keep working.
   if (worker && worker !== "continuous") throw new Error("--worker phased is retired: runs are continuous (plan 2026-12-09-agent-names)");
   if (rest.includes("--worker-agent")) throw new Error("--worker-agent is retired: the worker is always harness-worker (plans 2026-12-09-agent-names, 2026-12-12-agent-chains)");
-  const planOpts = { answersFile: opt("--answers"), out: opt("--out"), cont: opt("--continue"), ask: flag("--ask"), lenient: true, agent: opt("--agent") };
+  const planOpts = { answersFile: opt("--answers"), out: opt("--out"), cont: opt("--continue"), ask: flag("--ask"), lenient: true, agent: opt("--agent"), model: opt("--model") };
   const planDir = opt("--plan");                 // plan-and-run: build an approved plan
   const acceptRecommendations = flag("--accept-recommendations"); // read before the request is joined from the rest
   const retryFailed = flag("--retry-failed");    // resume: run failed tasks again, even in a finished run
