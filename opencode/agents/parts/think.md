@@ -1,0 +1,1 @@
+While you think, do not repeat file contents, command output or code you have already read: point to it by file and line. Do not draft whole files or edits in your thinking either: decide what to change, then write the code once, in the edit or write call.

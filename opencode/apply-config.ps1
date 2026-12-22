@@ -146,6 +146,8 @@ $webPart = Join-Path $PSScriptRoot 'agents\parts\web.md'
 # Every generated agent, local and cloud, also gets the batch part: ask for the next files together, since each step
 # re-reads the conversation (time locally, money in the cloud; plan 2026-12-16-investigate-batch-reads).
 $batchPart = Join-Path $PSScriptRoot 'agents\parts\batch.md'
+# And the think part: thinking does not repeat file contents or draft the code twice (operator 2026-12-22).
+$thinkPart = Join-Path $PSScriptRoot 'agents\parts\think.md'
 # An agent that may call harness_report (the reviews) gets the report part: how to send its findings as data
 # (plan 2026-12-17-review-report-tool).
 $reportPart = Join-Path $PSScriptRoot 'agents\parts\report.md'
@@ -179,7 +181,7 @@ foreach ($a in $reg.agents) {
         }
         $promptPath = Join-Path $PSScriptRoot $prompt
         if (-not (Test-Path $promptPath)) { throw "agents.json: $id`: prompt file $prompt not found" }
-        $parts = @(if ($web.Count) { $webPart }) + @(if ($tools -contains 'harness_report') { $reportPart }) + @($batchPart)
+        $parts = @(if ($web.Count) { $webPart }) + @(if ($tools -contains 'harness_report') { $reportPart }) + @($batchPart, $thinkPart)
         if ($parts.Count) {
             $text = (Read-Text $promptPath).Replace('{{PLODDER}}', $Root).TrimEnd()
             foreach ($part in $parts) { $text += "`n`n" + (Read-Text $part) }

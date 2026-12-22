@@ -106,6 +106,9 @@ try {
         $webLine = (Get-Content (Join-Path $PSScriptRoot 'agents\parts\web.md') -TotalCount 1)
         $batchPart = Join-Path $PSScriptRoot 'agents\parts\batch.md'
         $batchLine = if (Test-Path $batchPart) { Get-Content $batchPart -TotalCount 1 } else { '(agents\parts\batch.md is missing)' }
+        # So does the think part: no file contents or finished code repeated while thinking (operator 2026-12-22).
+        $thinkPart = Join-Path $PSScriptRoot 'agents\parts\think.md'
+        $thinkLine = if (Test-Path $thinkPart) { Get-Content $thinkPart -TotalCount 1 } else { '(agents\parts\think.md is missing)' }
         $hiddenIds = @((Get-Content (Join-Path $PSScriptRoot 'agents.json') -Raw | ConvertFrom-Json).hidden)
         # The review agents report through harness_report and carry the report part; no other agent does
         # (plan 2026-12-17-review-report-tool).
@@ -124,6 +127,7 @@ try {
                 $hasBatch = (Get-Content $path -Raw).Contains($batchLine)
                 $wantBatch = $id -notin $hiddenIds
                 Check "$id batch part $(if ($wantBatch) { 'present' } else { 'absent' })" ($hasBatch -eq $wantBatch)
+                Check "$id think part $(if ($wantBatch) { 'present' } else { 'absent' })" ((Get-Content $path -Raw).Contains($thinkLine) -eq $wantBatch)
                 $wantReport = $id -in $reviewIds
                 Check "$id report part $(if ($wantReport) { 'present' } else { 'absent' })" ((Get-Content $path -Raw).Contains($reportLine) -eq $wantReport)
                 Check "$id harness_report $(if ($wantReport) { 'allowed' } else { 'not allowed' })" ((Allowed $id 'harness_report') -eq $wantReport)
