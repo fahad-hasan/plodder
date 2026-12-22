@@ -36,6 +36,8 @@ export interface StepState {
   // stall alert reads it), the jobs the step was asked once to stop, and those still running when the step ended.
   waitingJobs?: { commands: string[]; since: number };
   jobsAsked?: string[];
+  /** What the turn before that question said: the step's real report, which the short answer must not replace. */
+  saidBeforeJobs?: string;
   leftJobs?: string[];
   // plan 2026-12-20-visual-review-take-shots: a Visual Review's screenshot requests served, whether a further one was
   // refused, the shot taker in flight (its own turn state), and every shot-taker session (kept for cost and display).
@@ -49,7 +51,7 @@ export interface StepState {
   harnessRestored?: string[];
 }
 /** What converse() keeps per session line: the step's own, or a shot taker's. */
-export type TurnState = Pick<StepState, "sessions" | "sent" | "next" | "ended" | "turns" | "idle" | "capAsked" | "jobsAsked" | "waitingJobs" | "leftJobs" | "harnessSnap" | "harnessRestored">;
+export type TurnState = Pick<StepState, "sessions" | "sent" | "next" | "ended" | "turns" | "idle" | "capAsked" | "jobsAsked" | "saidBeforeJobs" | "waitingJobs" | "leftJobs" | "harnessSnap" | "harnessRestored">;
 /** `step` is the 1-based number of the step in progress (the last one once the chain is done). */
 /** `msgSeen`: how many lines of messages.jsonl (the operator's messages from Plodder) a step has been given. */
 export interface ChainState { step: number; steps: StepState[]; result?: "done" | "failed" | "stopped" | "waiting"; planOfRecord?: string; stopped?: boolean; msgSeen?: number }
@@ -435,7 +437,8 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     const who = slot ?? { agent: step.agent, model: step.model, effort: (step as { effort?: Effort }).effort, title: labelOf(step.agent), tag: step.agent, snap: () => tree(dir) };
     // A Visual Review's screenshot request ends its turn; one refused request later, requests are no longer answered.
     const wantsShots = (t: Turn) => own && step.agent === "visual-review" && !!t.shots && !st.steps[i].shotsRefused;
-    const said = (t: Turn, report = t.report): Said => ({ text: t.text, ...(report ? { report } : {}), ...(wantsShots(t) ? { shots: t.shots } : {}) });
+    const textOf = (t: Turn) => s.saidBeforeJobs ? `${s.saidBeforeJobs}\n\n${t.text}` : t.text;
+    const said = (t: Turn, report = t.report): Said => ({ text: textOf(t), ...(report ? { report } : {}), ...(wantsShots(t) ? { shots: t.shots } : {}) });
     const b = deps.backend;
     if (s.ended) return said(await b.lastTurn({ id: s.sessions.at(-1)! }));
     if (!s.sent && s.next === undefined) {
@@ -446,6 +449,7 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
       const ses = await b.createSession(dir, `${who.agent}-${who.model}`, `harness: chain ${chain.task} step ${i + 1} ${who.title} (${modelLabel(who.model)}${effort ? `, effort ${effort}` : ""})`, effortModel);
       s.sessions.push(ses.id);
       if (slot) (st.steps[i].shotSessions ??= []).push(ses.id);
+      delete s.saidBeforeJobs;
       Object.assign(s, { turns: 0, idle: 0, next: text });
       save();
     }
@@ -474,9 +478,12 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
       const r = await settle(b, ses, deps.now() + TURN_TIMEOUT_MS, deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))), deps.now, () => own && pendingMessages().length > 0, asked, onWait);
       if (guardRoot && s.harnessSnap) guardTurn(i, s, who.tag, ses.id);
       if (r.ask?.length) {
-        // Jobs still running 20 minutes after the turn ended: one turn asks the agent to stop the ones it does not need.
+        // Jobs still running 3 minutes after the turn ended: one turn asks the agent to stop the ones it does not need.
         const cmds = r.ask.map((j) => j.command);
         s.jobsAsked = [...asked, ...r.ask.map((j) => j.id)];
+        const last = await b.lastTurn(ses), told = last.text.trim();
+        if (last.report) report = last.report;
+        if (told) s.saidBeforeJobs = [s.saidBeforeJobs, told].filter(Boolean).join("\n\n");
         appendFileSync(join(cdir, "turns.jsonl"), JSON.stringify({ at: new Date(deps.now()).toISOString(), step: i + 1, agent: who.tag, session: ses.id, jobsAsked: cmds }) + "\n");
         say(`step ${i + 1}: background jobs still running ${JOB_IDLE_MS / 60_000} min after the turn ended, asking the agent: ${cmds.join(", ")}`);
         Object.assign(s, { next: STOP_JOBS(cmds), sent: false });
@@ -523,7 +530,7 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
       if (d.decision === "done") {
         s.ended = true; save();
         const left = s.leftJobs?.length ? `\n\nStill running when the step ended: ${s.leftJobs.map((c) => `\`${c}\``).join(", ")}` : "";
-        return { text: turn.text + left, ...(report ? { report } : {}) };
+        return { text: textOf(turn) + left, ...(report ? { report } : {}) };
       }
       if (d.decision === "stuck") { save(); return { fail: "stuck: 3 continue turns in a row changed no file" }; }
       if (s.turns >= MAX_TURNS) { save(); return { fail: `stopped at the ${MAX_TURNS}-turn cap` }; }

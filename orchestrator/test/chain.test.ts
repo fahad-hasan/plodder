@@ -940,6 +940,15 @@ describe("runChain", () => {
     expect(turns).toContain('"jobsAsked":["node server.mjs"]');
   });
 
+  test("the step's report survives the question about a leftover job: the next step reads both (RidgeRun job mxy0i5dxj509)", async () => {
+    const f = chainFile([coder, { agent: "quick-review", model: "opus" }]);
+    const b = new JobBackend(root, ({ text }) => (/still running/.test(text) ? "Stopped the server." : "Fixed the pile-up in src/ai.js."));
+    const st = await runChain(f, clocked(b, f));
+    const out = readFileSync(st.steps[0].output!, "utf8");
+    expect(out).toContain("Fixed the pile-up in src/ai.js.");
+    expect(out.indexOf("Fixed the pile-up")).toBeLessThan(out.indexOf("Stopped the server."));
+  });
+
   test("while it waits on a job the step says so in its state, and clears it when it moves on (plan 2026-12-20-chain-stall-alert)", async () => {
     const f = chainFile([coder]);
     const b = new JobBackend(root, ({ text }) => (/still running/.test(text) ? "Stopped the server." : "Done."));
