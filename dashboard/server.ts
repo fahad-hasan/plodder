@@ -133,7 +133,8 @@ interface Step {
 interface CloudPart { provider: string; model: string; cost: number; input: number; cached: number; output: number; reasoning: number; calls: number }
 interface CloudUse { cost: number; input: number; cached: number; output: number; reasoning: number; calls: number; models: string[];
   byModel: CloudPart[]; byDay: Record<string, Record<string, number>> }   // byDay: provider -> local date (YYYY-MM-DD) -> USD
-interface SessionSteps { steps: Step[]; live: { since: number; doing: string } | null; models: string[]; cloud: CloudUse | null }
+interface SessionSteps { steps: Step[]; live: { since: number; doing: string } | null; models: string[]; cloud: CloudUse | null;
+  /** The model that answered last, "provider/id". */ model?: string }
 /** One step's speeds: writing (tokens over writing time, steps with at least 1 s of it) and prompt reading (fresh
  *  tokens over the time to first token, steps that read more than 200 fresh tokens; the same rule as agg()).
  *  A step with no context recorded was cut off (run 11: the old turn timeout) and has no speed to show. */
@@ -230,6 +231,21 @@ function ocModel(provider: string, id: string): { name: string; cost: any } | nu
   }
   return ocCfg.models.get(`${provider}/${id}`) ?? (provider ? null : [...ocCfg.models.entries()].find(([k]) => k.endsWith("/" + id))?.[1] ?? null);
 }
+/** A model's context limit as OpenCode has it for that folder (a project's own opencode.json can add models), asked at
+ *  most once a minute per folder; null when OpenCode does not list the model. */
+const limitCache = new Map<string, { at: number; limits: Map<string, number> }>();
+async function ctxLimit(model: string | undefined, directory: string): Promise<number | null> {
+  let c = limitCache.get(directory);
+  if (!c || Date.now() - c.at > 60_000) {
+    try {
+      const r = await fetch(`${cfg.opencode}/api/model?location%5Bdirectory%5D=${encodeURIComponent(directory)}`, { headers: { Authorization: authHeader() }, signal: AbortSignal.timeout(5000) });
+      if (!r.ok) throw new Error(`models HTTP ${r.status}`);
+      c = { at: Date.now(), limits: new Map((((await r.json()) as any).data ?? []).map((m: any) => [`${m.providerID}/${m.id}`, m.limit?.context ?? 0])) };
+    } catch { c = { at: Date.now(), limits: c?.limits ?? new Map() }; }
+    limitCache.set(directory, c);
+  }
+  return c.limits.get(model ?? "") || null;
+}
 /** OpenRouter's billed spend for the key (GET /api/v1/key), asked at most once a minute. The key is read here from its
  *  file and never leaves the server. null when no key file is set up. */
 let cloudCache: { at: number; data: any } | null = null;
@@ -269,9 +285,10 @@ function parseSteps(messages: any[]): SessionSteps {
   const steps: Step[] = [];
   let live: SessionSteps["live"] = null;
   const models: string[] = [];   // every model that answered in this session, first use first (operator 2026-12-11)
-  let cloud: CloudUse | null = null;
+  let cloud: CloudUse | null = null, model = "", modelAt = -1;
   for (const m of messages) {
     if (m.type !== "assistant") continue;
+    if (m.model?.id && (m.time?.created ?? 0) >= modelAt) { model = `${m.model.providerID ?? ""}/${m.model.id}`; modelAt = m.time?.created ?? 0; }
     if (m.model?.id && !models.includes(m.model.id)) models.push(m.model.id);
     const parts: any[] = Array.isArray(m.content) ? m.content : [];
     const tools = parts.filter((p) => p.type === "tool").map((p) => ({ name: p.name, brief: toolBrief(p.state?.input), status: p.state?.status ?? "", tail: toolTail(p.state?.content) }));
@@ -307,7 +324,7 @@ function parseSteps(messages: any[]): SessionSteps {
     });
   }
   steps.sort((a, b) => a.at - b.at);
-  return { steps, live, models, cloud };
+  return { steps, live, models, cloud, model };
 }
 /** A served model id as a label from stack.json: OpenCode calls the model "local" (the default model's name), and each
  *  model's Strata name (its launch file's model_name, stack/strata.ts) is that model's name (a name with brackets shows
@@ -1116,7 +1133,7 @@ async function handle(req: Request, bunServer: any): Promise<Response | undefine
     return json({ project: f.p.name, label: names()[f.p.name] ?? f.p.name, id: url.searchParams.get("id"), state: st, stopped, events: events(join(f.runDir, "events.jsonl")), sessions: rs, sessionsAvailable: all.length > 0, images, taskStats, runStats: agg(per.flatMap((p) => p.steps)), feed,
       // Every step of the run's sessions, for the run charts: context and speeds, by session and agent role.
       chart: rs.flatMap((x, i) => per[i].steps.map((y) => ({ at: y.at, s: i, role: String(x.agent || x.phase || "").replace(/-v\d+$/, ""), ctx: y.ctx, ...stepSpeeds(y) }))).sort((a, b) => a.at - b.at),
-      nCtx: props?.nCtx ?? null, ...(v2 ? { v2 } : {}), now: Date.now() });
+      nCtx: await ctxLimit(per.filter((p) => p.model).sort((a, b) => (a.steps.at(-1)?.at ?? 0) - (b.steps.at(-1)?.at ?? 0)).at(-1)?.model, f.p.dir) ?? props?.nCtx ?? null, ...(v2 ? { v2 } : {}), now: Date.now() });
   }
   if (url.pathname === "/api/cloud") return json({ ...(await cloudSpend()), now: Date.now() });
   if (url.pathname === "/api/stats") {
@@ -1169,7 +1186,7 @@ async function handle(req: Request, bunServer: any): Promise<Response | undefine
       steps: sp.steps.slice(-20).reverse().map(({ at, end, out, genMs, ctx, tools, text, thinkTail, ttft }) => ({ at, end, out, genMs, ctx, tools, text, thinkTail, ttft })),
       // Every step, compact, for the charts: timing, size and how much of the output was thinking.
       chart: sp.steps.map((x) => ({ at: x.at, end: x.end, genEnd: x.at + x.ttft + x.genMs, ttft: x.ttft, genMs: x.genMs, out: x.out, ctx: x.ctx, ...stepSpeeds(x), think: x.thinkChars + x.otherChars ? x.thinkChars / (x.thinkChars + x.otherChars) : 0 })),
-      nCtx: props?.nCtx ?? 65536, now: Date.now(),
+      nCtx: await ctxLimit(sp.model, x.location?.directory ?? x.directory ?? "") ?? props?.nCtx ?? 65536, now: Date.now(),
     });
   }
   if (url.pathname === "/api/project-totals") {

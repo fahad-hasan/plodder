@@ -7,6 +7,7 @@
 //   GET  /api/session                           ?limit&directory -> {data: sessions} (time.busy / time.idle marks)
 //   POST /api/session/<id>/interrupt, /compact  recorded; an interrupt ends the turn in flight
 //   GET  /api/agent                             {data: []}
+//   GET  /api/model                             ?location[directory] -> {data: models with limit.context} (`models`)
 // plus /_fake/behave (POST: a stalling Coder now works) and /_fake/state (GET: sessions, prompts, calls) for the UI run.
 // Every call is recorded. Replies come from `script` (tests) or the default script, which reads directives in the
 // session's first prompt: `dry:<agent id>=<value>`, e.g. `dry:judge-deepseek=2` (two findings), `dry:judge-local=nonotes`
@@ -81,6 +82,8 @@ export class FakeOC {
   readonly sessions = new Map<string, FakeSession>();
   readonly calls: FakeCall[] = [];
   script?: Script;
+  /** Folder -> "provider/model" -> context limit (GET /api/model). */
+  models: Record<string, Record<string, number>> = {};
   behave = false;
   private server: ReturnType<typeof Bun.serve>;
   private seq = 0;
@@ -128,6 +131,8 @@ export class FakeOC {
       return json({ data: list.slice(0, Number(url.searchParams.get("limit") ?? 500)) });
     }
     if (p === "/api/agent") return json({ data: [] });
+    // Models per folder, as OpenCode answers: a folder's own opencode.json only counts with location[directory].
+    if (p === "/api/model") return json({ data: Object.entries(this.models[url.searchParams.get("location[directory]") ?? ""] ?? {}).map(([k, context]) => ({ providerID: k.split("/")[0], id: k.split("/").slice(1).join("/"), limit: { context } })) });
     const m = /^\/api\/(experimental\/)?session\/([^/]+)\/(prompt|wait|message|interrupt|compact)$/.exec(p);
     const s = m ? this.sessions.get(m[2]) : undefined;
     if (!m || !s) return json({ error: "not found" }, 404);

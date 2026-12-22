@@ -597,6 +597,17 @@ test("20. A build plan from the old Feature (auto) in .harness/runs [listed as B
 
 // The Stats page's own request. e14c38c named the fetch handler's second argument `server`, which hid the model-server
 // resolver of the same name, so /api/stats threw "server.current is not a function" (500) and Stats never loaded (2026-12-17).
+test("21. A session's context limit is that of the model it ran on, in its own folder [not the live local model's]", async () => {
+  const dir = d.project("c21");
+  d.fake.models[dir] = { "llama/local-coder": 131072, "openrouter/deepseek-flash-low": 1000000 };
+  const t = await add("c21", [S("research", "deepseek"), S("coder")], "What does the scoring do?");
+  const end = await waitTask(t.id, isState("done", "failed"), "done");
+  expect(end.state).toBe("done");
+  const page = async (id: string) => (await (await fetch(`http://127.0.0.1:${d.dashPort}/api/session?id=${id}`)).json()) as any;
+  expect(await Promise.all(end.sessions.map(async (id: string) => (await page(id)).nCtx))).toEqual([1000000, 131072]);
+  expectClean();
+}, T);
+
 test("/api/stats answers with the services list", async () => {
   const r = await fetch(`http://127.0.0.1:${d.dashPort}/api/stats?range=3600`);
   expect(r.status).toBe(200);
