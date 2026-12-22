@@ -8,7 +8,7 @@
 #   STRATA_PLE_AUTO_RAM=0             keeps the n-gram table out of RAM (plan 2026-12-08-strata-research)
 # The Q6 needs no --ple: Strata reads ThinkingCap's part 2, the Q8_0 n-gram table.
 #
-# Stop the model first (Stop stack), then:
+# Stop the model first (Stop model), then:
 #   presets.ps1 -Preset tcap-q6-k -Plan      what Strata would do; changes nothing
 #   presets.ps1 -Preset tcap-q6-k            set it up (or again, after a Strata update) and save the preset
 # Any other model (setup.ps1 uses this): -Preset is the name to save it under, plus the model as Strata lists it:

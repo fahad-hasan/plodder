@@ -32,6 +32,12 @@ describe("queue model controls", () => {
     expect(await queue().stack("restart")).toBeNull();
     expect(argsOf()).toContainEqual({ stack: "restart" });
   });
+  test("stop is the model only, and says so (plan 2026-12-22-model-separate-from-plodder)", async () => {
+    const q = queue();
+    expect(await q.stack("stop")).toBeNull();
+    expect(argsOf()).toEqual([{ stack: "stop" }]);
+    expect(q.view().stackAction).toBe("Stopping the model");
+  });
   test("refused while a queue task runs, a model load is under way, the model is working, or a session works", async () => {
     seed([{ state: "running", job: "t0-chain", pid: process.pid }]);
     expect(await queue().stack("restart")).toContain("Racer mountains");

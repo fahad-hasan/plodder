@@ -2,7 +2,8 @@
 # replaces llm_tray.ps1 and plodder_start.ps1). Plodder.exe (stack\Plodder.cs, built by install.ps1) runs it hidden
 # at logon. The icon is the mascot with a face per state (dashboard\icons\tray-<state>.png) and a status dot:
 #   up = the active model and OpenCode answer; partial = one of them; busy = an action is running; down = neither.
-# Right-click: activate a model (stack.json's defaultModel becomes it, then it loads), restart, stop, start
+# Right-click: activate a model (stack.json's defaultModel becomes it, then it loads), restart or stop it, start
+# or stop Plodder (OpenCode + dashboard), start
 # everything, the dashboard, stack.json, the README, the logs, a speed check. The menu rereads stack.json each time.
 #   plodder.ps1             the tray (one per desktop session)
 #   plodder.ps1 -StartAll   start every part that is down, never restart one that is up (the tray runs it hidden)
@@ -46,11 +47,11 @@ if ($StartAll) {
         "$name : not up after $waitSec s"; return $false
     }
     $active = if ($s) { $s.models | Where-Object { $_.id -eq $s.defaultModel } | Select-Object -First 1 }
-    # stack.ps1 starts the active model, OpenCode and Tailscale serve; it reloads nothing that is up.
+    # The UI first, so it is up while the model loads; stack.ps1 reloads nothing that is up.
     $r = @(
-        (Ensure 'Model and OpenCode' { $active -and (Test-Port ([int]$active.port)) -and (Test-Port (Get-Port $s 'opencode' 4096)) } { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $StackPs1 -Direct -Action Start } 1800)
+        (Ensure 'OpenCode and the dashboard' { (Test-Port (Get-Port $s 'opencode' 4096)) -and (Test-Port (Get-Port $s 'dashboard' 4097)) } { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $StackPs1 -Direct -Action StartApp } 60)
         (Ensure 'Web search' { Test-Port $SerpPort } { Start-ScheduledTask -TaskName HarnessSerp } 30)
-        (Ensure 'Dashboard' { Test-Port (Get-Port $s 'dashboard' 4097) } { Start-ScheduledTask -TaskName HarnessDashboard } 45)
+        (Ensure 'Model' { $active -and (Test-Port ([int]$active.port)) } { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $StackPs1 -Direct -Action Start } 1800)
     )
     foreach ($x in $r) { if ($x -is [bool] -and -not $x) { $ok = $false } }
     exit $(if ($ok) { 0 } else { 1 })
@@ -93,7 +94,7 @@ function Get-Tip([string]$key, $st) {
     $t = switch ($key) {
         'up'      { "Plodder $Dot $($st.Active.name)" }
         'busy'    { "Plodder $Dot $($script:busy.Label)..." }
-        'partial' { "Plodder $Dot partly running" }
+        'partial' { if ($st.OpencodeUp) { "Plodder $Dot model stopped" } else { "Plodder $Dot partly running" } }
         default   { "Plodder $Dot stopped" }
     }
     if ($t.Length -gt 63) { $t = $t.Substring(0, 60) + '...' }
@@ -185,7 +186,8 @@ function Get-QueueJob {
 function Show-Question([string]$text) {
     return [System.Windows.Forms.MessageBox]::Show($text, 'Plodder', 'YesNo', 'Warning') -eq [System.Windows.Forms.DialogResult]::Yes
 }
-# Activate, Restart model and Stop stack take the model away from a running queue job: ask first (operator 2026-12-20).
+# Activate, Restart model and Stop model take the model away from a running queue job, Stop Plodder takes OpenCode:
+# ask first (operator 2026-12-20).
 function Confirm-ModelChange([string]$action, [string]$effect = 'stops the model under it, and that step will likely fail') {
     $job = Get-QueueJob
     if (-not $job) { return $true }
@@ -224,7 +226,12 @@ function Build-Menu {
     }
     Add-Sep
     [void](Add-Item 'Restart model' { if (Confirm-ModelChange 'Restart model') { Start-Action $StackPs1 @('-Direct', '-Action', 'Restart') 'Restarting the model' } } (-not $busy -and [bool]$st.Active))
-    [void](Add-Item 'Stop stack' { if (Confirm-ModelChange 'Stop stack') { Start-Action $StackPs1 @('-Action', 'Stop') 'Stopping the stack' } } (-not $busy -and ($st.ModelUp -or $st.OpencodeUp)))
+    [void](Add-Item 'Stop model' { if (Confirm-ModelChange 'Stop model') { Start-Action $StackPs1 @('-Action', 'Stop') 'Stopping the model' } } (-not $busy -and ($st.ModelUp -or -not $st.Active)))   # an unreadable stack.json hides the state
+    Add-Sep
+    # The UI: OpenCode and the dashboard together; the model is left as it is (plan 2026-12-22-model-separate-from-plodder).
+    $dashUp = Test-Port (Get-Port $st.Stack 'dashboard' 4097)
+    [void](Add-Item 'Start Plodder' { Start-Action $StackPs1 @('-Direct', '-Action', 'StartApp') 'Starting Plodder' } (-not $busy -and -not ($st.OpencodeUp -and $dashUp)))
+    [void](Add-Item 'Stop Plodder' { if (Confirm-ModelChange 'Stop Plodder' 'stops OpenCode under it, and that step will likely fail') { Start-Action $StackPs1 @('-Action', 'StopApp') 'Stopping Plodder' } } (-not $busy -and ($st.OpencodeUp -or $dashUp)))
     [void](Add-Item 'Start everything' { Start-Action $PSCommandPath @('-StartAll') 'Starting everything' } (-not $busy))
     Add-Sep
     $dash = Get-Port $st.Stack 'dashboard' 4097

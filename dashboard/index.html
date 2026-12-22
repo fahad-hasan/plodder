@@ -2259,7 +2259,7 @@ function switching(d) {
   return { title, word, status: q.status ?? title, stop: word === "stopping", stackish: !!q.stackAction };
 }
 const switchBar = () => `<div class="meter indet" role="progressbar" aria-label="Model switch in progress"><i></i></div>`;
-/** The tray's model actions on the Stats page: activate a model (it becomes the active one), restart it, stop the stack.
+/** The tray's model actions on the Stats page: activate a model (it becomes the active one), restart it, stop it.
  *  The queue runs them as model jobs and refuses while work is going on; its status line says what is happening. */
 function modelCardHtml(d) {
   const ms = stackd?.models ?? [], errs = stackd?.errors ?? [];
@@ -2273,14 +2273,14 @@ function modelCardHtml(d) {
   const down = qv.loaded === "stopped" || d?.modelUp === false;
   const btn = (m) => !edit || busy || (m.live && !down) ? "" : `<button class="btn2 small" data-stack="start" data-model="${esc(m.id)}" data-name="${esc(m.name)}">${m.live ? "Start" : "Activate"}</button>`;
   const rows = ms.map((m) => `<div class="mdl-row"><b title="${esc(m.name)}">${esc(m.name)}</b>${m.live ? pill("s-active", sw?.stackish ? sw.word : down ? "active, stopped" : "active") : ""}${btn(m)}</div>`).join("");
-  const act = edit && !busy && !down ? `<div class="mact"><button class="btn2 small" data-stack="restart">Restart model</button><button class="btn2 small danger" data-stack="stop">Stop stack</button></div>` : "";
+  const act = edit && !busy && !down ? `<div class="mact"><button class="btn2 small" data-stack="restart">Restart model</button><button class="btn2 small danger" data-stack="stop">Stop model</button></div>` : "";
   const st = busy ? `<div class="small muted" style="margin-top:8px">${esc(qv.status ?? "")}</div>${switchBar()}` : d?.modelUp === false ? `<div class="small muted" style="margin-top:8px">Model not answering</div>` : "";
   return `<div class="card chart mcard"><div class="ct"><b>Model</b></div>${rows}${act}${st}</div>`;
 }
 async function stackClick(b) {
   const a = b.dataset.stack, name = b.dataset.name;
   const text = a === "start" ? `Activate ${name}? Queued chains will run on it. The model restarts (about a minute).`
-    : a === "restart" ? "Restart the active model? It is unavailable for about a minute." : "Stop the model stack? Nothing runs until a model is started again.";
+    : a === "restart" ? "Restart the active model? It is unavailable for about a minute." : "Stop the model? Projects and OpenCode stay up. It loads again when a queued job needs it, or when you press Start.";
   if (!(await askConfirm(text, a === "start" ? "Start" : a === "restart" ? "Restart" : "Stop", { danger: a === "stop" }))) return;
   await queueAction("stack", a === "start" ? { action: a, model: b.dataset.model } : { action: a });
 }

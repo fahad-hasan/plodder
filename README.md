@@ -65,7 +65,9 @@ The Plodder icon in the tray starts at logon (scheduled task `Plodder`). Its men
 
 - the models: the default is marked `(active)`, with a tick while it is loaded; **Activate** another makes it the
   default and loads it (if that load fails, the old default is put back)
-- **Restart model**, **Stop stack**, **Start everything** (whatever is down of: model, OpenCode, web search, dashboard)
+- **Restart model**, **Stop model**: the model only; the dashboard, OpenCode and running games stay up
+- **Start Plodder**, **Stop Plodder**: the dashboard and OpenCode together; the model is left as it is
+- **Start everything**: whatever is down of the dashboard, OpenCode, web search and the model
 - **Open dashboard**, **Edit settings (stack.json)**, **Open README**, **Open logs**
 - **Speed check** (below)
 
@@ -110,7 +112,7 @@ exclusion keeps model reads from being scanned. Their move there from `D:\LLM Mo
 
 ## Add a model
 
-Stop the model first (**Stop stack**). Strata's command is the desktop app's CLI (not the older one under
+Stop the model first (**Stop model**). Strata's command is the desktop app's CLI (not the older one under
 `%LOCALAPPDATA%\Strata\terminal`, which the app does not update):
 
 ```

@@ -14,14 +14,15 @@
 #   stack.ps1                              start the default model (or keep the running one)
 #   stack.ps1 -Action Start -Model <id>    start that model (swaps if another is loaded)
 #   stack.ps1 -Action Restart [-Model <id>]  reload even if it is loaded (after editing stack.json); no -Model: the default
-#   stack.ps1 -Action Stop                 stop the whole stack
+#   stack.ps1 -Action Stop                 stop the model only; OpenCode and the dashboard stay up
+#   stack.ps1 -Action StartApp | StopApp   the UI: OpenCode, its tailnet address and the dashboard; never the model
 #   stack.ps1 -Action Status | List        print status / the models
 # A Start or Restart checks stack.json first (a problem stops it, with one line per problem) and afterwards commits
 # stack.json to its own history repo, data\settings.git, if it changed ("stack.json: <changed keys>"), so git is the undo.
 # Exit code: 0 when the stack ends in the requested state, 1 otherwise. Log: data\logs\llm-stack.log.
 
 param(
-    [ValidateSet('Start', 'Restart', 'Stop', 'Status', 'List')][string]$Action = 'Start',
+    [ValidateSet('Start', 'Restart', 'Stop', 'StartApp', 'StopApp', 'Status', 'List')][string]$Action = 'Start',
     [string]$Model,
     [switch]$AutoStartAtLogon,
     [switch]$Worker,
@@ -32,6 +33,7 @@ param(
 . (Join-Path $PSScriptRoot 'trim.ps1')
 $env:BROWSER = 'none'   # dev servers (vite open: true) must not open tabs on the desktop (plan 2026-12-10-browser-none)
 $TaskName     = 'LocalLLMStack'
+$DashboardTask = 'HarnessDashboard'
 $LogDir       = Join-Path (Get-PlodderData) 'logs'
 $LogFile      = Join-Path $LogDir 'llm-stack.log'
 $RequestFile  = Join-Path $LogDir 'requested-model.txt'
@@ -200,19 +202,26 @@ function Test-OpencodeConfigNewer($started) {
     return [bool]($started -and (Test-Path $OpencodeJson) -and ((Get-Item $OpencodeJson).LastWriteTime -gt $started))
 }
 
+# The UI (OpenCode, its tailnet address, the dashboard) and the engine (the model) start and stop on their own
+# (plan 2026-12-22-model-separate-from-plodder). OpenCode first: it is up even when the model fails to start.
 function Start-Stack($entry, [bool]$force) {
+    Start-Opencode
     Start-Strata $entry $force
     $configChanged = Sync-OpencodeConfig ([string]$entry.id)
+    if ($configChanged -or (Test-OpencodeConfigNewer (Get-OpencodeStartTime))) {
+        # This runs in the desktop session (the LocalLLMStack task or -Direct), never as an SSH child.
+        Write-Host "OpenCode service: restarting to pick up the new config..." -ForegroundColor Yellow
+        & opencode service restart 2>&1 | Out-Null
+        if (-not (Wait-Until { Test-OpencodeRunning } 30 '')) { throw "OpenCode service did not come back at http://127.0.0.1:$(Get-OpencodePort)" }
+        Write-Host "OpenCode service: restarted" -ForegroundColor Green
+    }
+    Save-StackCommit
+}
+
+function Start-Opencode {
     $url = "http://127.0.0.1:$(Get-OpencodePort)"
-    if (Test-OpencodeRunning) {
-        if ($configChanged -or (Test-OpencodeConfigNewer (Get-OpencodeStartTime))) {
-            # This runs in the desktop session (the LocalLLMStack task or -Direct), never as an SSH child.
-            Write-Host "OpenCode service: restarting to pick up the new config..." -ForegroundColor Yellow
-            & opencode service restart 2>&1 | Out-Null
-            if (-not (Wait-Until { Test-OpencodeRunning } 30 '')) { throw "OpenCode service did not come back at $url" }
-            Write-Host "OpenCode service: restarted at $url" -ForegroundColor Green
-        } else { Write-Host "OpenCode service: already running at $url" -ForegroundColor Green }
-    } else {
+    if (Test-OpencodeRunning) { Write-Host "OpenCode service: already running at $url" -ForegroundColor Green }
+    else {
         Write-Host "OpenCode service: not running - starting..." -ForegroundColor Yellow
         $startOut = & opencode service start 2>&1 | Out-String
         if ($LASTEXITCODE -ne 0) { throw "opencode service start failed (exit code $LASTEXITCODE):`n$startOut" }
@@ -226,15 +235,13 @@ function Start-Stack($entry, [bool]$force) {
             Write-Host "Tailscale serve: not serving port $port - starting..." -ForegroundColor Yellow
             # --bg persists the config and returns; without it `tailscale serve` blocks forever.
             $serveOut = & tailscale serve --bg $port 2>&1 | Out-String
-            if ($LASTEXITCODE -ne 0) { throw "tailscale serve $port failed (exit code $LASTEXITCODE):`n$serveOut" }
-            Write-Host "Tailscale serve: now serving port $port on the tailnet" -ForegroundColor Green
+            # Said, not thrown: a logged-out Tailscale must not keep the model or the dashboard from starting.
+            if ($LASTEXITCODE -ne 0) { Write-Host "ERROR: tailscale serve $port failed (exit code $LASTEXITCODE): $("$serveOut".Trim())" -ForegroundColor Red }
+            else { Write-Host "Tailscale serve: now serving port $port on the tailnet" -ForegroundColor Green }
         }
     }
-    Save-StackCommit
 }
-
-function Stop-Stack {
-    Stop-Strata
+function Stop-Opencode {
     $port = Get-OpencodePort
     if (Test-OpencodeRunning) {
         & opencode service stop 2>&1 | Out-Null
@@ -250,6 +257,27 @@ function Stop-Stack {
         if (Test-TailscaleServing) { Write-Host "Tailscale serve: still serving port $port" -ForegroundColor Red } else { Write-Host "Tailscale serve: stopped" -ForegroundColor Green }
     }
 }
+
+# The dashboard is its own scheduled task (Setup.ps1). Only its server process is stopped: the games it started run on.
+function Get-DashboardPort { if ($Stack.ports.dashboard) { [int]$Stack.ports.dashboard } else { 4097 } }
+function Test-DashboardRunning { return (Test-TcpPort (Get-DashboardPort)) }
+function Start-Dashboard {
+    if (Test-DashboardRunning) { Write-Host "Dashboard: already running" -ForegroundColor Green; return }
+    Start-ScheduledTask -TaskName $DashboardTask
+    if (-not (Wait-Until { Test-DashboardRunning } 45 '')) { throw "Dashboard: not up after 45 s, see data\logs\dashboard.log" }
+    Write-Host "Dashboard: started" -ForegroundColor Green
+}
+function Stop-Dashboard {
+    Stop-ScheduledTask -TaskName $DashboardTask -ErrorAction SilentlyContinue
+    Get-CimInstance Win32_Process -Filter "Name = 'opencode.exe' OR Name = 'bun.exe'" | Where-Object { $_.CommandLine -match 'dashboard\\server\.ts' } |
+        ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    if (-not (Wait-Until { -not (Test-DashboardRunning) } 15 '')) { throw "Dashboard: still running after stop attempt" }
+    Write-Host "Dashboard: stopped" -ForegroundColor Green
+}
+function Start-App { Start-Opencode; Start-Dashboard }
+function Stop-App { try { Stop-Dashboard } finally { Stop-Opencode } }
+function Test-AppUp { return (Test-OpencodeRunning) -and (Test-DashboardRunning) -and (-not (Test-UseTailscale) -or (Test-TailscaleServing)) }
+function Test-AppDown { return -not (Test-OpencodeRunning) -and -not (Test-DashboardRunning) }
 function Test-StackUp([string]$modelId) {
     $running = Get-RunningModel
     if (-not $running -or ($modelId -and $running.Id -ne $modelId)) { return $false }
@@ -257,7 +285,6 @@ function Test-StackUp([string]$modelId) {
     if ((Test-UseTailscale) -and -not (Test-TailscaleServing)) { return $false }
     return $true
 }
-function Test-StackDown { return (-not (Get-RunningModel)) -and (-not (Test-OpencodeRunning)) }
 
 # --- stack.json in git --------------------------------------------------------------
 
@@ -347,7 +374,7 @@ function Register-StackTask {
     $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited   # desktop session, not elevated
     $settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 30)
     $params = @{ TaskName = $TaskName; Action = $action; Principal = $principal; Settings = $settings; Force = $true
-                 Description = "Starts Plodder's model stack (Strata, OpenCode service, Tailscale serve). Managed by $PSCommandPath" }
+                 Description = "Starts Plodder's model (Strata) and its UI (OpenCode service, Tailscale serve, dashboard). Managed by $PSCommandPath" }
     if ($AutoStartAtLogon -or $hasLogonTrigger) { $params.Trigger = New-ScheduledTaskTrigger -AtLogOn -User $user }
     Register-ScheduledTask @params | Out-Null
     Write-Host "Scheduled task '$TaskName': registered" -ForegroundColor DarkGray
@@ -406,6 +433,7 @@ function Show-Status {
         $listen = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
         Write-Host ("OpenCode service : RUNNING  (http://127.0.0.1:{0})  [{1}]" -f $port, $(if ($listen) { "PID $($listen.OwningProcess)" } else { '' })) -ForegroundColor Green
     } else { Write-Host "OpenCode service : NOT RUNNING" -ForegroundColor Red }
+    if (Test-DashboardRunning) { Write-Host "Dashboard        : RUNNING  (http://127.0.0.1:$(Get-DashboardPort))" -ForegroundColor Green } else { Write-Host "Dashboard        : NOT RUNNING" -ForegroundColor Red }
     if (-not (Test-UseTailscale)) { return }
     try {
         $serveStatus = Get-TailscaleServeStatus
@@ -419,11 +447,11 @@ function Show-Status {
 # One action from the command line; returns the exit code. stack.json is checked first, so a bad file changes nothing.
 function Invoke-Action([string]$Action, [string]$Model) {
     # One ERROR: line per problem, so the tray's balloon (the last ERROR line) names a problem, not just the header.
-    # Stop and Status still work on a refused file: they warn, then use the file as it parses, else the last
+    # Stop, StartApp, StopApp and Status still work on a refused file: they warn, then use the file as it parses, else the last
     # committed one, so a typo never keeps the model from stopping.
     try { $script:Stack = Read-Stack } catch {
         $problems = @($_.Exception.Message -split "`r?`n" | Where-Object { $_.Trim() })
-        if ($Action -notin @('Stop', 'Status')) { foreach ($l in $problems) { Write-Host "ERROR: $l" -ForegroundColor Red }; return 1 }
+        if ($Action -notin @('Stop', 'StartApp', 'StopApp', 'Status')) { foreach ($l in $problems) { Write-Host "ERROR: $l" -ForegroundColor Red }; return 1 }
         foreach ($l in $problems) { Write-Host "WARNING: $l" -ForegroundColor Yellow }
         $raw = Get-PlodderStackRaw
         $script:Stack = if (@($raw.models).Count) { $raw } else { Get-CommittedStack }
@@ -440,7 +468,13 @@ function Invoke-Action([string]$Action, [string]$Model) {
     }
     $ok = $true
     try {
-        if ($Action -eq 'Stop') { Stop-Stack; $ok = Test-StackDown }
+        if ($Action -eq 'Stop') { Stop-Strata; $ok = -not (Get-RunningModel) }
+        elseif ($Action -eq 'StopApp') { Stop-App; $ok = Test-AppDown }
+        elseif ($Action -eq 'StartApp') {
+            if (Test-AppUp) { Write-Host "OpenCode and the dashboard are already running." -ForegroundColor Green }
+            elseif ($Direct) { Start-App } else { Invoke-StackTask ([pscustomobject]@{ id = '@app' }) $false }
+            $ok = Test-AppUp
+        }
         elseif ($Action -ne 'Status') {
             # No -Model: Restart loads stack.json's defaultModel (it applies the file); Start keeps whatever model is
             # loaded, else starts the default.
@@ -470,8 +504,11 @@ if ($Worker) {
     try {
         $req = if (Test-Path $RequestFile) { @(Get-Content $RequestFile) } else { @() }
         Remove-Item $RequestFile -ErrorAction SilentlyContinue
-        $script:Stack = Read-Stack
-        Start-Stack (Get-ModelEntry $(if ($req.Count) { $req[0].Trim() } else { '' })) ($req.Count -gt 1 -and $req[1].Trim() -eq 'restart')
+        if ($req.Count -and $req[0].Trim() -eq '@app') { $script:Stack = Get-PlodderStackRaw; Start-App }   # StartApp: only the ports are needed
+        else {
+            $script:Stack = Read-Stack
+            Start-Stack (Get-ModelEntry $(if ($req.Count) { $req[0].Trim() } else { '' })) ($req.Count -gt 1 -and $req[1].Trim() -eq 'restart')
+        }
     } catch { Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red; $code = 1 }
     Stop-Transcript | Out-Null
     exit $code

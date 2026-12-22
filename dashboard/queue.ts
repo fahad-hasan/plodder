@@ -56,7 +56,7 @@ export interface QueueDeps {
 }
 
 const IDLE_MS = 60_000, TICK_MS = 5_000;
-const STOPPED = "stopped";   // db.loaded after the operator stopped the stack from Plodder
+const STOPPED = "stopped";   // db.loaded after the operator stopped the model from Plodder
 const AGENTS_FILE = join(import.meta.dir, "..", "opencode", "agents.json");   // the agent registry (keyless)
 const spawnLaunch = () => process.env.PLODDER_QUEUE_LAUNCH === "spawn";
 
@@ -373,7 +373,7 @@ export function createQueue(d: QueueDeps) {
         .map((t) => (notStarted(t) ? { ...t, editable: true } : t)) };
     },
     /** The tray's model actions from Plodder (plan 2026-12-19-plodder-model-controls): start (that model becomes
-     *  stack.json's defaultModel, the live coder: operator's choice), restart the live coder, or stop the stack.
+     *  stack.json's defaultModel, the live coder: operator's choice), restart the live coder, or stop the model (OpenCode stays up).
      *  A model job like the queue's own loads; refused while work is going on. Returns null or why not. */
     async stack(action: "start" | "restart" | "stop", model?: string, name?: string): Promise<string | null> {
       if (!["start", "restart", "stop"].includes(action)) return `unknown action ${String(action)}`;
@@ -383,7 +383,7 @@ export function createQueue(d: QueueDeps) {
       if (db.modelJob) return `a model job is already under way (${db.modelJob.label ?? modelOf(db.modelJob.target).label})`;
       if (d.slotBusy()) return "the model is working on a request; try when it is idle";
       try { if ((await d.sessions()).some(d.isBusy)) return "an OpenCode session is working; try when it is idle"; } catch { /* OpenCode down: nothing works */ }
-      const label = action === "start" ? `Starting ${name || model}` : action === "restart" ? "Restarting the live coder" : "Stopping the stack";
+      const label = action === "start" ? `Starting ${name || model}` : action === "restart" ? "Restarting the live coder" : "Stopping the model";
       const job = `stack-${action}-${Date.now().toString(36)}`;
       const pid = launch(job, action === "start" ? { stack: action, model } : { stack: action });
       db.modelJob = { job, pid, target: "default", started: Date.now(), label, stop: action === "stop" }; save();

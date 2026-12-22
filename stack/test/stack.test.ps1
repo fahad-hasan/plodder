@@ -18,6 +18,8 @@ $Q6 = [pscustomobject]@{ id = 'q6'; name = 'Q6'; strataBase = 'launch-q6'; port 
 $IQ = [pscustomobject]@{ id = 'iq3'; name = 'IQ3'; strataBase = 'launch-iq3'; port = 8890 }
 $Stack = [pscustomobject]@{ defaultModel = 'iq3'; models = @($IQ, $Q6); ports = [pscustomobject]@{ opencode = 4096; dashboard = 4097 }; tailscaleServe = $false }
 # Fakes, defined after the script's functions so they win.
+# These would reach the live services (a red run on 2026-12-22 stopped the PC's OpenCode): refused, never run.
+foreach ($c in 'opencode', 'tailscale', 'Start-ScheduledTask', 'Stop-ScheduledTask', 'Stop-Process', 'Stop-ProcessTree') { Set-Item "function:$c" ([scriptblock]::Create("throw 'the test reached the live command $c'")) }
 function Write-Host { $script:said += ($args | Where-Object { $_ -is [string] }) -join ' ' }
 function Wait-Until([scriptblock]$cond, [int]$seconds, [string]$note) { return [bool](& $cond) }
 function Test-TcpPort([int]$port) { return [bool]$script:portOpen }
@@ -188,8 +190,8 @@ Check 'not json at all: nothing' (@((ConvertFrom-StackText 'nope').PSObject.Prop
 #     parses (or, when it does not parse, the last committed one).
 function Read-Stack { throw "stack.json has a problem; nothing was changed:`nagents.x: not an agent" }
 function Get-PlodderStackRaw { return [pscustomobject]@{ defaultModel = 'iq3'; models = @($IQ, $Q6) } }
-function Stop-Stack { $script:stopped = $true }
-function Test-StackDown { return $true }
+function Stop-Strata { $script:stopped = $true }
+function Get-RunningModel { return $null }
 function Show-Status { $script:shown = $true }
 $script:stopped = $false; $script:said = @()
 $code = Invoke-Action -Action 'Stop' -Model ''
@@ -239,6 +241,61 @@ $written = (Get-Item $OpencodeJson).LastWriteTime
 Check 'stale: config written after OpenCode started' (Test-OpencodeConfigNewer $written.AddMinutes(-5)) $true
 Check 'stale: OpenCode started after the config' (Test-OpencodeConfigNewer $written.AddMinutes(5)) $false
 Check 'stale: start time unknown' (Test-OpencodeConfigNewer $null) $false
+
+# 17. The UI (OpenCode + the dashboard) and the model start and stop on their own (plan
+#     2026-12-22-model-separate-from-plodder; operator: "separating the UI and the engine").
+foreach ($f in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Invoke-Action', 'Start-Stack', 'Start-App', 'Stop-App', 'Test-AppUp', 'Test-AppDown', 'Get-RunningModel' }, $false)) { . ([scriptblock]::Create($f.Extent.Text)) }
+$up = @{}; $log = @(); $Direct = $true
+$Stack = [pscustomobject]@{ defaultModel = 'iq3'; models = @($IQ, $Q6); ports = [pscustomobject]@{ opencode = 4096; dashboard = 4097 }; tailscaleServe = $false }
+function Read-Stack { return $script:Stack }
+function Get-StrataState($entry) { if ($entry.id -eq 'iq3' -and $script:up.model) { 'ready' } else { 'stopped' } }
+function Test-TcpPort([int]$port) { switch ($port) { 8890 { [bool]$script:up.model } 4096 { [bool]$script:up.opencode } 4097 { [bool]$script:up.dashboard } } }
+function Test-OpencodeRunning { return [bool]$script:up.opencode }
+function Test-DashboardRunning { return [bool]$script:up.dashboard }
+function Test-UseTailscale { return $false }
+function Stop-Strata { $script:log += 'model off'; $script:up.model = $false }
+function Start-Strata($entry, [bool]$force) { $script:log += 'model on'; if ($script:modelBreaks) { throw 'the model broke' }; $script:up.model = $true }
+function Start-Opencode { if (-not $script:up.opencode) { $script:log += 'opencode on'; $script:up.opencode = $true } }
+function Stop-Opencode { $script:log += 'opencode off'; $script:up.opencode = $false }
+function Start-Dashboard { if (-not $script:up.dashboard) { $script:log += 'dashboard on'; $script:up.dashboard = $true } }
+function Stop-Dashboard { $script:log += 'dashboard off'; $script:up.dashboard = $false }
+function Sync-OpencodeConfig([string]$id) { return $false }
+function Test-OpencodeConfigNewer($started) { return $false }
+function Get-OpencodeStartTime { return $null }
+function Save-StackCommit { }
+function Show-Status { }
+$up = @{ model = $true; opencode = $true; dashboard = $true }; $log = @()
+Check 'split: Stop is the model only' "$(Invoke-Action -Action 'Stop' -Model '') $($log -join ',')" '0 model off'
+Check 'split: the UI is still up after Stop' "$($up.opencode) $($up.dashboard)" 'True True'
+$up = @{ model = $true; opencode = $true; dashboard = $true }; $log = @()
+Check 'split: StopApp is the dashboard and OpenCode' "$(Invoke-Action -Action 'StopApp' -Model '') $($log -join ',')" '0 dashboard off,opencode off'
+Check 'split: the model still runs after StopApp' $up.model True
+$up = @{ model = $false; opencode = $false; dashboard = $false }; $log = @()
+Check 'split: StartApp starts both, no model' "$(Invoke-Action -Action 'StartApp' -Model '') $($log -join ',')" '0 opencode on,dashboard on'
+$log = @(); Check 'split: StartApp again does nothing' "$(Invoke-Action -Action 'StartApp' -Model '') $($log -join ',')" '0 '
+$up = @{ model = $false; opencode = $false; dashboard = $true }; $log = @(); $modelBreaks = $true
+try { Start-Stack $IQ $false } catch { }
+Check 'split: OpenCode is up even when the model fails to start' "$($up.opencode) $($log -join ',')" 'True opencode on,model on'
+function Read-Stack { throw 'stack.json has a problem' }
+function Get-PlodderStackRaw { return $script:Stack }
+$up = @{ model = $false; opencode = $false; dashboard = $false }; $log = @()
+Check 'split: StartApp works with a refused stack.json (the dashboard shows the problem)' "$(Invoke-Action -Action 'StartApp' -Model '') $($log -join ',')" '0 opencode on,dashboard on'
+
+# Review 2026-12-22: a dashboard that will not stop does not keep OpenCode running, and Tailscale being logged out
+# keeps neither the model nor the dashboard from starting (it is said, and the action still ends as failed).
+function Stop-Dashboard { throw 'Dashboard: still running after stop attempt' }
+$up = @{ model = $true; opencode = $true; dashboard = $true }; $log = @()
+try { Stop-App } catch { }
+Check 'split: OpenCode stops even when the dashboard does not' $up.opencode False
+foreach ($f in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Start-Opencode' }, $false)) { . ([scriptblock]::Create($f.Extent.Text)) }
+function Test-UseTailscale { return $true }
+function Test-TailscaleServing { return $false }
+function tailscale { $global:LASTEXITCODE = 1; 'not logged in' }
+$up = @{ model = $false; opencode = $true; dashboard = $false }; $log = @(); $modelBreaks = $false; $script:said = @()
+try { Start-Stack $IQ $false; Start-App } catch { }
+Check 'split: Tailscale down: the model and the dashboard still start' ($log -join ',') 'model on,dashboard on'
+Check 'split: Tailscale down: said as an ERROR line' ([bool](($script:said -join "`n") -match 'ERROR: tailscale serve')) $true
+Check 'split: Tailscale down: StartApp ends as failed' (Test-AppUp) $false
 
 Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
 if ($fails) { "$fails FAILED"; exit 1 } else { 'ALL OK'; exit 0 }

@@ -15,7 +15,7 @@ $out = SelfTest ''
 $items = @($out | Where-Object { $_ -like 'item: *' } | ForEach-Object { $_.Substring(6) })
 $stack = Get-Content (Join-Path $Root 'stack.json') -Raw | ConvertFrom-Json
 $rows = @($stack.models | ForEach-Object { if ($_.id -eq $stack.defaultModel) { "$($_.name)  (active)" } else { "Activate $($_.name)" } })
-$want = @('Plodder') + $rows + @('Restart model', 'Stop stack', 'Start everything', 'Open dashboard', 'Edit settings (stack.json)', 'Open README', 'Open logs', 'Speed check', 'Quit')
+$want = @('Plodder') + $rows + @('Restart model', 'Stop model', 'Start Plodder', 'Stop Plodder', 'Start everything', 'Open dashboard', 'Edit settings (stack.json)', 'Open README', 'Open logs', 'Speed check', 'Quit')
 Check 'menu: items in order' ($items -join ' | ') ($want -join ' | ')
 Check 'menu: the active row names the default' ([bool]($items -contains 'Qwen4 TC IQ3_XXS  (active)')) $true
 
@@ -36,7 +36,7 @@ $text = (Get-Content $Script -Raw) + (Get-Content (Join-Path $PSScriptRoot '..\P
 foreach ($w in 'LLM', 'Unsloth', 'llama') { Check "no '$w' in the app" ([bool]($text -cmatch $w)) $false }
 
 Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
-# 4. Final review I4 (operator 2026-12-20: "Ask first"): while a queue job runs, Activate, Restart model and Stop stack
+# 4. Final review I4 (operator 2026-12-20: "Ask first"): while a queue job runs, Activate, Restart model and Stop model
 #    ask before taking the model away; with no job, or no dashboard, they go ahead without asking.
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $Script), [ref]$null, [ref]$null)
 $fns = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Get-QueueJob', 'Confirm-ModelChange' }, $false))
@@ -53,13 +53,13 @@ if ($fns.Count -eq 2) {
     Check 'queue: job running, No: not done' $r1 $false
     Check 'queue: the question names the job and the action' ([bool]($script:asked -match 'Build the racer track editor' -and $script:asked -match 'Restart model')) $true
     Check 'queue: asked the dashboard' $script:url 'http://127.0.0.1:4097/api/queue'
-    $script:answer = $true; Check 'queue: job running, Yes: done' (Confirm-ModelChange 'Stop stack') $true
+    $script:answer = $true; Check 'queue: job running, Yes: done' (Confirm-ModelChange 'Stop model') $true
     $script:asked = ''; $script:tasks = @([pscustomobject]@{ state = 'queued'; text = 'later' })
     Check 'queue: no running job: done without asking' "$(Confirm-ModelChange 'Restart model') [$script:asked]" 'True []'
     $script:down = $true; Check 'queue: dashboard down: done without asking' "$(Confirm-ModelChange 'Restart model') [$script:asked]" 'True []'
 }
 $body = (Get-Content $Script -Raw)
-foreach ($l in 'Restart model', 'Stop stack') { Check "queue: '$l' asks first" ([bool]($body -match ("Add-Item '" + $l + "' \{ if \(Confirm-ModelChange"))) $true }
+foreach ($l in 'Restart model', 'Stop model', 'Stop Plodder') { Check "queue: '$l' asks first" ([bool]($body -match ("Add-Item '" + $l + "' \{ if \(Confirm-ModelChange"))) $true }
 Check 'queue: Activate asks first' ([bool]($body -match 'param\(\$sender, \$e\)\s+if \(-not \(Confirm-ModelChange')) $true
 
 # 5. Final review M3: Activate keeps the old default to put back; a failed restart puts it back and says so.
@@ -84,5 +84,15 @@ Remove-Item $ActionLog -ErrorAction SilentlyContinue
 
 # 6. Final review M13: the Speed check also asks first while a queue job runs.
 Check "queue: 'Speed check' asks first" ([bool]($body -match "Add-Item 'Speed check' \{ if \(Confirm-ModelChange 'Speed check' '")) $true
+
+Check 'refused stack.json: Stop model stays usable' ([bool]($body -match "'Stopping the model' \} \} \(-not \`$busy -and \(\`$st\.ModelUp -or -not \`$st\.Active\)\)")) $true
+
+# 7. The UI and the model are separate (plan 2026-12-22-model-separate-from-plodder): with OpenCode up and the model
+#    stopped the tooltip says so, instead of "partly running".
+$fns = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-Tip' }, $false))
+foreach ($f in $fns) { . ([scriptblock]::Create($f.Extent.Text)) }
+$Dot = [char]0x00B7
+Check 'tooltip: model stopped, UI up' (Get-Tip 'partial' ([pscustomobject]@{ ModelUp = $false; OpencodeUp = $true })) "Plodder $Dot model stopped"
+Check 'tooltip: model up, OpenCode down' (Get-Tip 'partial' ([pscustomobject]@{ ModelUp = $true; OpencodeUp = $false })) "Plodder $Dot partly running"
 
 if ($fails) { "$fails FAILED"; exit 1 } else { 'ALL OK'; exit 0 }
