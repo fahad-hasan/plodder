@@ -108,7 +108,7 @@ function startEnv() {
     const say = await p.evaluate(() => {
       const el = document.createElement('div'); el.style.width = '390px'; document.body.appendChild(el);
       el.innerHTML = feedHtml({ now: 2, feed: [{ bare: true, session: 'ses_12345678', steps: [{ at: 1, out: 315, genMs: 11000, ctx: 17500, thinkTail: '', tools: [], text: 'Implemented the Imperial Age and its full content: added age 4 research, buildings, Paladin, King, War Training and the fixes for them.' }] }] });
-      const row = el.querySelector('.step .row').getBoundingClientRect(), t = [...el.querySelectorAll('.step .small')].find((x) => x.textContent.startsWith('Implemented')), b = t.getBoundingClientRect();
+      const row = el.querySelector('.step .stephead').getBoundingClientRect(), t = [...el.querySelectorAll('.step .small')].find((x) => x.textContent.startsWith('Implemented')), b = t.getBoundingClientRect();
       const out = { below: b.top >= row.bottom, left: Math.abs(b.left - row.left) < 1, whole: t.textContent.endsWith('for them.'), oneLine: row.height < 30 }; el.remove(); return out;
     });
     expect('a step\'s text is a line of its own', JSON.stringify(say), '{"below":true,"left":true,"whole":true,"oneLine":true}');
@@ -126,7 +126,9 @@ function startEnv() {
       const sel = e.querySelector('select:not([data-seffort])'); const m = sel ? sel.options[sel.selectedIndex].text : (e.querySelector('.smodel')?.textContent ?? '');
       return e.querySelector('b').textContent + (m ? ` (${m})` : '');
     }))).join(' > ');
-    const rows = async (id) => (await p.locator(`#q-${id} .cstep`).evaluateAll((els) => els.map((e) => e.querySelector('b').textContent + ':' + e.querySelector('.chip').textContent))).join(' ');
+    /** Opens a finished job's row in place; a card that is already open stays as it is. */
+    const openJob = async (id) => { const o = p.locator(`#q-${id} [data-qopen]`); if (await o.count()) { await o.first().click({ timeout: 5000 }).catch(() => {}); await p.waitForTimeout(300); } };
+    const rows = async (id) => (await openJob(id), await p.locator(`#q-${id} .cstep`).evaluateAll((els) => els.map((e) => e.querySelector('b').textContent + ':' + e.querySelector('.chip').textContent))).join(' ');
     const queueJson = async () => (await fetch(`${DASH}/api/queue`)).json();
     const taskOf = async (proj) => (await queueJson()).tasks.find((t) => t.dir.endsWith(`/${proj}`));
     /** Polls the page (it repaints every 5 s) until f() is true. */
@@ -240,6 +242,7 @@ function startEnv() {
     // Config 8: failed as stuck; the fake behaves; Retry from the card.
     const c8 = `#q-${t8.id}`;
     await waitUntil('ui8 failed', async () => (await p.locator(`${c8} [data-retry]`).count()) > 0);
+    await openJob(t8.id);
     expect('ui8 retry button', (await p.locator(`${c8} [data-retry]`).textContent()).trim(), 'Retry from step 1');
     expect('ui8 rows when failed', await rows(t8.id), 'Coder:failed');
     expect('ui8 error says stuck', String((await p.locator(c8).textContent()).includes('stuck')), 'true');
@@ -260,7 +263,7 @@ function startEnv() {
     expect('step rows: no Open link to OpenCode', String(await p.locator(`#q-${t5.id} .cstep a.btn`).count()), '0');
     await p.locator(`#q-${t5.id} .cstep .row.tap`).first().click(); await p.waitForTimeout(600);
     expect('step row tap opens its session in Projects', /^#projects\/sess%3A/.test(await p.evaluate(() => location.hash)), true);
-    await p.goto(p.url().split('#')[0] + '#queue'); await p.waitForTimeout(800);
+    await p.goto(p.url().split('#')[0] + '#queue'); await p.waitForTimeout(800); await openJob(t2.id); await openJob(t5.id);
     expect('ui2 approval note', (await p.locator(`#q-${t2.id} .cstep`).nth(1).locator('.sout').allTextContents()).join(' | '), 'Your note: Keep the reset button small.');
     expect('ui2 message delivered', String((await p.locator(`#q-${t2.id} .cmsgs li`).first().innerText()).includes('delivered')), 'true');
     expect('ui2 finished chain has no message box', String(await p.locator(`#q-${t2.id} [data-cmsg]`).count()), '0');
@@ -356,6 +359,7 @@ function startEnv() {
     expect('session page: back to the steps tab', String(await p.locator('#main .spane[data-spane="steps"]').isVisible()), 'true');
     await p.goto(p.url().split('#')[0] + '#queue'); await p.waitForTimeout(800);
     expect('ui8 rows after retry', await rows(t8.id), 'Coder:done');
+    for (const id of [t2.id, t5.id, t6.id, t8.id]) await openJob(id);
     for (const [id, name] of [[t2.id, 'ui2'], [t5.id, 'ui5'], [t6.id, 'ui6'], [t8.id, 'ui8']]) await shot(`${name}-done`, p.locator(`#q-${id}`));
     await shot('queue-final');
     // Model controls on the Now page (plan 2026-12-19-plodder-model-controls): the tray's models, the live coder
@@ -489,7 +493,7 @@ function startEnv() {
     let cost = {};
     await waitUntil('ui2 chain cost 0.875', async () => (cost = await (await fetch(`${DASH}/api/chain-cost?id=${t2.id}`)).json()).cost === 0.875, 40_000);
     expect('ui2 chain cost', String(cost.cost), '0.875');
-    await waitUntil('ui2 card shows cloud $0.875', async () => (await p.locator(c2).innerText()).includes('cloud $0.875'), 90_000);
+    await waitUntil('ui2 card shows $0.875', async () => (await p.locator(c2).innerText()).includes('$0.875'), 90_000);
     console.log('ui2 card text:', (await p.locator(c2).innerText()).replace(/\s+/g, ' ').slice(0, 600));
     await shot('ui2-cost', p.locator(c2));
     // Opening the Queue view asks for every chain card's steps and cost in one request, not two per chain (plan
@@ -500,7 +504,9 @@ function startEnv() {
       await qp.goto(`${DASH}/#queue`); await qp.waitForTimeout(3000);
       expect('queue open: no per-chain requests', String(seen.filter((x) => x === '/api/queue/chain' || x === '/api/chain-cost').length), '0');
       expect('queue open: one batch for the chain cards', String(seen.filter((x) => x === '/api/queue/chains').length), '1');
-      expect('queue open: the batched card shows its steps and cost', String((await qp.locator(c2).innerText()).includes('cloud $0.875') && (await qp.locator(`#q-${t2.id} .cstep`).count()) > 0), 'true');
+      expect('finished job: one row until opened', `${await qp.locator(`#q-${t2.id} [data-qopen]`).count()}|${await qp.locator(`#q-${t2.id} .cstep`).count()}`, '1|0');
+      await qp.locator(`#q-${t2.id} [data-qopen]`).click(); await qp.waitForTimeout(400);
+      expect('queue open: the batched card shows its steps and cost', String((await qp.locator(c2).innerText()).includes('$0.875') && (await qp.locator(`#q-${t2.id} .cstep`).count()) > 0), 'true');
       const gz = await qp.evaluate(async () => (await fetch('/api/now')).headers.get('content-encoding'));
       expect('responses are gzipped', String(gz), 'gzip');
       // Fonts come from the dashboard, not Google (plan 2026-12-19-dashboard-performance step 3).
@@ -524,6 +530,7 @@ function startEnv() {
     // the one left queued was failed when the queue started, never run; the form offers only chains; the queue refuses
     // an old kind.
     const card = (id) => p.locator(`#q-${id}`);
+    for (const t of (await queueJson()).tasks) if (!['queued', 'running', 'questions', 'plan_ready'].includes(t.state)) await openJob(t.id);
     expect('old feature card: kind', (await card('oldfeat').locator('.kchip').first().textContent()).trim(), 'feature');
     expect('old feature card: state', (await card('oldfeat').locator('.chip').first().textContent()).trim(), 'done');
     expect('old feature card: result label', (await card('oldfeat').locator('details[data-key="res-oldfeat"] summary').textContent()).trim(), 'Result');
@@ -608,7 +615,7 @@ function startEnv() {
     await p.locator(`${c9} [data-stop]`).first().click(); await p.waitForTimeout(300);
     await p.locator('#ask button', { hasText: 'Stop' }).click();
     await waitUntil('ui9 cancelled', async () => (await taskOf('ui9'))?.state === 'cancelled');
-    await waitUntil('ui9 card repainted', async () => (await p.locator(`${c9} .cstep`).count()) === 2 && !(await rows(r9.task.id)).includes('waits'));
+    await waitUntil('ui9 card repainted', async () => (await openJob(r9.task.id), await p.locator(`${c9} .cstep`).count()) === 2 && !(await rows(r9.task.id)).includes('waits'));
     expect('stopped chain rows', await rows(r9.task.id), 'Planner:done Approval:stopped');
     expect('stopped chain: no current step mark', String(await p.locator(`${c9} .cstep.now`).count()), '0');
 
@@ -644,7 +651,7 @@ function startEnv() {
       const projUrl = p.url();
       await p.goto(projUrl.split('#')[0] + '#now'); await p.waitForTimeout(2500);
       expect('now page: project row shows the new name', (await p.locator('.nowpage .prow[data-goto-repo$="ui2"] b').first().textContent()).trim(), 'Reset Demo');
-      await p.goto(projUrl.split('#')[0] + '#queue'); await p.waitForTimeout(2500);
+      await p.goto(projUrl.split('#')[0] + '#queue'); await p.waitForTimeout(2500); await openJob(t2.id);
       expect('queue card: names the project by its new name', String((await p.locator(`#q-${t2.id} .qmeta`).textContent()).trim().startsWith('Reset Demo ·')), 'true');
       await p.goto(projUrl); await p.waitForTimeout(2500);
       await p.locator('#main .dhead [data-rename]').click(); await p.waitForTimeout(400);

@@ -23,10 +23,13 @@
     --ph1: #338CED; --ph2: #E76624; --ph3: #00A888; --ph4: #d28e05; --ph5: #e24d8b; --ph-test-rev: #338CED8C; --ph-impl-rev: #E766248C;
     --f-mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace; --f-display: var(--f-mono); --f-ui: var(--f-mono);   /* one font: operator 2026-12-22 */
   }
+  /* One text scale (UX review 2026-12-22, G1); the phone's is a step smaller. */
+  :root { --t-label: 11px; --t-meta: 12px; --t-small: 13px; --t-body: 14px; --t-strong: 14px; --t-h3: 16px; --t-title: 22px; --t-num: 22px; }
+  @media (max-width: 700px) { :root { --t-label: 10.5px; --t-body: 13px; --t-strong: 13px; --t-h3: 15px; --t-title: 19px; --t-num: 19px; } }
   * { box-sizing: border-box; }
-  body { margin: 0; font: 15px/1.45 var(--f-ui); font-variant-ligatures: none; background: var(--bg); color: var(--ink); }
+  body { margin: 0; font: var(--t-body)/1.5 var(--f-ui); font-variant-ligatures: none; font-variant-numeric: tabular-nums; background: var(--bg); color: var(--ink); }
   header { position: sticky; top: 0; z-index: 2; background: var(--bg); border-bottom: 1px solid var(--line); padding: 10px 14px; display: flex; gap: 10px; align-items: center; }
-  header h1 { font-size: 17px; margin: 0; }
+  header h1 { font-size: var(--t-h3); margin: 0; }
   .tabs { display: flex; gap: 4px; flex: 1; }
   .tabs a { padding: 6px 12px; border-radius: 8px; text-decoration: none; color: var(--muted); font-weight: 600; }
   .tabs a.on { background: var(--card); color: var(--ink); border: 1px solid var(--line); }
@@ -35,7 +38,7 @@
   .repo { margin-bottom: 8px; }
   .rhead { cursor: pointer; user-select: none; }
   .caret { width: 1em; color: var(--muted); }
-  .isec { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin: 12px 0 4px; }
+  .isec { font-size: var(--t-meta); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; margin: 12px 0 4px; }
   .item { cursor: pointer; padding: 6px 8px; border-radius: 8px; margin: 2px -8px; }
   .item:hover { background: var(--run-bg); }
   .item.sel { box-shadow: inset 0 0 0 1px var(--run); }
@@ -43,27 +46,30 @@
   .srow { margin: 0 -8px; }
   .prompts details { border-top: 1px solid var(--line); padding: 6px 0; }
   .prompts details:first-child { border-top: 0; }
-  .prompts summary { cursor: pointer; display: flex; gap: 8px; align-items: baseline; min-width: 0; }
-  .prompts pre { white-space: pre-wrap; word-break: break-word; max-height: 60vh; overflow: auto; font-size: 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+  .prompts summary { cursor: pointer; display: grid; grid-template-columns: auto auto auto minmax(0, 1fr); gap: 2px 10px; align-items: baseline; min-width: 0; }
+  .prompts summary::before { width: auto; }
+  .prompts summary b, .prompts summary .pmeta { white-space: nowrap; }
+  @media (max-width: 700px) { .prompts summary { grid-template-columns: auto auto minmax(0, 1fr); } .prompts summary .clamp1 { grid-column: 2 / -1; } }
+  .prompts pre { white-space: pre-wrap; word-break: break-word; max-height: 60vh; overflow: auto; font-size: var(--t-meta); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
   .srow .sess { margin-top: 0; }
-  .ikind { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 0 5px; white-space: nowrap; }
+  .ikind { font-size: var(--t-label); color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 0 5px; white-space: nowrap; }
   .repo details summary { cursor: pointer; margin: 4px 0; }
   .proj.sel { border-color: var(--run); box-shadow: 0 0 0 1px var(--run); }
   .ranges { display: flex; gap: 6px; }
-  .ranges button { font: inherit; font-size: 13px; padding: 4px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--muted); cursor: pointer; }
+  .ranges button { font: inherit; font-size: var(--t-small); padding: 4px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--muted); cursor: pointer; }
   .ranges button.on { color: var(--ink); border-color: var(--ink); font-weight: 600; }
   .chart { position: relative; }
   .chart .ct { display: flex; align-items: baseline; gap: 8px; }
-  .chart .ct b { flex: 1; font-size: 14px; }
-  .chart .ct span { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
-  #tip { position: fixed; pointer-events: none; z-index: 5; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.15); display: none; font-variant-numeric: tabular-nums; }
+  .chart .ct b { flex: 1; font-size: var(--t-body); }
+  .chart .ct span { font-size: var(--t-strong); font-weight: 600; font-variant-numeric: tabular-nums; }
+  #tip { position: fixed; pointer-events: none; z-index: 5; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; font-size: var(--t-meta); box-shadow: 0 4px 14px rgba(0,0,0,.15); display: none; font-variant-numeric: tabular-nums; }
   .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
   .tile { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
-  .tile .k { font-size: 12px; color: var(--muted); }
-  .tile .v { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 2px; }
-  .tile .d { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .tile .k { font-size: var(--t-meta); color: var(--muted); }
+  .tile .v { font-size: var(--t-h3); font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .tile .d { font-size: var(--t-meta); color: var(--muted); margin-top: 2px; }
   header select { flex: 1; min-width: 0; font: inherit; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--ink); }
-  #live { font-size: 12px; color: var(--muted); white-space: nowrap; }
+  #live { font-size: var(--t-meta); color: var(--muted); white-space: nowrap; }
   main { max-width: 1680px; margin: 0 auto; padding: 12px 20px 40px; }
   @media (max-width: 600px) { main { padding: 10px 12px 40px; } }
   /* Projects: list on the left, tabbed details on the right; stacked on narrow screens. */
@@ -71,7 +77,7 @@
   .side { position: sticky; top: 58px; max-height: calc(100vh - 70px); overflow: auto; padding-right: 2px; }
   @media (max-width: 960px) { .layout { grid-template-columns: minmax(0, 1fr); } .side { position: static; max-height: none; overflow: visible; } }
   .dhead { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
-  .dhead h2 { margin: 0; font-size: 18px; text-transform: none; letter-spacing: 0; color: var(--ink); }
+  .dhead h2 { margin: 0; font-size: var(--t-h3); text-transform: none; letter-spacing: 0; color: var(--ink); }
   .dhead .pick { width: auto; max-width: 100%; }
   .dtabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-top: 12px; overflow-x: auto; }
   .dtabs button { font: inherit; font-weight: 600; padding: 8px 14px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); cursor: pointer; white-space: nowrap; }
@@ -89,21 +95,26 @@
   .charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 10px; }
   .charts .card { margin: 0; }
   @media (max-width: 600px) { .charts { grid-template-columns: 1fr; } }
-  .btn { display: inline-flex; align-items: center; gap: 5px; font: inherit; font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); text-decoration: none; cursor: pointer; white-space: nowrap; }
+  .btn { display: inline-flex; align-items: center; gap: 5px; font: inherit; font-size: var(--t-meta); font-weight: 600; padding: 3px 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); text-decoration: none; cursor: pointer; white-space: nowrap; }
   .btn:hover { border-color: var(--run); color: var(--run); }
   .btn.ghost { border-color: transparent; background: none; color: var(--muted); padding: 2px 6px; }
   .btn.ghost:hover { color: var(--ink); }
+  /* One fold marker everywhere: a flex summary loses the browser's own. */
+  summary { list-style: none; }
+  summary::-webkit-details-marker { display: none; }
+  summary::before { content: "\25B8"; display: inline-block; flex: none; width: 1.4em; color: var(--muted); }
+  details[open] > summary::before { content: "\25BE"; }
   a.phase { text-decoration: none; }
   a.phase:hover { border-color: var(--run); color: var(--ink); }
   .spark { margin-top: 6px; }
   section { margin-top: 18px; }
-  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 8px; }
+  h2 { font-size: var(--t-small); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 8px; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 8px; }
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .grow { flex: 1; min-width: 0; }
   .muted { color: var(--muted); }
-  .small { font-size: 13px; }
-  .chip { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+  .small { font-size: var(--t-small); }
+  .chip { display: inline-flex; align-items: center; gap: 5px; font-size: var(--t-meta); font-weight: 600; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
   .chip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
   .s-done { color: var(--done); background: var(--done-bg); }
   .s-running, .s-active { color: var(--run); background: var(--run-bg); }
@@ -117,7 +128,7 @@
   .vtoggle button + button { border-left: 1px solid var(--line); }
   .vtoggle button.on { background: var(--brand-soft); color: var(--brand-ink); }
   .seslegend { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-  .stag { font: 600 12px var(--f-ui); color: var(--brand-ink); background: var(--bg); border: 1px solid var(--line); border-radius: 999px; padding: 3px 9px; cursor: pointer; }
+  .stag { font: 600 var(--t-meta) var(--f-ui); color: var(--brand-ink); background: var(--bg); border: 1px solid var(--line); border-radius: 999px; padding: 3px 9px; cursor: pointer; }
   .stag span { color: var(--muted); font-weight: 500; }
   .stag.hl { border-color: var(--brand); background: var(--brand-soft); }
   .stag.dim, .schip.dim, .scol.dim { opacity: .3; }
@@ -131,8 +142,8 @@
   .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin-top: 10px; }
   .stats.big { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
   .stat { background: var(--bg); border-radius: 10px; padding: 8px 10px; }
-  .stat b { display: block; font-size: 18px; font-variant-numeric: tabular-nums; }
-  .stat span { font-size: 12px; color: var(--muted); }
+  .stat b { display: block; font-size: var(--t-h3); font-variant-numeric: tabular-nums; }
+  .stat span { font-size: var(--t-meta); color: var(--muted); }
   .bar { height: 8px; border-radius: 4px; background: var(--idle-bg); display: flex; overflow: hidden; margin-top: 10px; gap: 2px; }
   .bar i { display: block; height: 100%; }
   .tid { font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -143,24 +154,24 @@
   .ttl a { position: absolute; top: 0; bottom: 0; border-radius: 3px; }
   .ttl i { position: absolute; top: 0; bottom: 0; box-sizing: border-box; min-width: 8px; border-left: 2px solid var(--card); border-right: 2px solid var(--card); background-clip: padding-box; }
   .ttl a.rej { background-image: repeating-linear-gradient(135deg, rgba(0,0,0,.45) 0 3px, transparent 3px 7px); }
-  .tticks { position: relative; height: 14px; margin-top: 2px; font-size: 10px; color: var(--muted); }
+  .tticks { position: relative; height: 14px; margin-top: 2px; font-size: var(--t-label); color: var(--muted); }
   .tticks span { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; }
   .tticks span:first-child { transform: none; }
   .tticks span.end { transform: translateX(-100%); }
-  .phase { font-size: 12px; border: 1px solid var(--line); border-radius: 8px; padding: 2px 7px; color: var(--muted); }
+  .phase { font-size: var(--t-meta); border: 1px solid var(--line); border-radius: 8px; padding: 2px 7px; color: var(--muted); }
   .phase.active { border-color: var(--run); color: var(--run); }
   .phase.failed { border-color: var(--fail); color: var(--fail); }
-  .problem { margin-top: 8px; font-size: 13px; color: var(--fail); }
+  .problem { margin-top: 8px; font-size: var(--t-small); color: var(--fail); }
   .feed { list-style: none; margin: 0; padding: 0; }
-  .feed li { padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; display: flex; gap: 10px; }
+  .feed li { padding: 7px 0; border-bottom: 1px solid var(--line); font-size: var(--t-small); display: flex; gap: 10px; }
   .feed li:last-child { border-bottom: 0; }
   .feed time { color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
   .feed .bad { color: var(--fail); }
   .feed .warnl { color: var(--warn); }
   .feed .good { color: var(--done); }
-  .empty { color: var(--muted); font-size: 13px; padding: 4px 0; }
+  .empty { color: var(--muted); font-size: var(--t-small); padding: 4px 0; }
   img.shot { max-width: 100%; border-radius: 10px; border: 1px solid var(--line); }
-  code { font-size: 12px; }
+  code { font-size: var(--t-meta); }
   .meter { height: 6px; border-radius: 3px; background: var(--idle-bg); overflow: hidden; margin-top: 4px; }
   .meter i { display: block; height: 100%; background: var(--run); border-radius: 3px; }
   .meter i.hot { background: var(--warn); }
@@ -168,11 +179,19 @@
   .meter.indet i { width: 35%; animation: indet 1.4s ease-in-out infinite; }
   @keyframes indet { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
   @media (prefers-reduced-motion: reduce) { .meter.indet i { animation: none; width: 100%; opacity: .5; } }
-  .kv { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--muted); margin-top: 6px; font-variant-numeric: tabular-nums; }
+  .kv { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: var(--t-meta); color: var(--muted); margin-top: 6px; font-variant-numeric: tabular-nums; }
   .kv b { color: var(--ink); font-weight: 600; }
-  .step { border-top: 1px solid var(--line); padding: 7px 0; font-size: 13px; }
+  .step { border-top: 1px solid var(--line); padding: 7px 0; font-size: var(--t-small); }
   .step:first-child { border-top: 0; }
-  .step .tools { font-family: var(--f-mono); font-size: 12px; word-break: break-all; }
+  .sopen { margin-left: auto; } .kv { align-items: center; }
+  /* A job's sessions: one line per step, columns aligned down the block. */
+  .jobblock { padding: 0; overflow: hidden; }
+  .jobhead { padding: 11px 14px 9px; cursor: pointer; } .jobhead:hover, .jstep:hover { background: var(--raised); }
+  .jobhead b { font-size: var(--t-small); }
+  .jstep { display: grid; grid-template-columns: 1.4em minmax(9ch, 15ch) minmax(0, 1fr) 7ch 11ch 12px; gap: 10px; align-items: center; min-height: 32px; padding: 3px 14px; border-top: 1px solid var(--line-soft); font-size: var(--t-meta); cursor: pointer; }
+  .jstep .sn { color: var(--muted); } .jstep .jr { font-weight: 600; } .jstep .jt, .jstep .jc { text-align: right; white-space: nowrap; } .jstep .chev { font-size: 16px; }
+  .stephead { font-size: var(--t-meta); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .step .tools { font-family: var(--f-mono); font-size: var(--t-meta); overflow-wrap: anywhere; }
   .step details { margin-top: 4px; }
   .sgroup { margin-bottom: 10px; }
   .sess { border-top: 1px solid var(--line, rgba(127,127,127,.2)); margin-top: 8px; padding-top: 8px; }
@@ -180,14 +199,14 @@
   .clamp1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .schips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
   .snow { margin-top: 2px; }
-  .step summary { cursor: pointer; color: var(--muted); font-size: 12px; }
-  .step pre { white-space: pre-wrap; word-break: break-word; font-size: 12px; background: var(--bg); padding: 6px 8px; border-radius: 8px; margin: 4px 0 0; max-height: 220px; overflow: auto; }
-  .legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .step summary { cursor: pointer; color: var(--muted); font-size: var(--t-meta); }
+  .step pre { white-space: pre-wrap; word-break: break-word; font-size: var(--t-meta); background: var(--bg); padding: 6px 8px; border-radius: 8px; margin: 4px 0 0; max-height: 220px; overflow: auto; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: var(--t-meta); color: var(--muted); margin-top: 8px; }
   .legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; background: var(--c); }
   .h2row { display: flex; align-items: baseline; gap: 8px; }
   /* Mascot: the eyes and antenna show what the harness is doing. Classes come from mascot.js (m-<state>). */
   header { flex-wrap: wrap; }
-  #conn { flex-basis: 100%; display: flex; gap: 10px; align-items: center; background: var(--fail-bg); color: var(--ink); border: 1px solid var(--fail); border-radius: 10px; padding: 8px 12px; font-size: 13px; }
+  #conn { flex-basis: 100%; display: flex; gap: 10px; align-items: center; background: var(--fail-bg); color: var(--ink); border: 1px solid var(--fail); border-radius: 10px; padding: 8px 12px; font-size: var(--t-small); }
   #conn[hidden] { display: none; }
   #conn b { color: var(--fail); }
   #conn .grow { min-width: 0; }
@@ -206,7 +225,7 @@
   #mascot { display: flex; align-items: center; gap: 8px; text-decoration: none; color: inherit; }
   #mascot svg { width: 40px; height: 40px; display: block; border-radius: 9px; flex: none; }
   .brand { display: flex; flex-direction: column; line-height: 1.1; }
-  .tagline { font-size: 11px; font-weight: 500; color: var(--muted); white-space: nowrap; }
+  .tagline { font-size: var(--t-label); font-weight: 500; color: var(--muted); white-space: nowrap; }
   .mascot .eyes, .mascot .eye, .mascot .pupil, .mascot .tip, .mascot .glow, .mascot .zz, .mascot .spark, .mascot .mouth, .mascot .tear { transform-box: fill-box; transform-origin: center; }
   .mascot .body { transform-box: view-box; transform-origin: 50% 100%; }
   .m-idle .eye { animation: m-blink 5s infinite; }
@@ -258,36 +277,38 @@
      off screen. Clip at the root (scroll container is the viewport, so sticky still works) and on main. */
   html { overflow-x: hidden; }
   main { overflow-x: clip; }
-  body { font: 14px/1.5 var(--f-ui); -webkit-font-smoothing: antialiased; }
+  body { font: var(--t-body)/1.5 var(--f-ui); -webkit-font-smoothing: antialiased; }
   .mono, .stat b, .tile .v, .kv b, .feed time, .chart .ct span, .tid, .rpath, .kchip, .ikind, .count, .sv, .sk, .isec, h2, .seg button, .seg label, .nowbar .mono { font-family: var(--f-mono); }
-  h2 { font-size: 11px; font-weight: 500; letter-spacing: .12em; color: var(--muted); }
-  .isec { font-size: 11px; font-weight: 500; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin: 16px 0 8px; }
-  .title, .dhead h1, .dhead h2 { font-family: var(--f-display); font-weight: 700; font-size: 26px; letter-spacing: -.02em; line-height: 1.15; margin: 0; color: var(--ink); text-transform: none; }
+  h2 { font-size: var(--t-label); font-weight: 500; letter-spacing: .06em; color: var(--muted); }
+  .isec { font-size: var(--t-label); font-weight: 500; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 16px 0 8px; }
+  .title, .dhead h1, .dhead h2 { font-family: var(--f-display); font-weight: 700; font-size: var(--t-title); line-height: 1.15; margin: 0; color: var(--ink); text-transform: none; }
   .ic { flex: none; display: block; }
   /* top bar */
   header { min-height: 60px; padding: 0 24px; gap: 28px; background: rgba(11, 13, 26, .94); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
-  header h1 { font-family: var(--f-display); font-size: 20px; font-weight: 700; letter-spacing: -.02em; }
+  header h1 { font-family: var(--f-display); font-size: var(--t-h3); font-weight: 700; }
   #mascot svg { width: 34px; height: 34px; }
   .tabs { flex: 0 0 auto; gap: 26px; height: 60px; }
   .tabs a { display: flex; align-items: center; gap: 7px; padding: 0 2px; border-radius: 0; border: 0; border-bottom: 2px solid transparent; color: var(--ink2); font-weight: 500; }
   .tabs a.on { background: none; border: 0; border-bottom: 2px solid var(--brand); color: var(--ink); font-weight: 600; }
-  .count { font-size: 11px; background: var(--raised); color: var(--ink2); border-radius: 999px; padding: 0 7px; line-height: 18px; }
+  .count { font-size: var(--t-label); background: var(--raised); color: var(--ink2); border-radius: 999px; padding: 0 7px; line-height: 18px; }
   .count.need { background: var(--warn-bg); color: var(--warn); }
   .count:empty { display: none; }
-  .nowbar { margin-left: auto; display: flex; align-items: center; gap: 10px; min-width: 0; max-width: 600px; height: 36px; padding: 0 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); font-size: 13px; color: var(--ink2); cursor: pointer; }
+  .nowbar { margin-left: auto; display: flex; align-items: center; gap: 10px; min-width: 0; max-width: 600px; height: 36px; padding: 0 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); font-size: var(--t-small); color: var(--ink2); cursor: pointer; }
   .nowbar:empty { display: none; }
-  .nowbar .mono { font-size: 12px; white-space: nowrap; }
+  .nowbar .mono { font-size: var(--t-meta); white-space: nowrap; }
+  .nowbar b { white-space: nowrap; }
   .nb-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .nb-sep { width: 1px; height: 16px; background: var(--line); flex: none; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
   .dot.live { background: var(--brand-ink); box-shadow: 0 0 0 4px var(--brand-soft); animation: pulse 1.6s ease-in-out infinite; }
   .dot.ok { background: var(--done); } .dot.bad { background: var(--fail); } .dot.warn { background: var(--warn); }
   .brandt { color: var(--brand-ink); font-weight: 600; white-space: nowrap; } .badt { color: var(--fail); white-space: nowrap; }
-  #live { font-size: 11px; }
+  #live { font-size: var(--t-label); }
   #conn { margin-bottom: 10px; }
   .bottom { display: none; }
+  body.stale .nowbar .dot { animation: none; background: var(--muted); box-shadow: none; }
   /* buttons and controls */
-  .btnp, .btn2 { display: inline-flex; align-items: center; justify-content: center; gap: 7px; font: 600 14px var(--f-ui); padding: 8px 16px; border-radius: 8px; cursor: pointer; white-space: nowrap; text-decoration: none; }
+  .btnp, .btn2 { display: inline-flex; align-items: center; justify-content: center; gap: 7px; font: 600 var(--t-body) var(--f-ui); padding: 8px 16px; border-radius: 8px; cursor: pointer; white-space: nowrap; text-decoration: none; }
   .btnp { border: 0; background: var(--brand); color: #fff; }
   .btnp:hover { background: #7f6aff; }
   .btnp:disabled { opacity: .55; cursor: default; }
@@ -297,13 +318,13 @@
   .btn { border-radius: 8px; background: var(--raised); border-color: var(--line); font-weight: 500; padding: 5px 11px; }
   .btn:hover { border-color: var(--brand); color: var(--ink); }
   .btn.ghost { background: none; }
-  .linkbtn { display: inline-flex; align-items: center; gap: 5px; padding: 0; border: 0; background: none; color: var(--brand-ink); font: 600 13px var(--f-ui); letter-spacing: 0; text-transform: none; cursor: pointer; }
+  .linkbtn { text-decoration: none; display: inline-flex; align-items: center; gap: 5px; padding: 0; border: 0; background: none; color: var(--brand-ink); font: 600 var(--t-small) var(--f-ui); letter-spacing: 0; text-transform: none; cursor: pointer; }
   .seg { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 9px; background: var(--card); flex: none; }
-  .seg button, .seg label { position: relative; font-size: 12px; font-weight: 500; padding: 4px 10px; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; white-space: nowrap; }
+  .seg button, .seg label { position: relative; font-size: var(--t-meta); font-weight: 500; padding: 4px 10px; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; white-space: nowrap; }
   .seg button.on, .seg label:has(input:checked) { background: var(--raised); color: var(--ink); font-weight: 600; }
   .seg input { position: absolute; opacity: 0; pointer-events: none; }
   .chip { font-weight: 500; padding: 2px 10px; }
-  .kchip, .ikind { font-size: 11px; font-weight: 400; color: var(--ink2); border: 1px solid var(--line); border-radius: 6px; padding: 1px 7px; background: var(--bg); white-space: nowrap; flex: none; }
+  .kchip, .ikind { font-size: var(--t-label); font-weight: 400; color: var(--ink2); border: 1px solid var(--line); border-radius: 6px; padding: 1px 7px; background: var(--bg); white-space: nowrap; flex: none; }
   .nowrap { flex-wrap: nowrap; }
   .clamp2 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
   .item, .card, .crumb, .dhead { min-width: 0; overflow-wrap: anywhere; }   /* tool calls are long unbroken JSON (operator 2026-12-09: text overflowed the box) */
@@ -324,28 +345,28 @@
     .detail { padding: 8px 0 0; min-width: 0; }
     .layout.detail-open .side, .layout:not(.detail-open) .detail { display: none; }
   }
-  .back { display: inline-flex; align-items: center; gap: 4px; margin: 10px 0 6px; padding: 6px 10px 6px 4px; border: 0; background: none; color: var(--brand-ink); font: 600 15px var(--f-ui); cursor: pointer; }
+  .back { display: inline-flex; align-items: center; gap: 4px; margin: 10px 0 6px; padding: 6px 10px 6px 4px; border: 0; background: none; color: var(--brand-ink); font: 600 var(--t-strong) var(--f-ui); cursor: pointer; }
   /* Files tab (plan 2026-12-16-plodder-files-tab): tree and file side by side; on a phone one at a time. */
   .files { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 16px; align-items: start; margin-top: 14px; }
   .ftree { position: sticky; top: calc(var(--hh, 61px) + 8px); max-height: calc(100vh - var(--hh, 61px) - 24px); overflow: auto; padding: 4px; }
   .frow { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 30px; padding: 3px 8px 3px calc(8px + 14px * min(var(--d, 0), 8)); border: 0; border-radius: 6px;
-    background: none; color: var(--ink); font: 14px var(--f-ui); text-align: left; cursor: pointer; }
+    background: none; color: var(--ink); font: var(--t-body) var(--f-ui); text-align: left; cursor: pointer; }
   .frow:hover { background: var(--raised); }
   .frow.on { background: var(--brand-soft); color: var(--brand-ink); }
-  .frow.note { color: var(--muted); cursor: default; font-size: 13px; }
+  .frow.note { color: var(--muted); cursor: default; font-size: var(--t-small); }
   .frow .chev { width: 12px; flex: none; color: var(--muted); transition: transform .12s; }
   .frow.open .chev { transform: rotate(90deg); }
   .frow.ffile .chev { visibility: hidden; }
   .frow .fname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .frow .fsize { flex: none; color: var(--muted); font-size: 12px; }
+  .frow .fsize { flex: none; color: var(--muted); font-size: var(--t-meta); }
   .fview { min-width: 0; }
   .fhead { position: sticky; top: var(--hh, 61px); z-index: 1; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 0; background: var(--bg); border-bottom: 1px solid var(--line); }
-  .fpath { min-width: 0; overflow-wrap: anywhere; font: 14px var(--f-mono); }
+  .fpath { min-width: 0; overflow-wrap: anywhere; font: var(--t-body) var(--f-mono); }
   .fcrumb { border: 0; background: none; padding: 2px; color: var(--brand-ink); font: inherit; cursor: pointer; }
-  .fbtn { padding: 5px 10px; font-size: 13px; }
+  .fbtn { padding: 5px 10px; font-size: var(--t-small); }
   .fbtn.on { border-color: var(--brand); color: var(--brand-ink); }
   .fback { display: none; }
-  .fcode { margin: 10px 0 0; padding: 10px 0; overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: 8px; font: 12.5px/1.5 var(--f-mono); tab-size: 4; }
+  .fcode { margin: 10px 0 0; padding: 10px 0; overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: 8px; font: var(--t-meta)/1.5 var(--f-mono); tab-size: 4; }
   .fcode .ln { display: block; position: relative; min-height: 1.5em; padding: 0 12px 0 calc(var(--gw, 3ch) + 22px); white-space: pre; }
   .fcode.wrap .ln { white-space: pre-wrap; overflow-wrap: anywhere; }
   .fcode .ln::before { content: attr(data-n); position: absolute; left: 0; width: calc(var(--gw, 3ch) + 8px); text-align: right; color: var(--muted); user-select: none; }
@@ -365,32 +386,30 @@
   .srvrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 34px; padding: 6px 0; border-top: 1px solid var(--line); }
   .srvrow:first-of-type { border-top: 0; }
   .srvrow .sname { font-weight: 600; overflow-wrap: anywhere; }
-  .srvrow .sstate { font-size: 13px; }
+  .srvrow .sstate { font-size: var(--t-small); }
   .srvrow .sstate.run { color: var(--done); } .srvrow .sstate.start { color: var(--warn); } .srvrow .sstate.bad { color: var(--fail); } .srvrow .sstate.idle { color: var(--muted); }
   .srvrow .sbtns { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; }
   .srvrow .btn[disabled] { opacity: .5; cursor: default; }
-  .srverr { margin: 4px 0; color: var(--warn); font-size: 13px; overflow-wrap: anywhere; }
+  .srverr { margin: 4px 0; color: var(--warn); font-size: var(--t-small); overflow-wrap: anywhere; }
   .srvcmd { width: 100%; margin-top: -2px; overflow-wrap: anywhere; }
   .srvpub { width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
   .srvpub a { overflow-wrap: anywhere; color: var(--brand-ink); }
   .srvlog { width: 100%; }
-  .srvlog summary { cursor: pointer; color: var(--brand-ink); font-size: 13px; }
+  .srvlog summary { cursor: pointer; color: var(--brand-ink); font-size: var(--t-small); }
   .srvlog pre { max-height: 280px; overflow: auto; margin: 6px 0 0; padding: 8px 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
-    font: 12px/1.45 var(--f-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
-  @media (pointer: coarse) { .srvrow { min-height: 44px; } .srvrow .btn { min-height: 36px; padding: 6px 12px; font-size: 13px; } }
-  @media (pointer: coarse) { .frow { min-height: 40px; } }
+    font: var(--t-meta)/1.45 var(--f-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
   @media (max-width: 960px) {
     .files { grid-template-columns: minmax(0, 1fr); margin-top: 10px; }
     .ftree { position: static; max-height: none; overflow: visible; }
     .files.has-file .ftree, .files:not(.has-file) .fview { display: none; }
-    .fback { display: inline-flex; align-items: center; border: 0; background: none; padding: 6px 8px 6px 0; color: var(--brand-ink); font: 600 15px var(--f-ui); cursor: pointer; }
+    .fback { display: inline-flex; align-items: center; border: 0; background: none; padding: 6px 8px 6px 0; color: var(--brand-ink); font: 600 var(--t-strong) var(--f-ui); cursor: pointer; }
   }
   .phead { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
   .pacts { display: flex; align-items: center; gap: 8px; }
   .iconbtn { display: inline-grid; place-items: center; width: 34px; height: 34px; flex: none; padding: 0; border: 0; border-radius: 50%; background: var(--brand); color: #fff; cursor: pointer; }
   .iconbtn:hover { background: #7f6aff; }
   .iconbtn:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--brand-soft); }
-  .phead h3 { font-family: var(--f-display); font-size: 18px; font-weight: 700; margin: 0; }
+  .phead h3 { font-family: var(--f-display); font-size: var(--t-h3); font-weight: 600; margin: 0; }
   .card { background: var(--card); border-color: var(--line); border-radius: 12px; }
   .repo { padding: 14px; margin-bottom: 12px; }
   .rhead { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }
@@ -398,28 +417,28 @@
   .rhead .caret:hover { background: var(--brand-soft); }
   /* Total model working time, all sessions, all time (plan 2026-12-12-plodder-project-page) */
   .rtot { flex: none; min-width: 52px; text-align: right; line-height: 1.1; padding-right: 4px; border-right: 1px solid var(--line); margin-right: 2px; }
-  .rtot b { display: block; font: 600 13px/1.2 var(--f-mono); color: var(--ink); white-space: nowrap; }
-  .rtot span { font-size: 10px; color: var(--ink3, var(--ink2)); text-transform: uppercase; letter-spacing: .04em; }
+  .rtot b { display: block; font: 600 var(--t-small)/1.2 var(--f-mono); color: var(--ink); white-space: nowrap; }
+  .rtot span { font-size: var(--t-label); color: var(--ink3, var(--ink2)); text-transform: uppercase; letter-spacing: .06em; }
   .qrow .rtot { min-width: 44px; border: 0; }
   .rhead.sel .rname { color: var(--brand); }
   .rhead .rname { cursor: pointer; width: fit-content; max-width: 100%; }
   .rhead .rname:hover { color: var(--brand); text-decoration: underline; text-underline-offset: 3px; }
-  .qrow .rtot b { font-size: 12px; color: var(--ink2); }
-  .rname { font-weight: 600; font-size: 15px; }
-  .rpath { font-size: 11px; color: var(--muted); }
+  .qrow .rtot b { font-size: var(--t-meta); color: var(--ink2); }
+  .rname { font-weight: 600; font-size: var(--t-strong); }
+  .rpath { font-size: var(--t-label); color: var(--muted); }
   .item { border-radius: 8px; padding: 8px 10px; margin: 3px 0; }
   .item:hover { background: var(--raised); }
   .item.sel { box-shadow: inset 0 0 0 1px var(--brand); background: var(--brand-soft); }
   .item.on { border-left: 0; }
   .runit b { font-weight: 600; }
-  .qitem { background: var(--bg); border: 1px solid var(--line-soft); border-radius: 8px; padding: 9px 10px; margin: 6px 0; cursor: pointer; font-size: 13px; }
+  .qitem { background: var(--bg); border: 1px solid var(--line-soft); border-radius: 8px; padding: 9px 10px; margin: 6px 0; cursor: pointer; font-size: var(--t-small); }
   .qitem:hover { border-color: var(--line); }
-  .qsub { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .qsub { font-size: var(--t-meta); color: var(--muted); margin-top: 4px; }
   .qrow { display: flex; gap: 10px; align-items: center; padding: 9px 6px; cursor: pointer; border-radius: 8px; }
   .qrow:hover { background: var(--card); }
-  .qrow .rname { font-weight: 500; font-size: 14px; }
+  .qrow .rname { font-weight: 500; font-size: var(--t-body); }
   /* run detail */
-  .crumb { font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+  .crumb { font-size: var(--t-small); color: var(--muted); margin-bottom: 8px; }
   .crumb span { margin: 0 6px; }
   .crumb .crumbl { margin: 0; cursor: pointer; color: var(--muted); text-decoration: none; border-bottom: 1px dotted currentColor; }
   .crumb .crumbl:hover { color: var(--text, inherit); border-bottom-style: solid; }
@@ -427,47 +446,46 @@
   .dtabs { gap: 26px; margin-top: 18px; }
   .dtabs button { padding: 8px 0; font-weight: 500; color: var(--ink2); }
   .dtabs button.on { border-bottom-color: var(--brand); color: var(--ink); font-weight: 600; }
-  .dtabs i { font-style: normal; font-family: var(--f-mono); font-size: 12px; font-weight: 400; color: var(--muted); margin-left: 5px; }
+  .dtabs i { font-style: normal; font-family: var(--f-mono); font-size: var(--t-meta); font-weight: 400; color: var(--muted); margin-left: 5px; }
   .strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 16px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); margin: 22px 0; padding: 16px 0; }
-  .sk { font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
-  .sv { font-size: 24px; color: var(--ink); margin: 6px 0 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .ss { font-size: 12px; color: var(--muted); }
-  .playtest { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; font-size: 13px; color: var(--ink2); margin-bottom: 18px; }
+  .sk { font-size: var(--t-label); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .sv { font-size: var(--t-num); font-weight: 500; line-height: 1.15; color: var(--ink); margin: 6px 0 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ss { font-size: var(--t-meta); color: var(--muted); }
+  .playtest { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; font-size: var(--t-small); color: var(--ink2); margin-bottom: 18px; }
   .playtest b { color: var(--ink); }
   .chk { display: inline-flex; gap: 5px; align-items: center; }
   .chk.ok .ic { color: var(--done); } .chk.bad { color: var(--fail); } .chk.adv .ic { color: var(--warn); }
   .tlcard .ct { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-bottom: 8px; }
-  .tlcard .ct b { flex: 1; font-size: 15px; }
+  .tlcard .ct b { flex: 1; font-size: var(--t-strong); }
   .tlcard .legend { margin-top: 0; }
   /* Narrow screens: the per-task table drops "cut short" and "time by kind" so it fits without scrolling sideways. */
   @media (max-width: 640px) { .v2t th:nth-child(n+5), .v2t td:nth-child(n+5) { display: none; } }
   .pbar { display: flex; gap: 2px; height: 24px; }
   .pseg { min-width: 2px; border-radius: 5px; }
   /* Continuous runs: per-task totals from turns */
-  .v2t { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
-  .v2t th { text-align: left; font-size: 12px; font-weight: 600; color: var(--muted); padding: 4px 10px 6px 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  .v2t { width: 100%; border-collapse: collapse; font-size: var(--t-small); font-variant-numeric: tabular-nums; }
+  .v2t th { text-align: left; font-size: var(--t-meta); font-weight: 600; color: var(--muted); padding: 4px 10px 6px 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
   .v2t td { padding: 6px 10px 6px 0; border-bottom: 1px solid var(--line-soft); white-space: nowrap; }
   .v2t tr:last-child td { border-bottom: 0; }
   .cols2 { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; margin-top: 24px; }
-  .cols2 .body { font-size: 15px; line-height: 1.6; }
+  .cols2 .body { font-size: var(--t-strong); line-height: 1.6; }
   @media (max-width: 900px) { .cols2 { grid-template-columns: 1fr; gap: 8px; } }
-  .link, summary.link { color: var(--brand-ink); cursor: pointer; font-size: 13px; margin-top: 8px; }
+  .link, summary.link { color: var(--brand-ink); cursor: pointer; font-size: var(--t-small); margin-top: 8px; }
   /* stats */
   .shead { display: flex; gap: 16px; align-items: flex-start; padding-top: 28px; }
   .shead .row { gap: 10px; }
-  .shead .title { font-size: 28px; }
   .shead .ic.ok { color: var(--done); } .shead .ic.warn { color: var(--warn); }
   .charts { grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; }
   /* Stats page (operator 2026-12-08: "make this 5 columns on desktop"); after the rule above so it wins. */
   @media (min-width: 1500px) { .charts { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
-  .chart .ct b { font-weight: 600; font-size: 15px; }
-  .chart .note { font-size: 12px; color: var(--muted); margin: 8px 0 0; padding: 0; border: 0; background: none; }
-  .mrow { margin: 12px 0; font-size: 13px; }
+  .chart .ct b { font-weight: 600; font-size: var(--t-strong); }
+  .chart .note { font-size: var(--t-meta); color: var(--muted); margin: 8px 0 0; padding: 0; border: 0; background: none; }
+  .mrow { margin: 12px 0; font-size: var(--t-small); }
   /* Machine: a full-width row above the charts, its parts side by side (operator 2026-12-11). */
   .card.machine { margin-bottom: 16px; }
   .card.chart td.mono { white-space: nowrap; padding-left: 8px; }
-  .cempty { padding: 28px 8px; text-align: center; color: var(--muted); font-size: 13px; }
-  .strip-empty { padding: 14px 2px 4px; font-size: 13px; }
+  .cempty { padding: 28px 8px; text-align: center; color: var(--muted); font-size: var(--t-small); }
+  .strip-empty { padding: 14px 2px 4px; font-size: var(--t-small); }
   .mgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 0 32px; align-items: start; }
   .mgrid > .mrow { margin: 6px 0 4px; }
   .mrow .meter { height: 5px; margin-top: 6px; }
@@ -479,30 +497,52 @@
   .seglegend i { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
   .seglegend b { color: var(--ink); font-weight: 500; }
   .meter i { background: var(--brand-ink); }
-  .svc { display: flex; gap: 10px; align-items: center; padding: 6px 0; font-size: 13px; }
+  .svc { display: flex; gap: 10px; align-items: center; padding: 6px 0; font-size: var(--t-small); }
   .svc .grow { min-width: 0; }
   /* queue page */
   /* Full width on a desktop, cards in a grid (operator 2026-12-08: "queue dont work in desktop and floats to the left"). */
   .qpage section { margin-top: 22px; }
+  .qhead { align-items: center; }
+  .qsent { margin-top: 6px; }
   .qlist { display: grid; grid-template-columns: repeat(auto-fill, minmax(460px, 1fr)); gap: 10px; align-items: start; }
   @media (max-width: 600px) { .qlist { grid-template-columns: 1fr; } }
   .qcard { padding: 16px; margin-bottom: 10px; }
   .qlist .qcard { margin-bottom: 0; min-width: 0; }
   .qcard.hl { box-shadow: 0 0 0 1px var(--brand); }
-  .qcard b.grow { font-size: 15px; }
+  .qlist > .qcard:has(details[open]) { grid-column: 1 / -1; }
+  .qtop { align-items: flex-start; }
+  .qtitle { font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+  .qtitle.open { font-weight: 400; white-space: pre-line; }
+  .qhist { max-width: 900px; }
+  .qfilter { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .qfilter input { flex: 1 1 200px; min-width: 0; font: var(--t-body)/1.5 var(--f-ui); color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; }
+  .qfilter .pick { width: auto; }
+  .fchips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .fchip { font: 500 var(--t-meta) var(--f-ui); color: var(--ink2); background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; cursor: pointer; white-space: nowrap; }
+  .fchip.on { color: var(--brand-ink); border-color: var(--brand); background: var(--brand-soft); }
+  .jobcard { padding: 0; margin: 0 0 6px; overflow: hidden; }
+  .qold { margin: 14px 0 0; }
+  .readbtn { margin: 6px 0 2px; }
+  dialog#reader { width: min(860px, calc(100vw - 24px)); max-width: none; height: calc(100dvh - 24px); max-height: none; padding: 0; border: 1px solid var(--line); border-radius: 16px; background: var(--card); color: var(--ink); overflow: hidden; }
+  dialog#reader[open] { display: flex; flex-direction: column; }
+  dialog#reader::backdrop { background: rgba(5, 6, 15, .72); backdrop-filter: blur(2px); }
+  .rdhead { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; padding: 14px 20px; border-bottom: 1px solid var(--line); }
+  .rdnav { display: flex; gap: 6px; } .rdnav .btn:disabled { opacity: .45; cursor: default; }
+  #reader-body { flex: 1; min-height: 0; max-height: none; margin: 0; border: 0; border-radius: 0; padding: 8px 24px 32px; font-size: var(--t-body); line-height: 1.6; background: var(--card); }
   .qmeta { margin: 4px 0 8px; }
   .qact { margin-top: 10px; gap: 8px; }
-  .qcard pre { white-space: pre-wrap; word-break: break-word; font: 12px/1.5 var(--f-mono); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; max-height: 50vh; overflow: auto; margin: 8px 0 0; }
+  .qcard pre { white-space: pre-wrap; word-break: break-word; font: var(--t-meta)/1.5 var(--f-mono); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; max-height: 50vh; overflow: auto; margin: 8px 0 0; }
   .qcard pre.err { color: var(--fail); background: var(--fail-bg); border-color: transparent; }
-  .note { border: 1px solid var(--line); background: var(--card); border-radius: 10px; padding: 10px 14px; color: var(--ink2); margin: 16px 0; font-size: 13px; }
+  .note { border: 1px solid var(--line); background: var(--card); border-radius: 10px; padding: 10px 14px; color: var(--ink2); margin: 16px 0; font-size: var(--t-small); }
   .qform fieldset { border: 0; padding: 0; margin: 14px 0; min-width: 0; }
   .qform legend { font-weight: 600; margin-bottom: 4px; padding: 0; }
-  .opt { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; margin: 6px 0; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; font-size: 13px; }
+  .opt { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; margin: 6px 0; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; font-size: var(--t-small); }
   .opt:has(input:checked) { border-color: var(--brand); background: var(--brand-soft); }
   .opt input[type=radio] { accent-color: var(--brand); margin: 3px 0 0; flex: none; }
-  .rec { font-style: normal; font-family: var(--f-mono); font-size: 11px; color: var(--done); margin-left: 6px; white-space: nowrap; }
-  .md { font-size: 13px; line-height: 1.55; max-height: 60vh; overflow: auto; padding: 4px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); margin-top: 8px; }
-  .md h3, .md h4, .md h5, .md h6 { font-family: var(--f-display); margin: 14px 0 6px; }
+  .rec { font-style: normal; font-family: var(--f-mono); font-size: var(--t-label); color: var(--done); margin-left: 6px; white-space: nowrap; }
+  .md { font-size: var(--t-small); line-height: 1.55; max-height: 60vh; overflow: auto; padding: 4px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); margin-top: 8px; }
+  .md h3, .md h4, .md h5, .md h6 { font-family: var(--f-display); margin: 14px 0 6px; font-size: var(--t-strong); font-weight: 600; line-height: 1.35; }
+  .md h3, .md h4 { font-size: var(--t-h3); }
   .md ul { padding-left: 20px; margin: 6px 0; }
   .emptybig { color: var(--ink2); border: 1px dashed var(--line); border-radius: 12px; padding: 28px; text-align: center; margin-top: 20px; }
   /* Add task dialog */
@@ -514,48 +554,54 @@
   a.hbell { text-decoration: none; }
   dialog#notif { width: min(440px, calc(100vw - 24px)); border: 1px solid var(--line); border-radius: 16px; background: var(--card); color: var(--ink); padding: 24px; box-shadow: 0 30px 80px rgba(0, 0, 0, .5); }
   dialog#notif::backdrop { background: rgba(5, 6, 15, .72); backdrop-filter: blur(2px); }
-  #nt-state { margin: 10px 0 0; font-size: 14px; line-height: 1.5; }
+  #nt-state { margin: 10px 0 0; font-size: var(--t-body); line-height: 1.5; }
   #notif .row.end { margin-top: 20px; }
-  #ask-text { margin: 0; font-size: 15px; line-height: 1.5; white-space: pre-wrap; }
-  #ask-field { width: 100%; margin-top: 14px; font: 14px/1.5 var(--f-ui); color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  #ask-text { margin: 0; font-size: var(--t-strong); line-height: 1.5; white-space: pre-wrap; }
+  #ask-field { width: 100%; margin-top: 14px; font: var(--t-body)/1.5 var(--f-ui); color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
   #ask-field:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
   #ask .row.end { margin-top: 20px; }
   .btnp.danger { background: var(--fail); }
   .btnp.danger:hover { filter: brightness(1.1); background: var(--fail); }
-  dialog#addtask { width: min(600px, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow: auto; border: 1px solid var(--line); border-radius: 16px; background: var(--card); color: var(--ink); padding: 28px; box-shadow: 0 30px 80px rgba(0, 0, 0, .5); }
+  dialog#addtask { width: min(600px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: var(--card); color: var(--ink); padding: 0; box-shadow: 0 30px 80px rgba(0, 0, 0, .5); }
   dialog#addtask::backdrop { background: rgba(5, 6, 15, .72); backdrop-filter: blur(2px); }
-  .dtitle { font-family: var(--f-display); font-size: 22px; font-weight: 700; letter-spacing: -.01em; color: var(--ink); text-transform: none; margin: 0; }
-  .flabel { display: block; font-weight: 600; font-size: 13px; margin: 18px 0 8px; }
-  #addtask textarea, #addtask select, .opt input[type=text] { width: 100%; font: 14px/1.5 var(--f-ui); color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
-  .opt input[type=text] { padding: 4px 8px; border-radius: 6px; font-size: 13px; }
+  /* The fields scroll; what it will do, what it costs and the buttons stay in view (UX review 2026-12-22, A1). */
+  dialog#addtask[open], #atform { display: flex; flex-direction: column; min-height: 0; }
+  #atform { max-height: calc(100dvh - 26px); }
+  .dbody { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 24px 28px 18px; }
+  .dfoot { flex: none; border-top: 1px solid var(--line); padding: 12px 28px 16px; }
+  .dfoot .row.end { margin-top: 12px; }
+  .dtitle { font-family: var(--f-display); font-size: var(--t-title); font-weight: 700; color: var(--ink); text-transform: none; margin: 0; }
+  .flabel { display: block; font-weight: 600; font-size: var(--t-small); margin: 18px 0 8px; }
+  #addtask textarea, #addtask select, .opt input[type=text] { width: 100%; font: var(--t-body)/1.5 var(--f-ui); color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .opt input[type=text] { padding: 4px 8px; border-radius: 6px; font-size: var(--t-small); }
   #addtask textarea { resize: vertical; min-height: 110px; }
   #addtask textarea:focus, #addtask select:focus, .opt input[type=text]:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
   /* Chain builder (plan 2026-12-12-agent-chains): step chips you drag, a model per chip, + adds from the agent menu */
   .chain { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 12px; }
   .stepchip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 10px; padding: 5px 6px 5px 10px; background: var(--bg); cursor: grab; user-select: none; }
-  .stepchip b { font-size: 13px; font-weight: 600; white-space: nowrap; }
+  .stepchip b { font-size: var(--t-small); font-weight: 600; white-space: nowrap; }
   .stepchip.cloud { border-color: var(--warn); }
   .stepchip.appr { border-style: dashed; color: var(--ink2); }
   .stepchip.dragging { opacity: .4; }
   .stepchip.drop-before { box-shadow: -3px 0 0 var(--brand); }
   .stepchip.drop-after { box-shadow: 3px 0 0 var(--brand); }
-  #addtask .stepchip select { width: auto; font-size: 12px; padding: 2px 4px; border-radius: 6px; }
-  .stepchip .smodel { font-size: 12px; color: var(--muted); }
-  .stepchip button { width: 22px; height: 22px; border-radius: 50%; border: 0; background: none; color: var(--muted); font: 600 15px/22px var(--f-ui); cursor: pointer; padding: 0; }
+  #addtask .stepchip select { width: auto; font-size: var(--t-meta); padding: 2px 4px; border-radius: 6px; }
+  .stepchip .smodel { font-size: var(--t-meta); color: var(--muted); }
+  .stepchip button { width: 22px; height: 22px; border-radius: 50%; border: 0; background: none; color: var(--muted); font: 600 var(--t-strong)/22px var(--f-ui); cursor: pointer; padding: 0; }
   .stepchip button:hover { color: var(--fail); background: var(--fail-bg); }
   .sarrow { color: var(--muted); }
-  .addstep { border: 1px dashed var(--line); border-radius: 10px; padding: 6px 12px; background: none; color: var(--ink2); font: 600 13px var(--f-ui); cursor: pointer; }
+  .addstep { border: 1px dashed var(--line); border-radius: 10px; padding: 6px 12px; background: none; color: var(--ink2); font: 600 var(--t-small) var(--f-ui); cursor: pointer; }
   .addstep:hover, .addstep[aria-expanded=true] { border-color: var(--brand); color: var(--ink); }
   #addtask [hidden] { display: none !important; }   /* .amenu and .btn2 set display, which would beat the hidden attribute */
   .amenu { display: grid; gap: 4px; margin-top: 8px; padding: 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
-  .amenu button { text-align: left; border: 0; border-radius: 8px; background: none; color: var(--ink); padding: 6px 10px; cursor: pointer; font: 13px/1.4 var(--f-ui); }
+  .amenu button { text-align: left; border: 0; border-radius: 8px; background: none; color: var(--ink); padding: 6px 10px; cursor: pointer; font: var(--t-small)/1.4 var(--f-ui); }
   .amenu button:hover, .amenu button:focus-visible { background: var(--raised); outline: none; }
-  .amenu button span { display: block; color: var(--muted); font-size: 12px; }
+  .amenu button span { display: block; color: var(--muted); font-size: var(--t-meta); }
   /* The Projects + menu (plan 2026-12-17-add-task-project-picker): placed under the + when opened. */
   .pmenu { position: fixed; z-index: 60; margin: 0; min-width: 240px; max-width: calc(100vw - 16px); box-shadow: 0 10px 28px rgba(0, 0, 0, .4); }
   .pmenu[hidden] { display: none; }
-  .cloudline { font-size: 12px; color: var(--warn); margin-top: 8px; }
-  .warns { margin: 8px 0 0; padding: 0; list-style: none; font-size: 12px; color: var(--warn); }
+  .cloudline { font-size: var(--t-meta); color: var(--warn); margin-top: 6px; }
+  .warns { margin: 8px 0 0; padding: 0; list-style: none; font-size: var(--t-meta); color: var(--warn); }
   .warns li::before { content: "! "; font-weight: 700; }
   .fromrow { display: flex; gap: 6px; align-items: center; }
   .fromrow select { flex: 1; min-width: 0; }
@@ -563,9 +609,9 @@
   /* New project (plan 2026-12-12-new-project-button) */
   dialog#newproj { width: min(460px, calc(100vw - 24px)); border: 1px solid var(--line); border-radius: 16px; background: var(--card); color: var(--ink); padding: 28px; box-shadow: 0 30px 80px rgba(0, 0, 0, .5); }
   dialog#newproj::backdrop { background: rgba(5, 6, 15, .72); backdrop-filter: blur(2px); }
-  #newproj input[type=text] { width: 100%; font: 14px/1.5 var(--f-ui); color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  #newproj input[type=text] { width: 100%; font: var(--t-body)/1.5 var(--f-ui); color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
   #newproj input[type=text]:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
-  .npcheck { display: flex; align-items: center; gap: 8px; margin-top: 14px; font-size: 13px; cursor: pointer; }
+  .npcheck { display: flex; align-items: center; gap: 8px; margin-top: 14px; font-size: var(--t-small); cursor: pointer; }
   .npcheck input { margin: 0; accent-color: var(--brand); }
   #newproj .row.end { margin-top: 20px; }
   .np .row.end { margin-top: 12px; }
@@ -575,12 +621,21 @@
   .cstep.now { border-color: var(--brand); }
   .cstep .row.tap { cursor: pointer; border-radius: 6px; }
   .cstep .row.tap:hover { background: var(--line-soft); }
-  .cstep .row { flex-wrap: wrap; gap: 6px; align-items: center; }
-  .cstep .sn { font-family: var(--f-mono); color: var(--muted); font-size: 12px; min-width: 1.4em; }
-  .cstep .sout { font-size: 12px; color: var(--ink2); margin-top: 2px; overflow-wrap: anywhere; }
+  .cstep .row { flex-wrap: nowrap; gap: 6px; align-items: center; }
+  .cstep .row b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .smeta { white-space: nowrap; } .smeta > span + .sx::before { content: " · "; }
+  .kchip.cloud { border-color: color-mix(in srgb, var(--warn) 55%, transparent); }
+  /* Phone: every step is one line (number, name, model, time, state); findings and cost go under it. */
+  @media (max-width: 700px) {
+    .cstep .row { flex-wrap: wrap; } .cstep .row b { max-width: 13ch; }
+    .cstep .cl { display: none; } .cstep .smeta { display: contents; }
+    .cstep .sx { order: 9; flex: 1 0 100%; padding-left: calc(1.4em + 6px); font-size: var(--t-meta); } .cstep .smeta > span + .sx::before { content: none; }
+  }
+  .cstep .sn { font-family: var(--f-mono); color: var(--muted); font-size: var(--t-meta); min-width: 1.4em; }
+  .cstep .sout { font-size: var(--t-meta); color: var(--ink2); margin-top: 2px; overflow-wrap: anywhere; }
   .cstep .md { max-height: 50vh; overflow: auto; margin-top: 6px; }
-  .cstep .serr { font-size: 12px; color: var(--fail); margin-top: 2px; overflow-wrap: anywhere; }
-  .anote { width: 100%; font: 14px/1.5 var(--f-ui); color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; margin-top: 6px; resize: vertical; }
+  .cstep .serr { font-size: var(--t-meta); color: var(--fail); margin-top: 2px; overflow-wrap: anywhere; }
+  .anote { width: 100%; font: var(--t-body)/1.5 var(--f-ui); color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; margin-top: 6px; resize: vertical; }
   .anote:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
   .cmsgs { list-style: none; margin: 4px 0 0; padding: 0; }
   /* Screenshot gallery (plan 2026-12-19-screenshot-gallery-and-tool) */
@@ -588,7 +643,7 @@
   .shotgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin-top: 4px; }
   .shot { display: block; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--card, #111); cursor: pointer; overflow: hidden; text-align: left; color: inherit; font: inherit; }
   .shot img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; }
-  .shot span { display: block; padding: 3px 6px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .shot span { display: block; padding: 3px 6px; font-size: var(--t-meta); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #shotview { position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,.95); display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 12px; gap: 8px; }
   #shotview[hidden] { display: none; }
   .spane[hidden] { display: none; }
@@ -605,26 +660,51 @@
   .shotstrip button.on { border-color: #f5c84c; }
   .shotstrip img { display: block; height: 52px; width: auto; border-radius: 3px; }
   #shotview > .shotbar, #shotview > .shotstrip { flex: none; }   /* on a short screen the picture gives way, not these */
-  #shotview .shotbar { display: flex; flex-wrap: wrap; justify-content: center; min-height: 32px; gap: 8px; align-items: center; color: #eee; font-size: 13px; max-width: 100%; overflow-wrap: anywhere; }
+  #shotview .shotbar { display: flex; flex-wrap: wrap; justify-content: center; min-height: 32px; gap: 8px; align-items: center; color: #eee; font-size: var(--t-small); max-width: 100%; overflow-wrap: anywhere; }
+  .shotcap { display: flex; gap: 6px; min-width: 0; margin-right: 8px; white-space: nowrap; }
+  @media (max-width: 700px) {   /* one caption line, then three equal buttons */
+    #shotview .shotbar { display: grid; grid-template-columns: repeat(3, 1fr); width: 100%; }
+    .shotcap { grid-column: 1 / -1; justify-content: center; margin: 0; font-size: var(--t-meta); }
+    .shotbar .btn { justify-content: center; min-height: 44px; }
+  }
   .cmsgs li { border-top: 1px solid var(--line); padding: 6px 0; overflow-wrap: anywhere; }
   .cmsgs li .small { white-space: pre-wrap; }
   .cmsgbox { margin-top: 8px; }
-  .kdesc { font-size: 13px; color: var(--ink2); line-height: 1.45; margin-top: 10px; min-height: 1.45em; }
+  .kdesc { font-size: var(--t-small); color: var(--ink2); line-height: 1.45; margin-top: 10px; min-height: 1.45em; }
   /* Add task screenshots (plan 2026-12-12-judge-fix-button) */
   .at-imgs { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .at-thumb { position: relative; width: 96px; height: 64px; border-radius: 8px; overflow: hidden; border: 1px solid var(--line); background: var(--bg); }
   .at-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .at-thumb button { position: absolute; top: 3px; right: 3px; width: 22px; height: 22px; border-radius: 50%; border: 0; background: rgba(5, 6, 15, .75); color: #fff; font: 600 14px/22px var(--f-ui); cursor: pointer; padding: 0; }
+  .at-thumb button { position: absolute; top: 3px; right: 3px; width: 22px; height: 22px; border-radius: 50%; border: 0; background: rgba(5, 6, 15, .75); color: #fff; font: 600 var(--t-body)/22px var(--f-ui); cursor: pointer; padding: 0; }
   .at-thumb button:hover { background: var(--fail); }
   #at-prio { display: flex; }
   #at-prio label { flex: 1; text-align: center; padding: 6px 10px; }
-  .qinfo { display: flex; gap: 8px; align-items: center; margin-top: 18px; padding: 10px 14px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line-soft); font-size: 12px; color: var(--ink2); }
+  .qinfo { display: flex; gap: 8px; align-items: flex-start; font-size: var(--t-meta); color: var(--ink2); }
+  .qinfo .ic { margin-top: 2px; }
   #at-err { margin-top: 10px; }
   /* phone Now page */
   .nowpage { max-width: 560px; margin: 0 auto; padding-top: 14px; }
   .nowcard { border: 1px solid var(--brand); background: linear-gradient(180deg, #1f1a4a, var(--card)); border-radius: 14px; padding: 16px; cursor: pointer; }
   .nowcard.rest { border-color: var(--line); background: var(--card); cursor: default; }
-  .nc-title { font-family: var(--f-display); font-size: 22px; font-weight: 700; letter-spacing: -.01em; margin: 8px 0; }
+  .nowcard.need { border-color: var(--warn); background: var(--warn-bg); cursor: pointer; }
+  .nowcard + .nowcard { margin-top: 10px; }
+  .nc-line { font-size: var(--t-meta); color: var(--ink2); }
+  .nc-doing { font-size: var(--t-small); color: var(--ink2); }
+  .sbar { display: flex; gap: 4px; margin: 10px 0 8px; }
+  .sbar i { flex: 1; height: 6px; border-radius: 3px; background: var(--line); }
+  .sbar .done { background: var(--done); } .sbar .skip { background: var(--idle); opacity: .5; } .sbar .fail { background: var(--fail); }
+  .sbar .now { background: var(--brand-ink); animation: pulse 1.6s ease-in-out infinite; }
+  @media (prefers-reduced-motion: reduce) { .sbar .now { animation: none; } }
+  /* A finished job in one row: state, what was asked, where, when, how long, what it cost. */
+  .joblist { padding: 0; }
+  .jobrow { display: flex; gap: 10px; align-items: flex-start; padding: 11px 14px; cursor: pointer; }
+  .jobrow + .jobrow { border-top: 1px solid var(--line-soft); }
+  .jobrow:hover { background: var(--raised); }
+  .jobrow .grow b { display: block; font-size: var(--t-small); font-weight: 600; }
+  .jobrow .chev { align-self: center; }
+  .ji { flex: none; margin-top: 2px; } .j-done .ji { color: var(--done); } .j-fail .ji { color: var(--fail); } .j-muted .ji { color: var(--muted); }
+  .jmeta, .jerr { font-size: var(--t-meta); color: var(--muted); margin-top: 1px; } .jerr { color: var(--fail); }
+  .nc-title { font-family: var(--f-display); font-size: var(--t-h3); font-weight: 600; line-height: 1.3; margin: 8px 0; }
   .mcard { margin-top: 12px; }
   .mdl-row { display: flex; align-items: center; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line); min-height: 48px; }
   .mdl-row:first-child { border-top: 0; padding-top: 0; }
@@ -636,30 +716,61 @@
     .toprow > .strip, .toprow > .strip-empty { margin: 0; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; align-content: center; }
   }
   .btn2.danger { color: var(--fail); border-color: color-mix(in srgb, var(--fail) 45%, transparent); }
-  .nc-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 14px; }
-  .nc-stats .sv { font-size: 15px; margin: 4px 0 0; white-space: normal; }
+  .nc-stats { display: flex; justify-content: space-between; gap: 6px 14px; margin-top: 14px; }
+  .nc-stats .sv { font-size: var(--t-small); margin: 4px 0 0; }
   .nowpage .isec { display: flex; align-items: center; margin-top: 22px; }
   .prow, .qnow { display: flex; gap: 10px; align-items: center; cursor: pointer; padding: 14px; }
   .prow.quiet { background: none; border-color: transparent; padding: 10px 14px; }
-  .chev { color: var(--muted); font-size: 20px; line-height: 1; }
+  .chev { color: var(--muted); font-size: var(--t-title); line-height: 1; }
   @media (max-width: 700px) {
     header { min-height: 56px; padding: 0 16px; gap: 10px; flex-wrap: wrap; }
-    .tabs, .nowbar, #live { display: none !important; }
+    .tabs, #live { display: none !important; }
+    /* Every page but Now carries the state in the header, in place of the name (G4). */
+    .nowbar { flex: 1; order: 1; margin: 0; padding: 0; border: 0; background: none; height: 44px; gap: 8px; max-width: none; overflow: hidden; }
+    body[data-view="now"] .nowbar, body:not([data-view="now"]) .brand { display: none; }
+    body:not([data-view="now"]) #mascot { flex: none; }
     #mascot { flex: 1; order: 0; }
     #conn { order: 5; }
     .bottom { display: flex; position: fixed; left: 0; right: 0; bottom: 0; width: 100%; z-index: 3; background: rgba(11, 13, 26, .97); backdrop-filter: blur(10px); border-top: 1px solid var(--line); padding: 8px 0 calc(8px + env(safe-area-inset-bottom)); }
-    .bottom a { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 11px; color: var(--muted); text-decoration: none; position: relative; }
+    .bottom a { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: var(--t-label); color: var(--muted); text-decoration: none; position: relative; }
     .bottom a.on { color: var(--brand-ink); }
     .bottom .count { position: absolute; top: -4px; left: calc(50% + 6px); }
     main { padding: 0 14px 96px; }
     .detail { padding: 18px 0 0; }
     .side { padding: 16px 0; }
-    .title, .dhead h1, .dhead h2 { font-size: 22px; }
     .strip { grid-template-columns: 1fr 1fr; }
-    .sv { font-size: 20px; }
     .shead { flex-wrap: wrap; padding-top: 18px; }
-    .shead .title { font-size: 22px; }
-    dialog#addtask { padding: 20px; }
+    .qhead { flex-wrap: nowrap; gap: 10px; }
+    .jstep { grid-template-columns: 1.2em 13ch minmax(0, 1fr) 6ch 6ch 10px; gap: 6px; }
+    .cstep .md, .qcard .md { max-height: none; }   /* the page scrolls, not a box inside it */
+    dialog#reader { width: 100vw; height: 100dvh; border: 0; border-radius: 0; }
+    .rdhead { padding: 12px 14px; } .rdnav { width: 100%; } .rdnav .btn { flex: 1; justify-content: center; } #reader-body { padding: 6px 14px 32px; }
+    .fchips { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; scrollbar-width: none; }
+    .nophone { display: none; }
+    .dbody { padding: 18px 16px 14px; } .dfoot { padding: 10px 16px 14px; } .dfoot .row.end > * { flex: 1; }
+  }
+  /* One ring for keyboard focus everywhere; mouse and touch do not show it. */
+  :focus-visible { outline: 2px solid var(--brand-ink); outline-offset: 2px; }
+  #reader-body:focus-visible { outline: none; }
+  /* Fingers: nothing to tap under about 40 px (UX review 2026-12-22, G3). Last, so it wins over the sizes above. */
+  @media (pointer: coarse) {
+    .srvrow { min-height: 44px; }
+    .frow { min-height: 40px; }
+    .btnp, .btn2, .hbell, .iconbtn, .back, .dtabs button { min-height: 44px; }
+    .btn { min-height: 40px; padding: 8px 12px; }
+    summary { min-height: 40px; display: flex; align-items: center; }
+    .cstep { padding: 2px 10px; }                     /* the row brings its own height */
+    .cstep .row.tap { min-height: 40px; }
+    .cstep .sout { margin-top: -4px; }
+    .jstep { min-height: 42px; }
+    .seg button, .seg label { min-height: 36px; padding: 6px 12px; }
+    .linkbtn { min-height: 44px; padding: 0 4px; }
+    .fchip { min-height: 38px; } .qfilter input { min-height: 44px; }
+    .hbell, .iconbtn { width: 44px; }
+    .hbell { height: 44px; }
+    [data-rename] { min-width: 44px; min-height: 44px; justify-content: center; }
+    .stepchip button { width: 36px; height: 36px; line-height: 36px; }
+    .at-thumb button { width: 32px; height: 32px; line-height: 32px; }
   }
 </style>
 </head>
@@ -678,6 +789,7 @@
   <button type="button" role="menuitem" data-pmenu="task"><b>New task</b><span>A task for any project, new or empty ones included</span></button>
 </div>
 <dialog id="addtask" aria-labelledby="at-title"><form id="atform" method="dialog">
+  <div class="dbody">
   <h2 class="dtitle" id="at-title">Add a task</h2>
   <p class="muted small" style="margin:6px 0 0">It starts when the stack has been idle for 1 minute and nothing else is running.</p>
   <div id="at-dirrow"><label class="flabel" for="at-dir">Project</label><select id="at-dir" name="dir"></select></div>
@@ -688,7 +800,6 @@
   <div class="kdesc" id="at-kdesc" aria-live="polite"></div>
   <div class="chain" id="at-chain" aria-label="Steps, in order. Drag a step to move it."></div>
   <div class="amenu" id="at-menu" role="menu" aria-label="Add a step" hidden></div>
-  <div class="cloudline" id="at-cloud" hidden></div>
   <ul class="warns" id="at-warn" aria-live="polite"></ul>
   <div id="at-fromrow" hidden><label class="flabel" for="at-from">Continues from</label>
     <div class="fromrow"><select id="at-from" name="from"></select><button type="button" class="btn2" id="at-fromx" title="Start clean" aria-label="Start clean">&times;</button></div></div>
@@ -698,9 +809,13 @@
   <div class="flabel">Screenshots <span class="muted">(optional; paste or drop them here too)</span></div>
   <div class="at-imgs" id="at-thumbs"></div>
   <input type="file" id="at-files" accept="image/png,image/jpeg,image/webp" multiple hidden>
+  </div>
+  <div class="dfoot">
   <div class="qinfo" id="at-info"></div>
-  <div class="problem" id="at-err" hidden></div>
+  <div class="cloudline" id="at-cloud" hidden></div>
+  <div class="problem" id="at-err" role="alert" hidden></div>
   <div class="row end"><button type="button" class="btn2" id="at-cancel">Cancel</button><button type="submit" class="btnp" id="at-submit">Add to queue</button></div>
+  </div>
 </form></dialog>
 <dialog id="newproj" aria-labelledby="np-title"><form id="npform" method="dialog">
   <h2 class="dtitle" id="np-title">New project</h2>
@@ -717,6 +832,7 @@
   <div class="problem" id="nt-err" role="alert"></div>
   <div class="row end"><button type="button" class="btn2" id="nt-close">Close</button><button type="button" class="btn2" id="nt-test" hidden>Send a test</button><button type="button" class="btnp" id="nt-toggle">Turn on</button></div>
 </dialog>
+<dialog id="reader" aria-labelledby="reader-title"><div class="rdhead"><div class="grow"><h2 class="dtitle" id="reader-title"></h2><div class="small muted clamp1" id="reader-file"></div></div><div class="rdnav" id="reader-nav"></div></div><div class="md" id="reader-body" tabindex="0"></div></dialog>
 <div id="shotview" hidden role="dialog" aria-label="Screenshot"></div>
 <dialog id="ask" aria-labelledby="ask-text"><form id="askform" method="dialog">
   <p id="ask-text"></p>
@@ -750,14 +866,14 @@ const askText = (text, value, ok = "Save") => ask(text, { ok, field: value ?? ""
 const notice = (text) => ask(text, { ok: "OK", cancel: null }).then(() => {});
 const dur = (ms) => { if (!(ms > 0)) return "0s"; const s = Math.round(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return h ? `${h}h ${m}m` : m ? `${m}m ${s % 60}s` : `${s}s`; };
 const clock = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-const kt = (n) => n >= 1000 ? (n / 1000).toFixed(n >= 100000 ? 0 : 1).replace(/\.0$/, "") + " k" : String(Math.round(n || 0));
+const kt = (n) => n >= 1e6 ? (n / 1e6).toFixed(n >= 1e8 ? 0 : 1).replace(/\.0$/, "") + "M" : n >= 1000 ? (n / 1000).toFixed(n >= 100000 ? 0 : 1).replace(/\.0$/, "") + "k" : String(Math.round(n || 0));
 const tps = (n) => n > 0 ? `${n >= 100 ? Math.round(n) : n.toFixed(1)} tok/s` : "-";
-const pct = (n) => `${Math.round(n * 100)} %`;
+const pct = (n) => `${Math.round(n * 100)}%`;
 /** The models a session used, as small chips (label like "UD-IQ4_XS", full name on hover). Plan 2026-12-11-dashboard-model-label. */
 const modelChips = (ms) => (ms ?? []).map((m) => `<span class="kchip" title="${esc(m.name || m.id)}">${esc(m.label || m.id)}</span>`).join("");
 // Cloud spend (plan 2026-12-11-cloud-planner-openrouter): dollars with enough digits to see a cent's fractions.
 const usd = (v) => v == null ? "-" : !v ? "$0" : `$${v >= 1 ? v.toFixed(2) : v >= 0.01 ? v.toFixed(3) : v.toFixed(4)}`;
-const cloudTip = (c) => `${kt(c.input + c.cached)} in (${kt(c.cached)} cached), ${kt(c.output + c.reasoning)} out (${kt(c.reasoning)} reasoning), ${c.calls} call${c.calls === 1 ? "" : "s"}. Tokens times the model's price; within about 1 % of the bill`;
+const cloudTip = (c) => `${kt(c.input + c.cached)} in (${kt(c.cached)} cached), ${kt(c.output + c.reasoning)} out (${kt(c.reasoning)} reasoning), ${c.calls} call${c.calls === 1 ? "" : "s"}. Tokens times the model's price; within about 1% of the bill`;
 const PROV = { openrouter: "OpenRouter", anthropic: "Anthropic API" };
 const cloudParts = (c) => (c?.byModel ?? []).map((p) => `${PROV[p.provider] ?? p.provider} ${p.model}: ${usd(p.cost)}, ${kt(p.input + p.cached)} in (${kt(p.cached)} cached), ${kt(p.output + p.reasoning)} out (${kt(p.reasoning)} reasoning), ${p.calls} call${p.calls === 1 ? "" : "s"}`);
 const costChip = (c) => c?.cost > 0 ? `<span class="kchip" title="${esc((c.byModel?.length > 1 ? cloudParts(c).join("\n") + "\n" : "") + cloudTip(c))}">${usd(c.cost)}</span>` : "";
@@ -791,10 +907,12 @@ function setSessCount() {}   // the tab carries no count (operator 2026-12-06); 
 function sessionRow(x, now) {
   const st = x.stats ?? {};
   const doing = x.busy ? (x.live?.doing ?? "working") : "";
+  const job = taskOfSession(x);
   return `<div class="sess ${x.busy ? "on" : ""}">
-    <div class="row"><b class="grow clamp1">${esc(x.title || "(untitled)")}</b>${x.busy ? `<span class="chip s-active">working</span>` : ""}${x.harness ? `<span class="chip">harness</span>` : ""}${openBtn(x.id, "Open")}</div>
+    <div class="row nowrap"><b class="grow clamp1" title="${esc(cleanTitle(x.title))}">${esc(sessName(x))}</b>${x.busy ? `<span class="chip s-active">working</span>` : ""}${x.harness && !job ? `<span class="chip">harness</span>` : ""}</div>
+    ${job ? `<div class="small muted clamp2">${esc(taskText(job))}</div>` : ""}
     ${doing ? `<div class="small clamp2" style="margin-top:3px">now: <b>${esc(doing)}</b>${x.live?.since ? ` for ${dur(now - x.live.since)}` : ""}</div>` : ""}
-    <div class="kv small muted"><span>${esc(x.agent || "?")}</span>${modelChips(x.models)}${costChip(x.cloud)}${st.busyMs ? `<span>worked <b>${dur(st.busyMs)}</b></span>` : ""}<span>${x.busy ? "running for" : "took"} <b>${dur((x.busy ? now : x.updated) - x.created)}</b></span><span>${x.busy ? "started" : "last active"} <b>${clock(x.busy ? x.created : x.updated)}</b></span>${st.steps ? `<span><b>${st.steps}</b> steps</span><span><b>${pct(st.thinking ?? 0)}</b> of output is thinking</span><span>cache <b>${pct(st.cacheRate ?? 0)}</b></span><span>context peak <b>${kt(st.ctxPeak ?? 0)}</b></span>` : ""}</div>
+    <div class="kv small muted"><span>${esc(x.agent || "?")}</span>${modelChips(x.models)}${costChip(x.cloud)}${st.busyMs ? `<span>worked <b>${dur(st.busyMs)}</b></span>` : ""}<span>${x.busy ? "running for" : "took"} <b>${dur((x.busy ? now : x.updated) - x.created)}</b></span><span>${x.busy ? "started" : "last active"} <b>${fmtWhen(x.busy ? x.created : x.updated)}</b></span>${st.steps ? `<span><b>${st.steps}</b> steps</span><span><b>${pct(st.thinking ?? 0)}</b> of output is thinking</span><span>cache <b>${pct(st.cacheRate ?? 0)}</b></span><span>context peak <b>${kt(st.ctxPeak ?? 0)}</b></span>` : ""}<span class="sopen">${openBtn(x.id, "Open")}</span></div>
   </div>`;
 }
 const normDir = (p) => String(p || "").toLowerCase().replace(/\//g, "\\").replace(/\\+$/, "");
@@ -828,14 +946,35 @@ const totCell = (key, quiet = false) => {
   return `<div class="rtot" title="Model working time across ${t.sessions} session${t.sessions === 1 ? "" : "s"}, all time${t.counted < t.sessions ? ` (${t.sessions - t.counted} still being counted)` : ""}"><b>${tshort(t.busyMs)}</b>${quiet ? "" : "<span>total</span>"}</div>`;
 };
 /** All sessions of one folder: working first, then newest; older ones folded away. */
-function sessionList(g, now, fold = 6) {
+function sessionList(g, now, fold = 6, sums = true) {
   if (!g?.sessions?.length) return `<p class="empty">No OpenCode sessions in this folder in the last ${HOURS.find(([v]) => v === sessHours)?.[1] ?? sessHours + " h"}.</p>`;
   const shown = g.sessions.filter((x, i) => x.busy || i < fold), rest = g.sessions.filter((x) => !shown.includes(x));
   const row = (x) => `<div class="item srow" data-sel="sess:${esc(x.id)}" role="button" tabindex="0" title="Show this session's steps">${sessionRow(x, now)}</div>`;
   const cs = g.sessions.filter((x) => x.cloud?.cost > 0), spent = cs.reduce((a, x) => a + x.cloud.cost, 0);
-  const total = cs.length ? `<div class="small muted" style="margin-bottom:8px">Cloud models: <b>${usd(spent)}</b> across ${cs.length} session${cs.length === 1 ? "" : "s"} here (tokens times price).</div>` : "";
+  const total = sums && cs.length ? `<div class="small muted" style="margin-bottom:8px">Cloud models: <b>${usd(spent)}</b> across ${cs.length} session${cs.length === 1 ? "" : "s"} here (tokens times price).</div>` : "";
   return `<div class="card">${total}${shown.map(row).join("")}
     ${rest.length ? `<details data-key="sg-${esc(g.dir)}"><summary class="small muted" style="cursor:pointer;margin-top:8px">${rest.length} older</summary>${rest.map(row).join("")}</details>` : ""}</div>`;
+}
+/** The Sessions tab: a block per job with a line per step; sessions of no listed job follow as cards (UX review
+ *  2026-12-22, P3). */
+function jobSessions(g, now) {
+  const by = new Map(), other = [];
+  for (const x of g.sessions) { const t = taskOfSession(x); if (!t) other.push(x); else (by.get(t) ?? by.set(t, []).get(t)).push(x); }
+  const spent = g.sessions.reduce((a, x) => a + (x.cloud?.cost ?? 0), 0);
+  const line = (x) => {
+    const j = jobStep(x), st = x.stats ?? {}, m = (x.models ?? [])[0];
+    return `<div class="jstep" data-sel="sess:${esc(x.id)}" role="button" tabindex="0" title="${esc(cleanTitle(x.title))}"><span class="sn">${j?.n || ""}</span><span class="jr clamp1">${esc(j?.role ?? cleanTitle(x.title))}</span><span class="jm muted clamp1">${esc(m ? m.label || m.id : x.agent || "")}</span><span class="jt">${st.busyMs ? tshort(st.busyMs) : "-"}</span><span class="jc muted">${x.cloud?.cost > 0 ? usd(x.cloud.cost) : st.steps ? `${pct(st.cacheRate ?? 0)}<span class="nophone"> cache</span>` : ""}</span>${x.busy ? '<span class="dot live" title="working"></span>' : '<span class="chev" aria-hidden="true">›</span>'}</div>`;
+  };
+  const block = ([t, xs]) => {
+    const [cls, word] = QPILL[t.state] ?? ["s-idle", t.state], cost = xs.reduce((a, x) => a + (x.cloud?.cost ?? 0), 0), ms = xs.reduce((a, x) => a + (x.stats?.busyMs ?? 0), 0);
+    return `<div class="card jobblock"><div class="jobhead" data-qtask="${esc(t.id)}" role="button" tabindex="0" title="Open this job in the queue"><div class="row nowrap"><b class="grow clamp2">${esc(taskText(t))}</b>${pill(cls, word)}</div>
+      <div class="jmeta">${esc([fmtWhen(t.finished ?? t.started ?? t.created), ms ? `${tshort(ms)} of model time` : "", cost > 0 ? usd(cost) : ""].filter(Boolean).join(" · "))}</div></div>${xs.sort((a, b) => a.created - b.created).map(line).join("")}</div>`;
+  };
+  const jobs = [...by].sort((a, b) => Math.max(...b[1].map((x) => x.updated)) - Math.max(...a[1].map((x) => x.updated)));
+  const old = jobs.slice(12);
+  return `<div class="small muted" style="margin-bottom:8px">${jobs.length ? `${jobs.length} job${jobs.length === 1 ? "" : "s"}, newest first.` : ""}${spent > 0 ? ` Cloud models: <b>${usd(spent)}</b> in all (tokens times price).` : ""}</div>
+    ${jobs.slice(0, 12).map(block).join("")}${old.length ? `<details data-key="jb-${esc(g.dir)}"><summary class="link">${old.length} older jobs</summary>${old.map(block).join("")}</details>` : ""}
+    ${other.length ? `${jobs.length ? `<div class="isec">Other sessions · ${other.length}</div>` : ""}${sessionList({ ...g, sessions: other }, now, jobs.length ? 6 : 25, false)}` : ""}`;
 }
 /** Project page (plan 2026-12-12-plodder-project-page): every session in the project and its subfolders, all time,
  *  in tabs like a harness run's page. */
@@ -1035,7 +1174,7 @@ function filesOpen(st, rel) {
   if (rel) st.data = null;   // read again on every open: a chain may have changed it
   filesDraw();
   const h = hashOf();
-  if (h !== location.hash) history.pushState({ plodder: 1, files: 1 }, "", h);
+  if (h !== location.hash) history.pushState({ plodder: hdepth() + 1, files: 1 }, "", h);
   if (fnarrow()) scrollTo(0, back ? st.treeY : 0);
 }
 // Capture phase: the page's own click handler must not treat these buttons as picks of a card.
@@ -1083,7 +1222,7 @@ function projectHtml(dir) {
     ${qRecent.length ? `<section><div class="isec">Latest tasks</div>${qRecent.map(qItem).join("")}</section>` : ""}
     <section><h2>Latest sessions</h2>${all.length ? sessionList({ dir: repo.path, sessions: recent }, now, 5) : `<p class="empty">No OpenCode sessions in this project yet.</p>`}
     ${all.length > 5 ? `<button class="btn2" data-dtab="sessions" style="margin-top:8px">All ${all.length} sessions</button>` : ""}</section>`;
-  const ss = `<section><div class="small muted" style="margin-bottom:8px">Every OpenCode session in ${esc(repo.path)} and its subfolders, all time: working first, then newest.</div>${all.length ? sessionList(g, now, 25) : `<p class="empty">No OpenCode sessions in this project yet.</p>`}</section>`;
+  const ss = `<section>${all.length ? jobSessions(g, now) : `<p class="empty">No OpenCode sessions in this project yet.</p>`}</section>`;
   const tk = `<section>${tasks.length ? tasks.map(qItem).join("") : `<p class="empty">No queue tasks for this project.</p>`}</section>`;
   const rn = `<section>${rr.map((run) => runItem(run, [])).join("")}</section>`;
   const tabs = [["overview", "Overview", ""], ["sessions", "Sessions", `${all.length}${working ? " ●" : ""}`], ...(tasks.length ? [["tasks", "Tasks", String(tasks.length)]] : []), ...(rr.length ? [["runs", "Runs", String(rr.length)]] : []), ...(nowd?.queue?.canEdit ? [["files", "Files", ""]] : [])];
@@ -1188,11 +1327,12 @@ function sessItem(x, runKey) {
   // Line 1: "Step N · Role" for a chain step (else the title) and the time or a live dot; line 2: the agent (only when
   // line 1 does not name the role), models and cost; "now:" on one line with the full text on hover
   // (plan 2026-12-15-dashboard-cleanup part 2).
-  const step = stepLabel(x.title), doing = x.live?.doing ?? "working", t = cleanTitle(x.title);
+  const job = jobStep(x), step = job ? sessName(x) : null, doing = x.live?.doing ?? "working", t = cleanTitle(x.title);
   const role = String(x.agent || "").split("-")[0], named = !!step || (role.length > 2 && t.toLowerCase().includes(role.toLowerCase()));
   const chips = `${named ? "" : `<span class="ikind" title="${x.harness ? "started by a harness run" : "started by hand"}">${esc(x.agent || "session")}</span>`}${modelChips(x.models)}${costChip(x.cloud)}`;
   return `<div class="item ${selected === "sess:" + x.id ? "sel" : ""} ${x.busy ? "on" : ""}" ${target} role="button" tabindex="0">
-    <div class="row nowrap"><b class="grow clamp1" title="${esc(cleanTitle(x.title))}">${esc(step ?? t.charAt(0).toUpperCase() + t.slice(1))}</b>${x.busy ? `<span class="dot live" title="working"></span>` : `<span class="small muted mono">${clock(x.updated)}</span>`}</div>
+    <div class="row nowrap"><b class="grow clamp1" title="${esc(cleanTitle(x.title))}">${esc(step ?? t.charAt(0).toUpperCase() + t.slice(1))}</b>${x.busy ? `<span class="dot live" title="working"></span>` : `<span class="small muted mono">${fmtWhen(x.updated)}</span>`}</div>
+    ${job?.t ? `<div class="small muted clamp1">${esc(taskText(job.t))}</div>` : ""}
     ${chips ? `<div class="schips">${chips}</div>` : ""}
     ${x.busy ? `<div class="small clamp1 snow" title="${esc(doing)}">now: <b>${esc(doing)}</b></div>` : ""}
   </div>`;
@@ -1354,13 +1494,12 @@ function promptsHtml(p) {
   if (!p) return "";
   const n = p.prompts?.length ?? 0;
   return `<section><h2>Prompts${n ? ` (${n})` : ""}</h2><div class="card prompts">
-    ${(p.prompts ?? []).map((m, i) => `<details data-key="pr-${esc(p.id)}-${i}"><summary><b>${i === 0 ? "First prompt" : `Prompt ${i + 1}`}</b> <span class="small muted">${clock(m.at)} · ${kt(m.chars)} characters</span> <span class="small muted clamp1">${esc(m.text.slice(0, 90).replace(/\s+/g, " "))}</span></summary><pre>${esc(m.text)}</pre></details>`).join("") || '<p class="empty">No prompts found.</p>'}
-    ${p.system ? `<details data-key="sys-${esc(p.id)}"><summary><b>Agent instructions</b> <span class="small muted">${esc(p.agent)} · ${kt(p.system.length)} characters, sent before every prompt</span></summary><pre>${esc(p.system)}</pre></details>` : ""}
+    ${(p.prompts ?? []).map((m, i) => `<details data-key="pr-${esc(p.id)}-${i}"><summary><b>${i === 0 ? "First prompt" : `Prompt ${i + 1}`}</b> <span class="small muted pmeta">${clock(m.at)} · ${kt(m.chars)} chars</span> <span class="small muted clamp1">${esc(m.text.slice(0, 90).replace(/\s+/g, " "))}</span></summary><pre>${esc(m.text)}</pre></details>`).join("") || '<p class="empty">No prompts found.</p>'}
+    ${p.system ? `<details data-key="sys-${esc(p.id)}"><summary><b>Agent instructions</b> <span class="small muted pmeta">${kt(p.system.length)} chars</span> <span class="small muted clamp1">${esc(p.agent)}, sent before every prompt</span></summary><pre>${esc(p.system)}</pre></details>` : ""}
   </div></section>`;
 }
 const sessionNumbers = (st) => `<div class="card"><div class="kv" style="margin-top:0"><span><b>${st.steps ?? 0}</b> steps</span><span><b>${tps(st.genTps ?? 0)}</b> generation</span><span><b>${pct(st.thinking ?? 0)}</b> of output is thinking</span><span>prompt cache <b>${pct(st.cacheRate ?? 0)}</b></span><span>prompt reading <b>${dur(st.promptMs ?? 0)}</b></span><span>context peak <b>${kt(st.ctxPeak ?? 0)}</b></span><span><b>${kt(st.generated ?? 0)}</b> tokens generated</span></div></div>`;
 // Recent steps and Screenshots as two tabs (operator 2026-12-19); the second is the queue's gallery for this session.
-let stab = "steps";
 function sessionTabs(d, feed) {
   if (!d.dir) return `<section><h2>Recent steps</h2>${feedHtml(feed)}</section>`;
   const key = `s-${d.id}`, c = shotCache[key], n = c ? c.images.length + (c.more ? "+" : "") : "";
@@ -1373,10 +1512,11 @@ function sessionDetailHtml(d) {
   const st = d.stats ?? {};
   const feed = { now: d.now, feed: [{ session: d.id, bare: true, live: d.busy ? d.live : null, steps: d.steps ?? [] }] };
   const run = d.harness ? runOfSession({ dir: d.dir, created: d.created }, runs) : null;
+  const job = jobStep(d);
   const proj = run?.label ?? String(d.dir || "").split(/[\\/]/).filter(Boolean).pop() ?? "project";
-  const crumb = `<div class="crumb"><span class="crumbl" data-sel="dir:${esc(d.dir)}" role="button" tabindex="0">${esc(proj)}</span>${run ? `<span>\u203a</span><span class="crumbl" data-sel="${esc(key(run))}" data-open-tab="sessions" role="button" tabindex="0">Harness run \u00b7 ${esc(fmtDate(run.created))}</span>` : ""}<span>\u203a</span>${esc(cleanTitle(d.title || "session"))}</div>`;
-  return `${crumb}<div class="dhead"><h2 class="clamp1">${esc(d.title || "(untitled)")}</h2>${d.busy ? `<span class="chip s-active">working</span>` : `<span class="chip">idle</span>`}<span class="grow"></span>${openBtn(d.id)}</div>
-    <div class="small muted" style="margin:4px 0 10px">${esc(d.dir)} · ${esc(d.agent || "?")} agent${(d.models ?? []).length ? ` · ${(d.models).map((m) => esc(m.name || m.id)).join(", ")}` : ""}${d.cloud?.cost > 0 ? ` · cloud <b>${usd(d.cloud.cost)}</b>${d.cloud.byModel?.length > 1 ? "" : `: ${esc(cloudTip(d.cloud))}`}` : ""} · ${d.busy ? `running for ${dur(d.now - d.created)}` : `took ${dur(d.updated - d.created)}, last active ${clock(d.updated)}`}</div>
+  const crumb = `<div class="crumb"><span class="crumbl" data-sel="dir:${esc(d.dir)}" role="button" tabindex="0">${esc(proj)}</span>${run ? `<span>\u203a</span><span class="crumbl" data-sel="${esc(key(run))}" data-open-tab="sessions" role="button" tabindex="0">Harness run \u00b7 ${esc(fmtDate(run.created))}</span>` : ""}${job?.t ? `<span>\u203a</span><span class="crumbl" data-qtask="${esc(job.t.id)}" role="button" tabindex="0" title="Open this job in the queue">${esc(shortTitle(taskText(job.t), 44))}</span>` : ""}<span>\u203a</span>${esc(job ? `Step ${job.n}` : cleanTitle(d.title || "session"))}</div>`;
+  return `${crumb}<div class="dhead"><h2 class="clamp1" title="${esc(d.title || "")}">${esc(job ? `Step ${job.n}${job.total ? ` of ${job.total}` : ""} · ${job.role}` : cleanTitle(d.title))}</h2>${d.busy ? `<span class="chip s-active">working</span>` : `<span class="chip">idle</span>`}<span class="grow"></span>${openBtn(d.id)}</div>
+    <div class="small muted" style="margin:4px 0 10px">${esc(d.dir)} · ${esc(d.agent || "?")} agent${(d.models ?? []).length ? ` · ${(d.models).map((m) => esc(m.name || m.id)).join(", ")}` : ""}${d.cloud?.cost > 0 ? ` · cloud <b>${usd(d.cloud.cost)}</b>${d.cloud.byModel?.length > 1 ? "" : `: ${esc(cloudTip(d.cloud))}`}` : ""} · ${d.busy ? `running for ${dur(d.now - d.created)}` : `took ${dur(d.updated - d.created)}, last active ${fmtWhen(d.updated)}`}</div>
     ${d.cloud?.byModel?.length > 1 ? `<div class="small muted" style="margin:-4px 0 10px">${cloudParts(d.cloud).map(esc).join("<br>")}</div>` : ""}
     <div class="strip" style="margin-bottom:12px">
       ${statCell("Worked", dur(st.busyMs ?? 0), "model working time")}
@@ -1889,7 +2029,9 @@ function toolLines(tools) {
     if (last && last.name === t.name && last.brief === t.brief && last.note === note) last.n++;
     else runs.push({ name: t.name, brief: t.brief, note, n: 1 });
   }
-  return runs.map((r) => `<div class="tools">${esc(r.name)} ${esc(r.brief)}${r.n > 1 ? ` <span class="muted">×${r.n}</span>` : ""}${r.note ? ` <span class="muted">(${esc(r.note)})</span>` : ""}</div>`).join("");
+  // A long path keeps its end, where the file name is; a command keeps its start.
+  const tail = (b) => b.length > 60 && !/\s/.test(b) ? "…" + b.slice(-56) : b;
+  return runs.map((r) => `<div class="tools"${tail(r.brief) === r.brief ? "" : ` title="${esc(r.brief)}"`}>${esc(r.name)} ${esc(tail(r.brief))}${r.n > 1 ? ` <span class="muted">×${r.n}</span>` : ""}${r.note ? ` <span class="muted">(${esc(r.note)})</span>` : ""}</div>`).join("");
 }
 
 function feedHtml(d) {
@@ -1898,8 +2040,7 @@ function feedHtml(d) {
   return d.feed.map((f) => {
     const liveLine = f.live ? `<div class="row small" style="margin-top:6px"><span class="chip s-active">now</span><span class="grow">${esc(f.live.doing)} for ${dur(d.now - f.live.since)}${d.feed.length === 1 && slot?.processing ? ` · ${kt(slot.decoded)} tokens · ${tps(slot.tps)} · context ${kt(slot.ctx)}` : ""}</span></div>` : "";
     const steps = f.steps.map((st) => `<div class="step">
-      <div class="row"><time class="muted small">${clock(st.at)}</time><span class="grow small">${st.tools.length || st.text ? "" : "(thinking only)"}</span>
-        <span class="small muted">${kt(st.out)} tok · ${tps(st.genMs > 0 ? st.out / (st.genMs / 1000) : 0)} · ctx ${kt(st.ctx)}</span></div>
+      <div class="stephead"><time>${clock(st.at)}</time> · ${kt(st.out)} tok · ${tps(st.genMs > 0 ? st.out / (st.genMs / 1000) : 0)} · ctx ${kt(st.ctx)}${st.tools.length || st.text ? "" : " · thinking only"}</div>
       ${toolLines(st.tools)}
       ${st.text ? `<div class="small" style="margin-top:3px">${esc(st.text)}</div>` : ""}
       ${st.thinkTail || st.tools.some((t) => t.tail) ? `<details data-key="st-${esc(f.session)}-${st.at}"><summary>thinking and tool output</summary>${st.thinkTail ? `<pre>${esc(st.thinkTail)}</pre>` : ""}${st.tools.filter((t) => t.tail).map((t) => `<pre>${esc(t.name)}: ${esc(t.tail)}</pre>`).join("")}</details>` : ""}
@@ -2045,6 +2186,7 @@ function render(d) {
 function paint(h) {
   const a = document.activeElement;
   if (a && $("#main").contains(a) && (a.tagName === "TEXTAREA" || (a.tagName === "INPUT" && a.type === "text"))) return;
+  const find = a?.id === "qfind" ? [a.selectionStart, a.selectionEnd] : null;   // the Queue's find box gets its caret back
   const keyOf = (x) => x.dataset.key ?? x.closest(".step")?.querySelector("time")?.textContent + x.closest(".card")?.querySelector(".tid")?.textContent;
   const openDetails = new Set([...document.querySelectorAll("details[open]")].map(keyOf));
   // A closed section stays closed too, even one drawn open by default (a session's only prompt): operator 2026-12-15.
@@ -2062,6 +2204,7 @@ function paint(h) {
   if ($(".side")) $(".side").scrollTop = sy;
   document.querySelectorAll("details").forEach((x) => { if (openDetails.has(keyOf(x))) x.open = true; else if (closedDetails.has(keyOf(x))) x.open = false; });
   window.scrollTo(0, y);
+  if (find && $("#qfind")) { $("#qfind").focus({ preventScroll: true }); $("#qfind").setSelectionRange(...find); }
   $("#live").textContent = "";
 }
 
@@ -2076,7 +2219,7 @@ const MEMC = { experts: "#7058FF", weights: "#D28E05", kv: "#00A888", engram: "#
 function segMeter(k, used, total, parts, otherDesc, head) {
   const G = 1024 ** 3, known = parts.reduce((a, p) => a + p.b, 0), other = Math.max(0, used - known);
   const all = [...parts.filter((p) => p.b > 0), ...(other > 0.05 * G ? [{ name: "Other", b: other, color: MEMC.other, desc: otherDesc }] : [])];
-  const free = Math.max(0, total - Math.max(used, known)), share = (b) => `${Math.round((b / total) * 100)} %`;
+  const free = Math.max(0, total - Math.max(used, known)), share = (b) => `${Math.round((b / total) * 100)}%`;
   const tip = (p) => `${p.name}: ${gb(p.b)} (${share(p.b)} of ${gb(total)})${p.desc ? ", " + p.desc : ""}`;
   return `<div class="mrow"><div class="row nowrap"><span class="grow">${esc(k)}</span><span class="mono">${head ?? `${gb(used)} <span class="muted">of</span> ${gb(total)}`}</span></div>
     <div class="segbar" role="img" aria-label="${esc(`${k}: ${all.map(tip).join("; ")}; free ${gb(free)}`)}">${all.map((p) => `<i style="flex:${p.b};background:${p.color}" title="${esc(tip(p))}"></i>`).join("")}${free > 0 ? `<i class="free" style="flex:${free}" title="${esc(`Free: ${gb(free)}`)}"></i>` : ""}</div>
@@ -2105,7 +2248,7 @@ function strataLine(m) {
   const T = [["GPU cache", m.gpuGiB, "#A99BFF"], ["RAM", m.ramGiB, "#7058FF"], ["SSD", m.ssdGiB, "#4B3AB8"]].filter((t) => t[1] > 0);
   const total = T.reduce((a, t) => a + t[1], 0);
   if (!total) return "";
-  const g = (v) => `${v.toFixed(1)} GiB`, share = (v) => `${Math.round((v / total) * 100)} %`;
+  const g = (v) => `${v.toFixed(1)} GiB`, share = (v) => `${Math.round((v / total) * 100)}%`;
   const desc = (t) => `${t[0]}: ${g(t[1])}, ${share(t[1])}${t[0] === "RAM" ? (m.ramMapped ? " (mapped for the GPU)" : " (swapped into the GPU cache)") : t[0] === "SSD" ? " (read when needed)" : ""}`;
   const hit = m.hitRate != null ? `<div class="small muted" style="margin-top:6px"><b>${pct(m.hitRate)}</b> of expert lookups hit the GPU cache (last ${m.hitRequests} request${m.hitRequests === 1 ? "" : "s"})</div>` : "";
   return `<div class="mrow" title="${esc(m.pack)} · engine started ${esc(m.startedAt)} · ${esc(m.log)}"><div class="row nowrap"><span class="grow">Model experts</span><span class="mono">${g(total)}</span></div>
@@ -2201,8 +2344,8 @@ function statsHtml(st, hist) {
     ${st.strata ? strataMemBars(st.strata, sys, st.vramTotal) : `${meter("GPU memory", gb(sys.vram), gb(st.vramTotal), vramUse, vramUse > 0.9)}
     ${meter("System RAM", gb(sys.ramUsed), gb(sys.ramTotal), ramUse, ramUse > 0.9)}`}
     ${st.strata ? strataLine(st.strata) : sys.shared > 0.25 * 1024 ** 3 ? `<div class="small warnt row nowrap" style="gap:6px">${ic(ICON.warn, 14)} ${gb(sys.shared)} of the model spills to system RAM</div>` : ""}
-    ${meter("CPU", sys.cpu != null ? `${Math.round(sys.cpu)} %` : "-", "100 %", (sys.cpu ?? 0) / 100, false)}
-    </div><div class="note" style="margin:10px 0 0;padding:0;border:0;background:none;font-size:12px">${st.strata ? "" : `llama-server: ${gb(sys.llamaMem)} private, CPU ${sys.llamaCpu != null ? Math.round(sys.llamaCpu) + " %" : "-"}. `}Windows' GPU counter is wrong for this card, so GPU load is not shown.</div></div>`;
+    ${meter("CPU", sys.cpu != null ? `${Math.round(sys.cpu)}%` : "-", "100%", (sys.cpu ?? 0) / 100, false)}
+    </div><div class="note" style="margin:10px 0 0;padding:0;border:0;background:none">${st.strata ? "" : `llama-server: ${gb(sys.llamaMem)} private, CPU ${sys.llamaCpu != null ? Math.round(sys.llamaCpu) + "%" : "-"}. `}Windows' GPU counter is wrong for this card, so GPU load is not shown.</div></div>`;
   const cl = st.cloud ?? (st.cloudEst?.length ? {} : null);
   const cloud = cl ? `<div class="card chart"><div class="ct"><b>Cloud spend</b><span class="small muted">OpenRouter, billed</span></div>
     <table class="small" style="width:100%;margin:6px 0 10px;border-collapse:collapse"><tr class="muted"><td></td><td style="text-align:right">Today</td><td style="text-align:right">7 days</td><td style="text-align:right">Month</td></tr>
@@ -2222,7 +2365,7 @@ function statsHtml(st, hist) {
     h += lineChart("tpm", "Tokens generated per minute", hist, [{ key: "tpm", name: "tokens/min", color: "--brand-ink" }], { fmt: (v) => kt(Math.round(v)), tick: (v) => kt(v), int: true, empty: nothing("generated") });
     h += lineChart("vram", "GPU memory used", hist, [{ key: "vram", name: "VRAM", color: "--brand-ink" }], { ref: { v: hist.vramTotal, label: `card ${gb(hist.vramTotal)}` }, fmt: gb, tick: (v) => `${Math.round(v / 1024 ** 3)} G`, unit: 1024 ** 3 });
     h += lineChart("ram", "System RAM used", hist, [{ key: "ram", name: "RAM", color: "--brand-ink" }], { ref: hist.ramTotal ? { v: hist.ramTotal, label: `installed ${gb(hist.ramTotal)}` } : undefined, fmt: gb, tick: (v) => `${Math.round(v / 1024 ** 3)} G`, unit: 1024 ** 3 });
-    h += lineChart("cpu", "CPU", hist, [{ key: "cpu", name: "whole PC", color: "--brand-ink" }, { key: "llamaCpu", name: "llama-server", color: "--ph2" }], { max: 100, fmt: (v) => `${Math.round(v)} %`, tick: (v) => `${v} %` });
+    h += lineChart("cpu", "CPU", hist, [{ key: "cpu", name: "whole PC", color: "--brand-ink" }, { key: "llamaCpu", name: "llama-server", color: "--ph2" }], { max: 100, fmt: (v) => `${Math.round(v)}%`, tick: (v) => `${v}%` });
     h += `</div>`;
   } else h += `${machine}<div class="charts">${services}${cloud}</div><p class="empty">Collecting history...</p>`;
   h += `<div class="small muted" style="margin:14px 2px 0">Speeds come from the model server's own timing log; the step running now counts as busy until it ends. History is kept for 6 hours.</div>`;
@@ -2254,11 +2397,28 @@ const pill = (cls, word) => `<span class="chip ${cls}">${esc(word)}</span>`;
 const statCell = (k, v, sub = "") => `<div class="sc"><div class="sk">${esc(k)}</div><div class="sv">${esc(v)}</div><div class="ss">${esc(sub)}</div></div>`;
 const cleanTitle = (t) => String(t || "(untitled)").replace(/^harness: /, "").replace(/^queue: /, "");
 // "harness: chain mxoi50g2zjgc step 4 Coder (local, effort high" -> "Step 4 · Coder"; null when not a chain step.
-const stepLabel = (t) => { const m = cleanTitle(t).match(/^chain \S+ step (\d+) ([^(|]+?)\s*(?:[(|]|$)/); return m ? `Step ${m[1]} · ${m[2]}` : null; };
+/** A chain session's step, from its title: { id, n, role }; null for any other session. */
+const sessStep = (t) => { const m = cleanTitle(t).match(/^chain (\S+) step (\d+) ([^(|]+?)\s*(?:[(|]|$)/); return m ? { id: m[1], n: Number(m[2]), role: m[3] } : null; };
+/** The queue task a session belongs to, while the queue still lists it (UX review 2026-12-22: jobs by name, not id). A
+ *  Planner's title has no job id: it is found in the job's own list of sessions. */
+const stepSessions = (y) => [...(y?.sessions ?? []), ...(y?.shotSessions ?? [])];
+const taskOfSession = (x) => { const s = sessStep(x?.title); return qTasks().find((t) => t.id === s?.id || (t.sessions ?? []).includes(x?.id) || (chainCache[t.id]?.state?.steps ?? []).some((y) => stepSessions(y).includes(x?.id))) ?? null; };
+/** { t, n, total, role }: a session's job (null once the queue no longer lists it) and its step; null for any other session. */
+function jobStep(x) {
+  const s = sessStep(x?.title), t = taskOfSession(x);
+  if (!s && !t) return null;
+  const n = s?.n ?? (chainCache[t.id]?.state?.steps ?? []).findIndex((y) => stepSessions(y).includes(x.id)) + 1, total = t ? chainSteps(t).length : 0;
+  const role = s?.role ?? (n ? stepName(chainSteps(t)[n - 1] ?? { agent: "step" }) : null);
+  return role ? { t, n, total, role } : null;
+}
+/** "Step 2 · Coder" for a job's session, else its own title. */
+const sessName = (x) => { const j = jobStep(x), t = cleanTitle(x.title); return j ? `Step ${j.n} · ${j.role}` : t.charAt(0).toUpperCase() + t.slice(1); };
+/** What the operator asked for: the whole text when the title is only its cut-off start. */
+const taskText = (t) => { const a = String(t.title ?? "").replace(/(\.\.\.|…)$/, "").trim(), b = String(t.text ?? "").trim(); return (b.startsWith(a) ? b : String(t.title ?? "")).replace(/^#+\s*/, ""); };
 const shortTitle = (t, n = 80) => { const s = String(t || "").split(/\n|(?<=[.!?])\s/)[0].trim(); return s.length > n ? s.slice(0, s.lastIndexOf(" ", n - 1) > 20 ? s.lastIndexOf(" ", n - 1) : n - 1) + "…" : s; };
-const fmtDate = (t) => new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).replace(",", " ·");
+const fmtDate = (t) => new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).replace(",", "");
 const fmtWhen = (t) => (Date.now() - t < 20 * 3600e3 ? clock(t) : fmtDate(t));
-const kc = (n) => `${Math.floor((n || 0) / 1000)} k`;                 // context sizes, whole thousands: 56 k / 65 k
+const kc = (n) => `${Math.floor((n || 0) / 1000)}k`;                  // context sizes, whole thousands: 56k / 65k
 const ordinal = (n) => n + (["th", "st", "nd", "rd"][(n % 100 > 10 && n % 100 < 14) ? 0 : n % 10 < 4 ? n % 10 : 0]);
 
 // ---------------- Live state for every page: /api/now (top bar, Now page, queue) ----------------
@@ -2298,22 +2458,28 @@ async function stackClick(b) {
   if (!(await askConfirm(text, a === "start" ? "Start" : a === "restart" ? "Restart" : "Stop", { danger: a === "stop" }))) return;
   await queueAction("stack", a === "start" ? { action: a, model: b.dataset.model } : { action: a });
 }
+const STABS = ["steps", "shots", "charts", "prompts"];
+let stab = "steps";   // the session page's tab
 let mobileDetail = false;   // narrow screens: true shows the chosen item's details, false the project list
 // Navigation lives in the URL (operator 2026-12-07): the browser's back button, a reload, and coming back from an
 // OpenCode session all return to the same page, item and tab.  #now  #queue  #stats  #projects  #projects/<item>/<tab>
-const hashOf = () => view !== "projects" ? "#" + view : mobileDetail && selected ? `#projects/${encodeURIComponent(selected)}/${dtab}${dtab === "files" && filesCur() ? "/" + encodeURIComponent(filesCur()) : ""}` : "#projects";
+const hashOf = () => view !== "projects" ? "#" + view : mobileDetail && selected ? `#projects/${encodeURIComponent(selected)}/${selected.startsWith("sess:") ? stab : dtab}${!selected.startsWith("sess:") && dtab === "files" && filesCur() ? "/" + encodeURIComponent(filesCur()) : ""}` : "#projects";
 function readHash() {
   const [v, sel, tab, fp] = location.hash.slice(1).split("/");
   view = viewOf();
-  if (v === "projects" && sel) { selected = decodeURIComponent(sel); mobileDetail = true; if (tab) dtab = tab; filesHashPath = tab === "files" ? decodeURIComponent(fp ?? "") : null; }
+  if (v === "projects" && sel) { selected = decodeURIComponent(sel); mobileDetail = true; const own = selected.startsWith("sess:"); if (own) stab = STABS.includes(tab) ? tab : "steps"; else if (tab) dtab = tab; filesHashPath = !own && tab === "files" ? decodeURIComponent(fp ?? "") : null; }
   else if (v === "projects") mobileDetail = false;
 }
+/** How many Plodder pages the back button can return to: 0 on a fresh load or a link, where Back shows the projects. */
+const hdepth = () => Number(history.state?.plodder) || 0;
+const backBtn = () => `<button class="back" data-back>\u2039 ${hdepth() ? "Back" : "Projects"}</button>`;
 function syncHash() {
   const h = hashOf(), cur = location.hash;
   if (h === cur) return;
   // A tab change replaces the entry (back leaves the item, not each tab); a new page or item adds one.
   const sameItem = cur && cur.split("/").slice(0, 2).join("/") === h.split("/").slice(0, 2).join("/");
-  history[!cur || sameItem ? "replaceState" : "pushState"]({ plodder: 1 }, "", h);
+  const swap = !cur || sameItem;
+  history[swap ? "replaceState" : "pushState"]({ ...(swap ? history.state : {}), plodder: hdepth() + (swap ? 0 : 1) }, "", h);
 }
 function go(v) { view = v; syncHash(); window.scrollTo(0, 0); refresh(); }
 readHash();
@@ -2321,29 +2487,43 @@ const qTasks = () => nowd?.queue?.tasks ?? [];
 const qActive = (t) => ["queued", "running", "questions", "plan_ready"].includes(t.state);
 const QPILL = { queued: ["s-pending", "queued"], running: ["s-active", "working"], questions: ["s-warn", "needs answers"], plan_ready: ["s-warn", "approve plan"], done: ["s-done", "done"], failed: ["s-failed", "failed"], cancelled: ["s-idle", "cancelled"] };
 
+/** The running task, its working session and its step, for the top bar and the Now page. */
+function nowJob() {
+  const w = nowd?.working ?? [], t = qTasks().find((q) => q.state === "running") ?? null;
+  const x = t ? w.find((y) => taskOfSession(y) === t) ?? w.find((y) => normDir(y.dir) === normDir(t.dir)) ?? null : w[0] ?? null;
+  const n = !t ? 0 : chainCache[t.id]?.state?.step ?? sessStep(x?.title)?.n ?? t.step ?? 0, steps = t ? chainSteps(t) : [];
+  return { t, x, n, total: steps.length, step: steps[n - 1] ?? null, role: steps[n - 1] ? stepName(steps[n - 1]) : "" };
+}
 function topbar() {
   const d = nowd;
   if (!d) return;
-  const w = d.working[0], s = d.slot;
+  const { t, x, n, total, role } = nowJob(), w = x ?? d.working[0], s = d.slot, small = innerWidth <= 700;
+  const need = qTasks().filter((q) => q.state === "questions" || q.state === "plan_ready"), stuck = t && d.stalls?.[t.id];
   let h;
-  const sw = switching(d);
-  if (!d.modelUp && sw) h = `<span class="dot live"></span><b class="brandt">${esc(sw.title)}</b><span class="nb-what">${esc(sw.status.replace(/^.*\(([^)]*)\)\s*$/, "$1"))}</span>`;
-  else if (!d.modelUp) h = `<span class="dot bad"></span><b class="badt">Model down</b><span class="nb-what">${esc(d.queue?.status ?? "")}</span>`;
-  else if (w || s?.processing) {
-    const what = w ? [w.agent, cleanTitle(w.title), w.doing].filter(Boolean).join(" · ") : "a request";
-    h = `<span class="dot live"></span><b class="brandt">Plodding</b><span class="nb-what">${esc(what)}</span>`;
-    if (s?.processing) h += `<span class="nb-sep"></span><span class="mono">${s.readingPrompt ? `reading ${pct(s.promptDone)}` : tps(s.tps)}</span><span class="mono">ctx ${kc(s.ctx)} / ${kc(s.nCtx || d.nCtx)}</span>`;
-  } else h = `<span class="dot"></span><b>Idle</b><span class="nb-what">${esc(d.queue?.paused ? "queue paused" : (d.queue?.status ?? "").replace(/^idle: /, ""))}</span>`;
-  $("#nowbar").innerHTML = h;
+  const sw = switching(d), speed = s?.processing ? (s.readingPrompt ? `reading ${pct(s.promptDone)}` : tps(s.tps)) : "";
+  const stepText = t && n ? `${role} ${n}/${total}` : "";
+  const bar = (dot, cls, word, what = "", rest = "") => `<span class="dot ${dot}"></span><b class="${cls}">${esc(word)}</b>${what ? `<span class="nb-what">${esc(what)}</span>` : ""}${rest}`;
+  const needWhat = need.length === 1 ? taskText(need[0]) : `${need.length} jobs wait for you`;
+  if (!d.modelUp && sw) h = bar("live", "brandt", sw.title, sw.status.replace(/^.*\(([^)]*)\)\s*$/, "$1"));
+  else if (!d.modelUp) h = bar("bad", "badt", "Model down", small ? "" : d.queue?.status ?? "");
+  else if (stuck) h = bar("warn", "warnt", `Stuck ${mins(stuck.minutes)}`, small ? stepText : `${stepText} · ${taskText(t)}`);
+  else if (t || w || s?.processing) {
+    const what = t ? [stepText, w ? "" : "between turns", small ? "" : taskText(t)].filter(Boolean).join(" · ") : w ? [w.agent, cleanTitle(w.title), w.doing].filter(Boolean).join(" · ") : "a request";
+    // The phone's one line: what and how fast. The desktop bar adds the job and the context.
+    h = small ? bar("live", "brandt", stepText || w?.agent || "Working", [speed, w || s?.processing ? "" : "between turns"].filter(Boolean).join(" · "))
+      : bar("live", "brandt", "Plodding", what, s?.processing ? `<span class="nb-sep"></span><span class="mono">${speed}</span><span class="mono">ctx ${kc(s.ctx)} / ${kc(s.nCtx || d.nCtx)}</span>` : "");
+  } else if (need.length) h = bar("warn", "warnt", "Needs you", needWhat);
+  else h = bar("", "", "Idle", d.queue?.paused ? "queue paused" : (d.queue?.status ?? "").replace(/^idle: /, ""));
+  $("#nowbar").innerHTML = (conn ? '<span class="muted">Last seen:</span>' : "") + h;
   $("#nowbar").dataset.sel = w ? `sess:${w.id}` : "";
-  const act = qTasks().filter((t) => qActive(t) && t.state !== "running"), need = act.filter((t) => t.state === "questions" || t.state === "plan_ready").length;
-  document.querySelectorAll(".qcount").forEach((c) => { c.textContent = act.length ? String(act.length) : ""; c.classList.toggle("need", need > 0); c.title = need ? `${need} need you` : ""; });
+  const act = qTasks().filter((q) => qActive(q) && q.state !== "running");
+  document.querySelectorAll(".qcount").forEach((c) => { c.textContent = act.length ? String(act.length) : ""; c.classList.toggle("need", need.length > 0); c.title = need.length ? `${need.length} need you` : ""; });
 }
 
 function qSub(t) {
   const q = nowd?.queue, pos = q?.order?.indexOf(t.id) ?? -1;
   if (t.state === "queued") {
-    if (pos === 0) return `<span class="warnt">next · ${esc(q.paused ? "queue paused" : String(q.status).replace(/^waiting: /, "").replace(/^running: .*/, "after the running task").replace(/^idle: nothing queued/, "starts after 1m idle"))}</span>`;
+    if (pos === 0) return `<span class="runt">next · ${esc(q.paused ? "queue paused" : String(q.status).replace(/^waiting: /, "").replace(/^running: .*/, "after the running task").replace(/^idle: nothing queued/, "starts after 1m idle"))}</span>`;
     return `queued #${pos + 1} · ${t.priority} priority`;
   }
   const stuck = nowd?.stalls?.[t.id];   // plan 2026-12-20-chain-stall-alert
@@ -2353,7 +2533,9 @@ function qSub(t) {
   if (t.state === "plan_ready") return `<span class="warnt">waits for your approval${t.step ? ` at step ${t.step}` : ""}</span>`;
   return `${t.state}${t.finished ? ` ${fmtWhen(t.finished)}` : ""}`;
 }
-const qItem = (t) => `<div class="qitem" data-qtask="${esc(t.id)}" role="button" tabindex="0" title="Open in the queue"><div class="row nowrap"><span class="kchip">${esc(t.kind)}</span><span class="grow clamp2">${esc(t.title)}</span></div><div class="qsub">${qSub(t)}</div></div>`;
+/** Only an old kind of task (fix, feature, ...) names its kind: everything new is a chain. */
+const kindChip = (t) => t.kind === "chain" ? "" : `<span class="kchip">${esc(t.kind)}</span>`;
+const qItem = (t) => `<div class="qitem" data-qtask="${esc(t.id)}" role="button" tabindex="0" title="Open in the queue"><div class="row nowrap">${kindChip(t)}<span class="grow clamp2">${esc(taskText(t))}</span></div><div class="qsub">${qSub(t)}</div></div>`;
 
 // ---------------- Queue page ----------------
 const planCache = {}, logCache = {}, qDraft = {};
@@ -2434,7 +2616,7 @@ function drawShotView() {
   // The original at full resolution; a tap zooms to its real size and back. Swipe or the strip to move.
   v.classList.toggle("zoomed", !!shotView.zoom);
   v.innerHTML = `<img alt="${esc(x.path)}" src="${shotSrc(g.dir, x)}" data-shotzoom draggable="false" title="${shotView.zoom ? "Fit to screen" : "Real size"}">`
-    + `<div class="shotbar"><button type="button" class="btn" data-shotnav="-1" ${shotView.i <= 0 ? "disabled" : ""}>\u2039 Newer</button><span>${esc(x.path)} · ${clock(x.mtime)} · ${shotView.i + 1} of ${c.images.length}</span><button type="button" class="btn" data-shotnav="1" ${shotView.i >= c.images.length - 1 ? "disabled" : ""}>Older \u203a</button><button type="button" class="btn" data-shotclose>Close</button></div>`
+    + `<div class="shotbar"><span class="shotcap" title="${esc(x.path)}"><span class="clamp1">${esc(x.path.length > 60 ? "…/" + fileName(x.path) : x.path)}</span><span>· ${clock(x.mtime)} · ${shotView.i + 1} of ${c.images.length}</span></span><button type="button" class="btn" data-shotnav="-1" ${shotView.i <= 0 ? "disabled" : ""}>\u2039 Newer</button><button type="button" class="btn" data-shotnav="1" ${shotView.i >= c.images.length - 1 ? "disabled" : ""}>Older \u203a</button><button type="button" class="btn" data-shotclose>Close</button></div>`
     + `<div class="shotstrip">${c.images.map((y, i) => `<button type="button" data-shotgo="${i}" class="${i === shotView.i ? "on" : ""}" aria-label="${esc(y.path)}"><img loading="lazy" alt="" src="${shotThumb(g.dir, y)}"></button>`).join("")}</div>`;
   v.hidden = false;
   v.querySelector(".shotstrip .on")?.scrollIntoView({ block: "nearest", inline: "center" });
@@ -2519,8 +2701,8 @@ const chainRunning = (t) => t.state === "running";
 const cloudSessions = (t) => chainSteps(t).flatMap((s, i) => isCloud(s) ? chainCache[t.id]?.state?.steps?.[i]?.sessions ?? [] : []);
 /** True while a cloud session's cost may still be on its way: the chain runs, or the late re-check has not happened yet. */
 const costPending = (t) => chainRunning(t) || !costCache[t.id]?.rechecked;
-async function refreshChains() {
-  const chains = qTasks().filter((t) => t.kind === "chain");
+async function refreshChains(only) {
+  const chains = (only ?? qTasks()).filter((t) => t.kind === "chain");
   if (!chains.length) return;
   await loadChainBits();
   // Which chains need their state or cost again (same rules as before), then one request for all of them (plan
@@ -2551,6 +2733,7 @@ async function refreshChains() {
     const zero = () => cloudSessions(t).some((id) => !((k.sessions ?? []).find((x) => x.id === id)?.cost > 0));
     if (k && !fresh && !late && !chainRunning(t) && !zero()) k.rechecked = true;   // nothing left to count
   }
+  topbar();   // the step's number and name come from the chain's state
 }
 const chainSteps = (t) => chainCache[t.id]?.chain?.steps ?? t.chain ?? [];
 /** "step 2 of 5: Coder" for a running chain, from its state (or the task's step until the state is read). */
@@ -2560,7 +2743,7 @@ function chainNow(t) {
 }
 const SSTAT = { pending: ["s-pending", "to do"], running: ["s-active", "working"], waiting: ["s-warn", "waits for you"], done: ["s-done", "done"], skipped: ["s-idle", "skipped"], failed: ["s-failed", "failed"] };
 const fileName = (p) => String(p ?? "").split(/[\\/]/).pop();
-const mins = (m) => { if (m == null) return ""; const r = Math.round(m); return m < 1 ? "under 1m" : r < 60 ? `${r}m` : `${Math.floor(r / 60)}h ${r % 60}m`; };
+const mins = (m) => { if (m == null) return ""; const r = Math.round(m); return m < 1 ? "<1m" : r < 60 ? `${r}m` : `${Math.floor(r / 60)}h ${r % 60}m`; };
 /** One row per step: agent, model, status, minutes, findings, cost (cloud steps), output, note, error, its session. */
 function chainRows(t) {
   const c = chainCache[t.id], st = c?.state, costOf = new Map((costCache[t.id]?.sessions ?? []).map((x) => [x.id, x.cost]));
@@ -2578,11 +2761,12 @@ function chainRows(t) {
     if (isCloud(s) && sess.length) { const sum = sess.reduce((a, id) => a + (costOf.get(id) ?? 0), 0); money = sum > 0 ? usd(sum) : costPending(t) ? "cost: counting" : ""; }
     // A running step's minutes are live: chain.ts records when it started (less the minutes earlier launches ran).
     const minutes = ss.status === "running" && ss.started ? Math.max(0, ((nowd?.now ?? Date.now()) - ss.started) / 60_000) : ss.minutes;
-    const meta = [mins(minutes), ss.findings != null ? `${ss.findings} finding${ss.findings === 1 ? "" : "s"}` : "", money].filter(Boolean).join(" · ");
+    const extra = [ss.findings != null ? `${ss.findings} finding${ss.findings === 1 ? "" : "s"}` : "", money].filter(Boolean).join(" · ");
+    const meta = `${minutes != null ? `<span class="small muted">${esc(mins(minutes))}</span>` : ""}${extra ? `<span class="small muted sx">${esc(extra)}</span>` : ""}`;
     const now = !stopped && st && st.step === i + 1 && ["running", "waiting", "failed"].includes(ss.status);
     // A step with a session opens it in Plodder's Projects view (plan 2026-12-14-plodder-notifications: tap the row).
     const tap = sess.length ? ` tap" data-sel="sess:${esc(sess.at(-1))}" role="button" tabindex="0" title="Show this step's session` : "";
-    return `<li class="cstep${now ? " now" : ""}"><div class="row${tap}"><span class="sn">${i + 1}</span><b>${esc(stepName(s))}</b>${s.agent === "approval" ? "" : `<span class="kchip">${esc(modelName(s.model))}${isCloud(s) ? " (cloud)" : ""}${s.effort ? ` · ${esc(s.effort)}` : ""}</span>`}<span class="grow"></span>${meta ? `<span class="small muted">${esc(meta)}</span>` : ""}${pill(cls, word)}</div>
+    return `<li class="cstep${now ? " now" : ""}"><div class="row${tap}"><span class="sn">${i + 1}</span><b>${esc(stepName(s))}</b>${s.agent === "approval" ? "" : `<span class="kchip${isCloud(s) ? " cloud" : ""}">${esc(modelName(s.model))}${isCloud(s) ? '<span class="cl"> (cloud)</span>' : ""}${s.effort ? ` · ${esc(s.effort)}` : ""}</span>`}<span class="grow"></span>${meta ? `<span class="smeta">${meta}</span>` : ""}${pill(cls, word)}</div>
       ${ss.status === "skipped" ? `<div class="sout">Nothing to fix, so this step was skipped.</div>` : ""}${ss.output ? outDetails(t, i + 1, ss.output) : ""}${s.agent === "approval" && ss.note ? `<div class="sout">Your note: ${esc(ss.note)}</div>` : ""}${ss.error ? `<div class="serr">${esc(ss.error)}</div>` : ""}</li>`;
   }).join("");
   const from = t.continuesFrom ? `<div class="small muted" style="margin-top:8px;overflow-wrap:anywhere" title="${esc(t.continuesFrom)}">Continues from ${esc(fileName(t.continuesFrom))}</div>` : "";
@@ -2593,13 +2777,14 @@ function chainRows(t) {
 /** A step's output, loaded when opened (GET /api/queue/output, which reads only from the chain's own folder). */
 function outDetails(t, n, path) {
   const k = `${t.id}|${n}|${path}`;
-  return `<details class="sout" data-key="out-${esc(t.id)}-${n}" data-out="${esc(t.id)}" data-step="${n}" data-okey="${esc(k)}"><summary class="link" title="${esc(path)}">Show output (${esc(fileName(path))})</summary>${outCache[k] != null ? `<div class="md">${md(outCache[k])}</div>` : `<p class="empty">Loading...</p>`}</details>`;
+  return `<details class="sout" data-key="out-${esc(t.id)}-${n}" data-out="${esc(t.id)}" data-step="${n}" data-okey="${esc(k)}"><summary class="link" title="${esc(path)}">Output (${esc(fileName(path))})</summary>${outCache[k] != null ? `<button type="button" class="btn readbtn" data-read="${esc(t.id)}" data-rstep="${n}">Read full screen</button><div class="md">${md(outCache[k])}</div>` : `<p class="empty">Loading...</p>`}</details>`;
 }
 function chainApproval(t, edit) {
   const k = `${t.id}:${t.step}`;   // one per Approval: a second Approval in the chain shows its own output
   const out = `<details data-key="plan-${esc(k)}" data-plan="${esc(t.id)}" data-pkey="${esc(k)}" data-none="The previous step left no output."><summary class="link">Show the output before this step</summary>${planCache[k] != null ? `<div class="md">${md(planCache[k])}</div>` : `<p class="empty">Loading...</p>`}</details>`;
-  if (!edit) return out;
-  return `${out}<label class="flabel" for="an-${esc(t.id)}">Note for the next step (optional)</label><textarea class="anote" id="an-${esc(t.id)}" data-anote="${esc(t.id)}" rows="2" placeholder="Anything the next step should know or change.">${esc(noteDraft[t.id] ?? "")}</textarea>
+  const last = readSteps(t.id).filter((x) => x.n < (t.step ?? 99)).at(-1), read = last ? `<button type="button" class="btn readbtn" data-read="${esc(t.id)}" data-rstep="${last.n}">Read it full screen</button>` : "";
+  if (!edit) return out + read;
+  return `${out}${read}<label class="flabel" for="an-${esc(t.id)}">Note for the next step (optional)</label><textarea class="anote" id="an-${esc(t.id)}" data-anote="${esc(t.id)}" rows="2" placeholder="Anything the next step should know or change.">${esc(noteDraft[t.id] ?? "")}</textarea>
     <div class="row end" style="margin-top:8px"><button class="btn2" data-stop="${esc(t.id)}">Stop</button><button class="btnp" data-capprove="${esc(t.id)}">${ic(ICON.check)} Approve</button></div>`;
 }
 /** The operator's messages to a chain and, while it has not finished, a box to send one (plan 2026-12-18-chain-messages).
@@ -2614,7 +2799,15 @@ function chainMessages(t, edit) {
     <div class="row end" style="margin-top:8px"><button class="btnp" data-csend="${esc(t.id)}">Send</button></div></details>` : "";
   return (items ? `<div class="isec" style="margin-top:10px">Your messages · ${list.length}</div><ol class="cmsgs">${items}</ol>` : "") + box;
 }
-function qCard(t) {
+/** The card's second line: project, when, how long, what it cost (UX review 2026-12-22, Q5). */
+function qMeta(t) {
+  const st = chainCache[t.id]?.state?.steps ?? [], first = Math.min(...st.map((x) => x?.started).filter(Boolean)), start = Number.isFinite(first) ? first : t.started ?? t.created;
+  const cost = costCache[t.id]?.cost, sameDay = t.finished && new Date(start).toDateString() === new Date(t.finished).toDateString();
+  const when = t.finished && !qActive(t) ? [`${fmtWhen(start)} to ${sameDay ? clock(t.finished) : fmtWhen(t.finished)}`, jobMs(t) ? tshort(jobMs(t)) : ""]
+    : t.state === "running" ? [`started ${fmtWhen(start)}`, `${tshort(Date.now() - start)} so far`] : [`added ${fmtWhen(t.created)}`];
+  return [dname(t.dir), ...when, cost > 0 ? usd(cost) : "", t.priority && t.priority !== "normal" ? `${t.priority} priority` : "", t.model ? `local model ${(nowd?.queue?.models ?? []).find((m) => m.id === t.model)?.label ?? t.model}` : ""].filter(Boolean).join(" · ");
+}
+function qCard(t, fold = "") {
   // Only chains run; a task of an old kind (fix, change, feature, judge-fix) is shown as the history it is.
   const [cls, word] = t.state === "plan_ready" ? ["s-warn", "approve"] : QPILL[t.state] ?? ["s-idle", t.state], edit = nowd?.queue?.canEdit, chain = t.kind === "chain";
   let body = "";
@@ -2622,7 +2815,7 @@ function qCard(t) {
   if (t.state === "plan_ready") body += chainApproval(t, edit);
   if (t.state === "running") {
     const w = (nowd?.working ?? []).find((x) => normDir(x.dir) === normDir(t.dir));
-    body += `<div class="small" style="margin-top:6px;overflow-wrap:anywhere"><b>${esc(chainNow(t))}</b> · ${w ? `now: <b>${esc(w.doing)}</b> (${w.steps} steps)` : "between steps"} · started ${clock(t.started ?? t.created)}</div>`;
+    body += `<div class="small" style="margin-top:6px;overflow-wrap:anywhere"><b>${esc(chainNow(t))}</b> · ${w ? `now: <b>${esc(w.doing)}</b> · ${w.steps} turns` : "between turns"}</div>`;
   }
   if (chain) body += chainMessages(t, edit);
   // Since the chain's first step started (the task's own `started` moves with each job start, e.g. a Retry).
@@ -2636,9 +2829,9 @@ function qCard(t) {
   const stop = edit && qActive(t) && t.state !== "plan_ready" ? `<button class="btn ghost" data-stop="${esc(t.id)}">Stop</button>` : "";
   const editB = edit && chain && t.editable ? `<button class="btn" data-qedit="${esc(t.id)}" title="${t.state === "failed" ? "Change this job and run it again; no step had finished" : "Change this job before it starts; it keeps its place"}">Edit</button>` : "";
   return `<div class="card qcard ${highlightTask === t.id ? "hl" : ""}" id="q-${esc(t.id)}">
-    <div class="row nowrap"><span class="kchip">${esc(t.kind)}</span><b class="grow clamp2">${esc(t.title)}</b>${pill(cls, word)}</div>
-    <div class="small muted qmeta">${esc(dname(t.dir))} · ${esc(t.priority)} priority · added ${fmtWhen(t.created)}${t.model ? ` · local model ${esc((nowd?.queue?.models ?? []).find((m) => m.id === t.model)?.label ?? t.model)}` : ""}${chain && costCache[t.id]?.cost > 0 ? ` · cloud ${usd(costCache[t.id].cost)}` : ""}${t.finished ? ` · finished ${fmtWhen(t.finished)}` : ""}</div>
-    ${t.text.trim() !== t.title.trim() ? `<div class="clamp small ${opened.has("qt-" + t.id) ? "open" : ""}" data-k="qt-${esc(t.id)}">${esc(t.text)}</div>` : ""}
+    <div class="row nowrap qtop">${kindChip(t)}<div class="grow clamp qtitle ${opened.has("qt-" + t.id) ? "open" : ""}" data-k="qt-${esc(t.id)}" role="button" tabindex="0" aria-expanded="${opened.has("qt-" + t.id)}" title="Show all or less">${esc(taskText(t))}</div>${pill(cls, word)}${fold}</div>
+    <div class="small muted qmeta">${esc(qMeta(t))}</div>
+    ${!t.text.trim().startsWith(t.title.replace(/(\.\.\.|…)$/, "").trim()) ? `<div class="clamp small ${opened.has("qx-" + t.id) ? "open" : ""}" data-k="qx-${esc(t.id)}" role="button" tabindex="0" aria-expanded="${opened.has("qx-" + t.id)}">${esc(t.text)}</div>` : ""}
     ${chain ? chainRows(t) : ""}
     ${body}
     ${links || retry || stop || editB ? `<div class="row qact">${links}<span class="grow"></span>${retry}${editB}${stop}</div>` : ""}
@@ -2646,10 +2839,95 @@ function qCard(t) {
 }
 function queueSentence(q) {
   if (q.paused) return "Paused: nothing new starts until you resume. A task already running carries on.";
+  // Counts while a task runs: its title is the first card below (UX review 2026-12-22, Q1).
+  const running = (q.tasks ?? []).filter((t) => t.state === "running").length, next = (q.order ?? []).length;
+  if (running) return `${running} running, ${next || "nothing"} queued.`;
   const s = String(q.status || "");
   const cap = s.charAt(0).toUpperCase() + s.slice(1);
   return /^waiting/.test(s) ? `${cap}. A task starts after the stack has been idle for 1 minute with no harness run going.` : `${cap}.`;
 }
+// Finished jobs are one row each, opened in place (UX review 2026-12-22, Q2). A job watched while it ran stays open for
+// half an hour after it ends, so it does not fold up while you look at it.
+const watched = new Set();
+let qFind = "", qChip = "all";
+const jobOpen = (t) => opened.has("qc-" + t.id) || highlightTask === t.id || (watched.has(t.id) && Date.now() - (t.finished ?? 0) < 30 * 60_000 && !opened.has("qf-" + t.id));
+const dayName = (ms) => { const d = new Date(ms), day = (n) => new Date(Date.now() - n * 86400e3).toDateString(); return d.toDateString() === day(0) ? "Today" : d.toDateString() === day(1) ? "Yesterday" : d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }); };
+function doneJobs(done) {
+  const words = qFind.trim().toLowerCase();
+  return done.filter((t) => (qChip === "all" || (qChip.startsWith("dir:") ? normDir(t.dir) === qChip.slice(4) : t.state === qChip))
+    && (!words || `${t.title} ${t.text} ${dname(t.dir)}`.toLowerCase().includes(words)));
+}
+/** The finished list: filtered, a heading per day, each job a row or, opened, its card. */
+function doneList(done) {
+  const edit = nowd?.queue?.canEdit, list = doneJobs(done).sort((a, b) => (b.finished ?? b.updated) - (a.finished ?? a.updated));
+  if (!list.length) return `<p class="empty">No finished job matches.</p>`;
+  let day = "", h = "";
+  for (const t of list) {
+    const d = dayName(t.finished ?? t.updated);
+    if (d !== day) { h += `${day ? "</div>" : ""}<div class="isec qday">${esc(d)}</div><div class="qdone">`; day = d; }
+    const retry = edit && t.kind === "chain" && t.state === "failed" ? `<button class="btn2 small" data-retry="${esc(t.id)}" title="Finished steps are not run again">Retry</button>` : "";
+    h += jobOpen(t) ? qCard(t, `<button class="btn ghost" data-qfold="${esc(t.id)}" aria-label="Fold this job" title="Fold">&#9662;</button>`)
+      : `<div class="card jobcard" id="q-${esc(t.id)}">${jobRow(t, `data-qopen="${esc(t.id)}" aria-expanded="false"`, retry, true)}</div>`;
+  }
+  return h + "</div>";
+}
+function doneFilters(done) {
+  if (done.length < 6) return "";
+  const dirs = [...new Map(done.map((t) => [normDir(t.dir), dname(t.dir)]))], n = (s) => done.filter((t) => t.state === s).length;
+  const chip = (v, l) => `<button type="button" class="fchip ${qChip === v ? "on" : ""}" data-qchip="${esc(v)}" aria-pressed="${qChip === v}">${esc(l)}</button>`;
+  const many = dirs.length > 6 ? `<select class="pick" id="qproj" aria-label="Project"><option value="all">All projects</option>${dirs.map(([k, l]) => `<option value="dir:${esc(k)}" ${qChip === "dir:" + k ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>` : "";
+  return `<div class="qfilter"><input type="search" id="qfind" placeholder="Find a job" aria-label="Find a finished job" value="${esc(qFind)}" autocomplete="off">${many}<div class="fchips">${chip("all", "All")}${n("failed") ? chip("failed", `Failed ${n("failed")}`) : ""}${n("cancelled") ? chip("cancelled", `Stopped ${n("cancelled")}`) : ""}${many || dirs.length < 2 ? "" : dirs.map(([k, l]) => chip("dir:" + k, l)).join("")}</div></div>`;
+}
+const doneTasks = () => qTasks().filter((t) => !qActive(t));
+/** Filter changes redraw only the list, so the text box keeps its focus. */
+function drawDone() {
+  const box = $("#qdone");
+  if (!box) return;
+  box.innerHTML = doneList(doneTasks());
+  document.querySelectorAll("[data-qchip]").forEach((c) => { const on = c.dataset.qchip === qChip; c.classList.toggle("on", on); c.setAttribute("aria-pressed", on); });
+}
+document.addEventListener("input", (e) => { if (e.target.id === "qfind") { qFind = e.target.value; drawDone(); } });
+document.addEventListener("change", (e) => { if (e.target.id === "qproj") { qChip = e.target.value; drawDone(); } });
+document.addEventListener("click", (e) => {
+  const c = e.target.closest?.("[data-qchip]"), f = e.target.closest?.("[data-qfold]"), o = e.target.closest?.("[data-qopen]");
+  if (c) { qChip = c.dataset.qchip; const s = $("#qproj"); if (s && !qChip.startsWith("dir:")) s.value = "all"; drawDone(); }
+  else if (f) { const id = f.dataset.qfold; opened.delete("qc-" + id); opened.add("qf-" + id); if (highlightTask === id) highlightTask = null; drawDone(); document.getElementById(`q-${id}`)?.scrollIntoView({ block: "nearest" }); }
+  else if (o && !e.target.closest("[data-retry]")) { const id = o.dataset.qopen; opened.add("qc-" + id); opened.delete("qf-" + id); drawDone(); refresh(); }
+});
+
+// ---------------- Reader: a step's output on the whole screen (UX review 2026-12-22, Q4) ----------------
+let readAt = null;   // { id, n }: the chain and the step number shown
+const readSteps = (id) => (chainCache[id]?.state?.steps ?? []).map((x, i) => ({ n: i + 1, path: x?.output })).filter((x) => x.path);
+async function readerShow(id, n) {
+  const t = qTasks().find((x) => x.id === id), list = readSteps(id), i = list.findIndex((x) => x.n === n), cur = list[i];
+  if (!t || !cur) return;
+  readAt = { id, n };
+  const k = `${id}|${n}|${cur.path}`, nav = (x, l) => `<button type="button" class="btn" data-read="${esc(id)}" data-rstep="${x?.n ?? ""}" ${x ? "" : "disabled"}>${l}</button>`;
+  $("#reader-title").textContent = `Step ${n} · ${stepName(chainSteps(t)[n - 1] ?? { agent: "step" })}`;
+  $("#reader-file").textContent = fileName(cur.path);
+  $("#reader-nav").innerHTML = `${nav(list[i - 1], "\u2039 Previous")}${nav(list[i + 1], "Next \u203a")}<button type="button" class="btn" data-readclose>Close</button>`;
+  const body = $("#reader-body"), d = $("#reader");
+  body.innerHTML = outCache[k] != null ? md(outCache[k]) : '<p class="empty">Loading...</p>';
+  body.scrollTop = 0;
+  if (!d.open) { history.pushState({ ...history.state, reader: 1 }, "", location.href); d.showModal(); body.focus(); }
+  if (outCache[k] == null) {
+    await loadOutput(id, n, k);
+    if (d.open && readAt?.id === id && readAt.n === n) body.innerHTML = md(outCache[k] ?? "Could not reach the PC.");
+  }
+}
+async function loadOutput(id, n, k) {
+  try { const r = await api(`/api/queue/output?id=${encodeURIComponent(id)}&step=${n}`), j = await r.json().catch(() => ({})); outCache[k] = r.ok ? j.text || "(empty)" : `Could not read this output: ${j.error ?? r.status}.`; } catch { /* next time */ }
+}
+// Closing goes back one history entry, so the phone's back gesture and the Close button do the same thing.
+const readerClose = () => { if ($("#reader").open) history.back(); };
+window.addEventListener("popstate", (e) => { if ($("#reader").open) { $("#reader").close(); e.stopImmediatePropagation(); } });
+$("#reader").addEventListener("cancel", (e) => { e.preventDefault(); readerClose(); });
+document.addEventListener("click", (e) => {
+  if (e.target.closest?.("[data-readclose]") || e.target.id === "reader") return readerClose();
+  const b = e.target.closest?.("[data-read]");
+  if (b && b.dataset.rstep) readerShow(b.dataset.read, Number(b.dataset.rstep));
+});
+
 function queueHtml() {
   const q = nowd?.queue;
   if (!q) return '<p class="empty">Loading...</p>';
@@ -2657,41 +2935,100 @@ function queueHtml() {
   const needs = tasks.filter((t) => t.state === "questions" || t.state === "plan_ready");
   const run = tasks.filter((t) => t.state === "running");
   const next = q.order.map((id) => tasks.find((t) => t.id === id)).filter(Boolean);
-  const done = tasks.filter((t) => !qActive(t));
-  let h = `<div class="shead"><div class="grow"><h1 class="title">Queue</h1><div class="muted" style="margin-top:6px">${esc(queueSentence(q))}</div></div>
-    ${edit ? `<button class="btn2" data-pause="${q.paused ? 0 : 1}">${q.paused ? `${ic(ICON.play)} Resume` : `${ic(ICON.pause)} Pause`}</button><button class="btnp" data-addtask="">${ic(ICON.plus)} Add task</button>` : ""}</div>`;
+  const done = doneTasks();
+  for (const t of run) watched.add(t.id);
+  let h = `<div class="shead qhead"><h1 class="title grow">Queue</h1>
+    ${edit ? `<button class="btn2" data-pause="${q.paused ? 0 : 1}" aria-label="${q.paused ? "Resume" : "Pause"} the queue" title="${q.paused ? "Resume" : "Pause"} the queue">${ic(q.paused ? ICON.play : ICON.pause)}<span class="nophone">${q.paused ? "Resume" : "Pause"}</span></button><button class="btnp" data-addtask="">${ic(ICON.plus)} Add task</button>` : ""}</div>
+    <div class="muted qsent">${esc(queueSentence(q))}</div>`;
   if (!edit) h += `<div class="note">Only the PC's owner can add or change tasks. You can watch.</div>`;
-  const sec = (title, list) => list.length ? `<section><div class="isec">${title} · ${list.length}</div><div class="qlist">${list.map(qCard).join("")}</div></section>` : "";
-  h += sec("Needs you", needs) + sec("Running", run) + sec("Up next", next) + sec("Finished, last 7 days", done);
+  const sec = (title, list) => list.length ? `<section><div class="isec">${title} · ${list.length}</div><div class="qlist">${list.map((t) => qCard(t)).join("")}</div></section>` : "";
+  h += sec("Needs you", needs) + sec("Running", run) + sec("Up next", next);
+  if (done.length) h += `<section class="qhist"><div class="isec">Finished · ${done.length}</div>${doneFilters(done)}<div id="qdone">${doneList(done)}</div><p class="small muted qold">Jobs older than 7 days are not listed here. Their sessions are under each project.</p></section>`;
   if (!tasks.length) h += `<div class="emptybig">Nothing queued. Add a bug fix, a small change or a feature to any project; it starts when the stack has been idle for a minute.</div>`;
   return `<div class="qpage">${h}</div>`;
 }
 
 // ---------------- Now page (phone home) ----------------
+/** The last day's finished jobs, newest first, at most three; one that failed in the last 12 hours comes first. */
+function latestJobs() {
+  const now = Date.now(), bad = (t) => t.state === "failed" && now - t.finished < 12 * 3600e3;
+  return qTasks().filter((t) => !qActive(t) && t.finished && now - t.finished < 24 * 3600e3).sort((a, b) => (bad(b) - bad(a)) || b.finished - a.finished).slice(0, 3);
+}
+/** Working time of a job: its steps' minutes once read, else from its start to its end. */
+function jobMs(t) {
+  const st = chainCache[t.id]?.state?.steps ?? [], sum = st.reduce((a, x) => a + (x?.minutes ?? 0), 0);
+  return sum > 0 ? sum * 60_000 : t.finished && t.started ? t.finished - t.started : 0;
+}
+/** Why a job failed, in one line: the failing step and the start of its error. */
+function failText(t) {
+  const st = chainCache[t.id]?.state?.steps ?? [], i = st.findIndex((x) => x?.status === "failed");
+  const e = String((i >= 0 && st[i].error) || t.error || "").split("\n")[0].trim();
+  return i >= 0 ? `step ${i + 1}: ${e || "failed"}` : e;
+}
+const JICON = { done: ["done", "ok"], failed: ["fail", "x"], cancelled: ["muted", "x"] };
+/** A finished job as one tappable row, on the Now page and in the Queue's finished list. */
+function jobRow(t, attrs, end = "", inDay = false) {
+  const [c, i] = JICON[t.state] ?? ["muted", "info"], cost = costCache[t.id]?.cost, st = chainCache[t.id]?.state?.steps ?? [], found = st.reduce((a, x) => a + (x?.findings ?? 0), 0);
+  const ms = jobMs(t), meta = [dname(t.dir), t.finished ? (inDay ? clock : fmtWhen)(t.finished) : "", ms ? tshort(ms) : "", cost > 0 ? usd(cost) : "", t.state === "cancelled" ? "stopped" : ""].filter(Boolean).join(" · ");
+  const more = [st.length > 1 ? `${st.length} steps` : "", found ? `${found} finding${found === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ");
+  return `<div class="jobrow j-${c}" ${attrs} role="button" tabindex="0"><span class="ji" title="${esc(QPILL[t.state]?.[1] ?? t.state)}">${ic(ICON[i], 16)}</span><div class="grow"><b class="clamp1">${esc(taskText(t))}</b><div class="jmeta clamp1">${esc(meta)}${more ? `<span class="nophone"> · ${esc(more)}</span>` : ""}</div>${t.state === "failed" ? `<div class="jerr clamp2">${esc(failText(t))}</div>` : ""}</div>${end || '<span class="chev" aria-hidden="true">›</span>'}</div>`;
+}
+/** The running job on the Now page: what was asked, which step, what it does this second (UX review 2026-12-22, N1). */
+function nowJobHtml({ t, x, n, total, step, role }) {
+  const d = nowd, s = d.slot, st = chainCache[t.id]?.state?.steps ?? [], mini = (k, v) => `<div><div class="sk">${esc(k)}</div><div class="sv">${esc(v)}</div></div>`;
+  const first = Math.min(...st.map((y) => y?.started).filter(Boolean)), since = Number.isFinite(first) ? first : t.started ?? t.created;
+  const cls = (i) => { const w = st[i]?.status ?? (i + 1 < n ? "done" : i + 1 === n ? "running" : "pending"); return w === "done" ? "done" : w === "skipped" ? "skip" : w === "failed" ? "fail" : i + 1 === n ? "now" : ""; };
+  const started = st[n - 1]?.started ?? x?.created, stepFor = started ? tshort(Date.now() - started) : "-";
+  const doing = x ? `${x.doing}${x.since ? ` · ${dur(Date.now() - x.since)}` : ""}` : s?.processing ? "working" : "between turns";
+  return `<div class="nowcard" ${x ? `data-sel="sess:${esc(x.id)}"` : `data-qtask="${esc(t.id)}"`} role="button" tabindex="0"><div class="row nowrap"><span class="dot live"></span><b class="brandt grow">Plodding</b><span class="mono muted small">${tshort(Date.now() - since)}</span></div>
+    <div class="nc-title clamp2" data-qtask="${esc(t.id)}" title="Open in the queue">${esc(taskText(t))}</div>
+    <div class="nc-line clamp1">${esc([dname(t.dir), n ? `step ${n} of ${total}` : "", role, step && step.agent !== "approval" ? modelName(step.model) : ""].filter(Boolean).join(" · "))}</div>
+    <div class="sbar" role="img" aria-label="Step ${n} of ${total}">${Array.from({ length: total }, (_, i) => `<i class="${cls(i)}"></i>`).join("")}</div>
+    <div class="nc-doing clamp1" title="${esc(doing)}">${esc(doing)}</div>
+    <div class="nc-stats">${mini("Speed", s?.processing && !s.readingPrompt ? tps(s.tps) : s?.readingPrompt ? `reading ${pct(s.promptDone)}` : "-")}${mini("Context", s?.processing ? `${kc(s.ctx)} / ${kc(s.nCtx || d.nCtx)}` : "-")}${mini("This step", `${stepFor}${x?.steps ? ` · ${x.steps} turns` : ""}`)}</div></div>`;
+}
 function nowHtml() {
-  const d = nowd, w = d?.working ?? [], s = d?.slot, q = qTasks().filter(qActive), edit = d?.queue?.canEdit;
+  const d = nowd, w = d?.working ?? [], s = d?.slot, tasks = qTasks(), edit = d?.queue?.canEdit;
   const mini = (k, v) => `<div><div class="sk">${esc(k)}</div><div class="sv">${esc(v)}</div></div>`;
+  const addBtn = edit ? `<button class="linkbtn" data-addtask="">${ic(ICON.plus, 14)} Add task</button>` : "";
   let h = "";
-  // A running chain gone quiet for 20 minutes (plan 2026-12-20-chain-stall-alert): said before anything else.
+  // Jobs that wait for the operator come first: nothing else on this page is as useful (N2).
+  const need = tasks.filter((t) => t.state === "questions" || t.state === "plan_ready");
+  for (const t of need) {
+    const q = t.questions?.length ?? 0, ask = t.state === "questions";
+    h += `<div class="nowcard need" data-qtask="${esc(t.id)}" role="button" tabindex="0"><div class="row nowrap"><span class="dot warn"></span><b class="warnt grow">Needs you</b><span class="small muted">${esc(dname(t.dir))}</span></div>
+      <div class="nc-title clamp2">${esc(taskText(t))}</div><div class="row nowrap"><span class="grow small">${ask ? `${q} question${q === 1 ? "" : "s"} to answer` : "Waits for your approval"}</span><span class="btnp">${ask ? "Answer" : "Review"}</span></div></div>`;
+  }
+  // A running chain gone quiet for 20 minutes (plan 2026-12-20-chain-stall-alert).
   for (const [id, st] of Object.entries(d?.stalls ?? {})) {
-    const t = qTasks().find((x) => x.id === id);
-    if (t) h += `<div class="nowcard rest" data-qtask="${esc(id)}" role="button" tabindex="0"><div class="row nowrap"><span class="dot bad"></span><b class="grow">Chain stuck for ${mins(st.minutes)}</b></div>
+    const t = tasks.find((x) => x.id === id);
+    if (t) h += `<div class="nowcard need" data-qtask="${esc(id)}" role="button" tabindex="0"><div class="row nowrap"><span class="dot bad"></span><b class="grow">Chain stuck for ${mins(st.minutes)}</b></div>
       <div class="small muted" style="margin-top:6px">${esc(dname(t.dir))} · step ${st.step}: ${esc(st.why)}</div></div>`;
   }
-  if (w.length) {
-    const x = w[0];
-    h += `<div class="nowcard" data-sel="sess:${esc(x.id)}" role="button" tabindex="0"><div class="row nowrap"><span class="dot live"></span><b class="brandt grow">Plodding</b><span class="mono muted small">${dur(Date.now() - x.created)}</span></div>
-      <div class="nc-title">${esc(shortTitle(cleanTitle(x.title), 60))}</div>
-      <div class="row nowrap small"><span class="kchip">${esc(x.agent || "session")}</span><span class="muted clamp1">${esc(dname(x.dir))} · ${esc(x.doing)}</span></div>
-      <div class="nc-stats">${mini("Speed", s?.processing && !s.readingPrompt ? tps(s.tps) : "-")}${mini("Context", s?.processing ? `${kc(s.ctx)} / ${kc(s.nCtx || d.nCtx)}` : "-")}${mini("Steps", String(x.steps))}</div></div>`;
-    if (w.length > 1) h += `<div class="small muted" style="margin-top:8px">and ${w.length - 1} more session${w.length > 2 ? "s" : ""} working</div>`;
-  } else if (d?.modelUp === false && switching(d)) {
+  const job = nowJob(), up = tasks.filter((t) => t.state === "queued"), idle = !job.t && !w.length;
+  if (d?.modelUp === false && switching(d)) {
     const sw = switching(d);
     h += `<div class="nowcard rest"><div class="row nowrap"><span class="dot live"></span><b class="brandt grow">${esc(sw.title)}</b></div><div class="small muted" style="margin-top:6px">${esc(sw.status.replace(/^.*\(([^)]*)\)\s*$/, "$1 so far"))}. The model and OpenCode restart, about a minute.</div>${switchBar()}</div>`;
-  } else h += `<div class="nowcard rest"><div class="row nowrap"><span class="dot ${d?.modelUp === false ? "bad" : ""}"></span><b class="grow">${d?.modelUp === false ? "Model down" : "Resting"}</b></div><div class="small muted" style="margin-top:6px">${esc(d?.queue?.paused ? "Queue paused." : queueSentence(d?.queue ?? { status: "" }))}</div></div>`;
-  const up = q.filter((t) => t.state !== "running");
-  h += `<div class="isec"><span class="grow">Up next · ${up.length}</span>${edit ? `<button class="linkbtn" data-addtask="">${ic(ICON.plus, 14)} Add task</button>` : ""}</div>`;
-  h += up.map((t) => `<div class="card qnow" data-qtask="${esc(t.id)}" role="button" tabindex="0"><div class="grow"><b class="clamp2">${esc(t.title)}</b><div class="small muted">${esc(dname(t.dir))} · ${qSub(t)}</div></div><span class="kchip">${esc(t.kind)}</span></div>`).join("") || `<p class="empty">Nothing queued.</p>`;
+  } else if (job.t) h += nowJobHtml(job);
+  else if (w.length) {
+    const x = w[0];
+    h += `<div class="nowcard" data-sel="sess:${esc(x.id)}" role="button" tabindex="0"><div class="row nowrap"><span class="dot live"></span><b class="brandt grow">Plodding</b><span class="mono muted small">${tshort(Date.now() - x.created)}</span></div>
+      <div class="nc-title">${esc(shortTitle(cleanTitle(x.title), 60))}</div>
+      <div class="row nowrap small"><span class="kchip">${esc(x.agent || "session")}</span><span class="muted clamp1">${esc(dname(x.dir))} · ${esc(x.doing)}</span></div>
+      <div class="nc-stats">${mini("Speed", s?.processing && !s.readingPrompt ? tps(s.tps) : "-")}${mini("Context", s?.processing ? `${kc(s.ctx)} / ${kc(s.nCtx || d.nCtx)}` : "-")}${mini("Turns", String(x.steps))}</div></div>`;
+  } else {
+    const down = d?.modelUp === false, word = down ? "Model down" : need.length ? "Waiting for you" : "Resting";
+    const text = d?.queue?.paused ? "Queue paused." : up.length ? queueSentence(d.queue) : need.length ? "Nothing else is queued." : "Nothing queued.";
+    h += `<div class="nowcard rest"><div class="row nowrap"><span class="dot ${down ? "bad" : ""}"></span><b class="grow">${word}</b>${up.length ? "" : addBtn}</div><div class="small muted" style="margin-top:6px">${esc(text)}</div></div>`;
+  }
+  const others = w.filter((x) => x !== (job.x ?? w[0])).length;
+  if (others) h += `<div class="small muted" style="margin-top:8px">and ${others} more session${others > 1 ? "s" : ""} working</div>`;
+  if (up.length || !idle) {
+    h += `<div class="isec"><span class="grow">Up next · ${up.length}</span>${addBtn}</div>`;
+    h += up.map((t) => `<div class="card qnow" data-qtask="${esc(t.id)}" role="button" tabindex="0"><div class="grow"><b class="clamp2">${esc(taskText(t))}</b><div class="small muted">${esc(dname(t.dir))} · ${qSub(t)}</div></div></div>`).join("") || `<p class="empty">Nothing queued.</p>`;
+  }
+  const last = latestJobs();
+  if (last.length) h += `<div class="isec"><span class="grow">Latest</span><a class="linkbtn" href="#queue">All finished ›</a></div><div class="card joblist">${last.map((t) => jobRow(t, `data-qtask="${esc(t.id)}"`)).join("")}</div>`;
   h += `<div class="isec">Projects</div>`;
   const cut = Date.now() - sessHours * 3600e3;
   for (const r of repoTree().slice(0, 14)) {
@@ -2730,7 +3067,7 @@ async function loadChainBits() {
 }
 const rules = () => chainRules ?? { withAutoCoders: (x) => x, chainWarnings: () => [], plannerMode: () => "auto" };
 const regAgent = (k) => agentsReg?.agents?.find((a) => a.key === k);
-const stepName = (s) => s.agent === "approval" ? "Approval" : regAgent(s.agent)?.label ?? s.agent;
+const stepName = (s) => s.agent === "approval" ? "Approval" : regAgent(s.agent)?.label ?? s.agent.charAt(0).toUpperCase() + s.agent.slice(1);
 const modelName = (m) => m === "local" ? "Local" : agentsReg?.models?.[m]?.label ?? m;
 /** "Planner (DeepSeek)" for a generated agent id like planner-deepseek; other ids (the run's own agents) as they are. */
 function agentLabel(id) {
@@ -2911,7 +3248,7 @@ function addTaskInfo() {
   $("#at-fromx").hidden = !f.from.value;
   const cloud = atSteps.filter(isCloud);
   $("#at-cloud").hidden = !cloud.length;
-  $("#at-cloud").textContent = cloud.length ? `Cloud steps: ${cloud.map((s) => `${stepName(s)} (${modelName(s.model)})${(s.rounds ?? 1) > 1 ? ` x${s.rounds}` : ""}`).join(", ")}. Each one is a paid call${cloud.some((s) => (s.rounds ?? 1) > 1) ? "; Visual Review rounds stop early once a review finds nothing" : ""}.` : "";
+  $("#at-cloud").textContent = cloud.length ? `Paid cloud steps: ${cloud.map((s) => `${stepName(s)} (${modelName(s.model)})${(s.rounds ?? 1) > 1 ? ` x${s.rounds}` : ""}`).join(", ")}.${cloud.some((s) => (s.rounds ?? 1) > 1) ? " Visual Review rounds stop early once a review finds nothing." : ""}` : "";
   const warns = atSteps.length ? rules().chainWarnings(atSteps, { hasInput: !!f.from.value, hasText: f.text.value.trim().length > 0 }) : [];
   if (!atSteps.length) warns.push("No steps yet: add at least one.");
   $("#at-warn").innerHTML = warns.map((w) => `<li>${esc(WARN_TEXT[w] ?? w)}</li>`).join("");
@@ -2920,7 +3257,7 @@ function addTaskInfo() {
   const ahead = (q?.tasks ?? []).filter((t) => t.state === "queued" && rank[t.priority] <= rank[prio]).length;
   const running = (q?.tasks ?? []).find((t) => t.state === "running");
   let txt = `${ordinal(ahead + 1)} in the queue.`;
-  txt += running ? ` Starts after the current task (${running.title}) and the ones ahead.` : ahead ? " Starts after the tasks ahead of it." : " Starts when the stack has been idle for 1 minute.";
+  txt += running ? " Starts after the current task and the ones ahead." : ahead ? " Starts after the tasks ahead of it." : " Starts when the stack has been idle for 1 minute.";
   if (atEditId) txt = "It keeps its place in the queue. Saving is refused if it starts meanwhile.";
   if (q?.paused) txt += " The queue is paused.";
   if (atSteps.some((s, i) => s.agent === "planner" && rules().plannerMode(atSteps, i) === "ask")) txt += " The Planner stops to ask you its questions.";
@@ -3062,6 +3399,7 @@ function setConn(kind) {
     el.innerHTML = `<span class="grow"><b>${esc(head)}</b> ${esc(help)} <span class="muted ago">last update ${clock(lastOk)}</span>, retrying every ${POLL_MS / 1000}s.</span><button class="btn" id="retry">Retry now</button>`;
     el.hidden = false;
   }
+  topbar();   // the bar says "Last seen" while the PC does not answer
   shownMood = ""; showMood();
 }
 
@@ -3069,6 +3407,7 @@ let hovering = false;
 async function refresh() {
   syncHash();
   document.querySelectorAll("[data-view]").forEach((a) => a.classList.toggle("on", a.dataset.view === view));
+  document.body.dataset.view = view;
   // A tab switch or a tap during the poll's fetches runs right after them, not at the next tick (plan 2026-12-14-dash-click-lag).
   if (inFlight) { again = true; return; }
   inFlight = true;
@@ -3096,7 +3435,10 @@ async function refresh() {
     }
     const [, sres] = await Promise.all([loadRuns(), api(`/api/sessions?hours=${sessHours}`), loadTotals(), loadFolders(), refreshShots()]);
     if (sres.ok) sess = await sres.json();
-    if (view === "now") { paint(nowHtml()); showMood(); ok(); return; }
+    if (view === "now") { await refreshChains([...qTasks().filter((t) => t.state === "running"), ...latestJobs()]); paint(nowHtml()); showMood(); ok(); return; }
+    // The jobs behind the sessions on screen: their steps name a Planner's session (each is read once, then on a change).
+    const here = selected?.startsWith("dir:") ? repoOf(selected.slice(4)).key : null;
+    await refreshChains(qTasks().filter((t) => t.state === "running" || (here ? repoOf(t.dir).key === here : selected?.startsWith("sess:") && (t.sessions ?? []).includes(selected.slice(5)))));
     if (!selected && sess?.groups?.length) selected = "dir:" + sess.groups[0].dir;
     if (!selected) { paint(`<div class="layout"><aside class="side">${projectsHtml()}</aside><div></div></div>`); ok(); return; }
     if (selected.startsWith("sess:")) {
@@ -3105,7 +3447,7 @@ async function refresh() {
       const [r, pr] = await Promise.all([api(`/api/session?id=${encodeURIComponent(sid)}`), promptCache[sid] ? null : api(`/api/session/prompts?id=${encodeURIComponent(sid)}`)]);
       if (pr?.ok) promptCache[sid] = await pr.json();
       showMood();
-      paint(`<div class="layout ${mobileDetail ? "detail-open" : ""}"><aside class="side" aria-label="Projects">${projectsHtml()}</aside><div class="detail"><button class="back" data-back>\u2039 Projects</button>${r.ok ? sessionDetailHtml({ ...(await r.json()), prompts: promptCache[sid] }) : '<p class="empty">Session not found (it may be older than the 500 OpenCode lists).</p>'}</div></div>`);
+      paint(`<div class="layout ${mobileDetail ? "detail-open" : ""}"><aside class="side" aria-label="Projects">${projectsHtml()}</aside><div class="detail">${backBtn()}${r.ok ? sessionDetailHtml({ ...(await r.json()), prompts: promptCache[sid] }) : '<p class="empty">Session not found (it may be older than the 500 OpenCode lists).</p>'}</div></div>`);
       ok();
       return;
     }
@@ -3122,7 +3464,7 @@ async function refresh() {
       await loadDetailSess(selected.slice(4), true);
       await loadFolderDetails({ sessions: (detailSess?.groups ?? []).flatMap((g) => g.sessions).sort((a, b) => (Number(b.busy) - Number(a.busy)) || b.updated - a.updated) });
       showMood();
-      paint(`<div class="layout ${mobileDetail ? "detail-open" : ""}"><aside class="side" aria-label="Projects">${projectsHtml()}</aside><div class="detail"><button class="back" data-back>\u2039 Projects</button>${projectHtml(selected.slice(4))}</div></div>`);
+      paint(`<div class="layout ${mobileDetail ? "detail-open" : ""}"><aside class="side" aria-label="Projects">${projectsHtml()}</aside><div class="detail">${backBtn()}${projectHtml(selected.slice(4))}</div></div>`);
       filesDraw();
       if ($("#servers")) serversLoad($("#servers").dataset.dir);
       ok();
@@ -3132,7 +3474,7 @@ async function refresh() {
     const [r, sr] = await Promise.all([api(`/api/run?project=${encodeURIComponent(project)}&id=${encodeURIComponent(id)}`), api("/api/stats?range=900"), loadDetailSess(runs.find((x) => x.project === project)?.dir)]);
     if (sr.ok) stats = await sr.json();
     showMood();
-    paint(`<div class="layout ${mobileDetail ? "detail-open" : ""}"><aside class="side" aria-label="Projects">${projectsHtml()}</aside><div class="detail"><button class="back" data-back>\u2039 Projects</button>${r.ok ? render(legacyKinds(await r.json())) : '<p class="empty">Run not found.</p>'}</div></div>`);
+    paint(`<div class="layout ${mobileDetail ? "detail-open" : ""}"><aside class="side" aria-label="Projects">${projectsHtml()}</aside><div class="detail">${backBtn()}${r.ok ? render(legacyKinds(await r.json())) : '<p class="empty">Run not found.</p>'}</div></div>`);
     ok();
   } catch (e) {
     if (e.conn) {                                  // two misses in a row, so one dropped request does not flash the banner
@@ -3174,6 +3516,10 @@ function pmenuClose() {
   $("#pmenu").hidden = true;
   document.querySelectorAll("[data-newproject]").forEach((b) => b.setAttribute("aria-expanded", "false"));
 }
+// Rows and cards that act as buttons answer Enter and Space, as a real button does (UX review 2026-12-22, G7).
+document.addEventListener("keydown", (e) => {
+  if ((e.key === "Enter" || e.key === " ") && !e.repeat && e.target.matches?.('[role="button"]:not(button):not(a)')) { e.preventDefault(); e.target.click(); }
+});
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#pmenu").hidden) { e.preventDefault(); pmenuClose(); } });
 addEventListener("scroll", () => { if (!$("#pmenu").hidden) pmenuClose(); }, { passive: true });
 document.addEventListener("click", (e) => {
@@ -3191,6 +3537,7 @@ document.addEventListener("click", (e) => {
   const pz = e.target.closest("[data-pause]");
   if (pz) { queueAction("pause", { paused: pz.dataset.pause === "1" }); return; }
   const nb = e.target.closest("#nowbar");
+  if (nb && innerWidth <= 700) { go("now"); return; }   // the phone's bar is a glance; the Now page has the rest
   if (nb) { if (nb.dataset.sel) { selected = nb.dataset.sel; mobileDetail = true; if (view !== "projects") go("projects"); else refresh(); } else go("queue"); return; }
 });
 $("#main").addEventListener("click", (e) => {
@@ -3248,7 +3595,7 @@ $("#main").addEventListener("click", (e) => {
   const it = e.target.closest("[data-sel]");
   if (it?.dataset.openTab) { dtab = it.dataset.openTab; localStorage.setItem("dtab", dtab); }
   if (it && view !== "projects") { selected = it.dataset.sel; mobileDetail = true; go("projects"); return; }
-  if (e.target.closest("[data-back]")) { if (history.state?.plodder) { history.back(); return; } mobileDetail = false; window.scrollTo(0, 0); refresh(); return; }
+  if (e.target.closest("[data-back]")) { if (hdepth()) { history.back(); return; } mobileDetail = false; window.scrollTo(0, 0); refresh(); return; }
   if (it) { selected = it.dataset.sel; mobileDetail = true; if (innerWidth <= 960) window.scrollTo(0, 0); refresh(); return; }
   const pc = e.target.closest(".proj");
   if (pc && !e.target.closest(".clamp")) { selected = pc.dataset.run; mobileDetail = true; if (innerWidth <= 960) window.scrollTo(0, 0); refresh(); }
@@ -3264,7 +3611,7 @@ $("#main").addEventListener("click", (e) => {
   const n = e.target.closest(".gnode");
   if (n) { const card = document.getElementById(`task-${n.dataset.task}`); if (card) { card.scrollIntoView({ behavior: "smooth", block: "center" }); card.animate([{ outline: "2px solid var(--run)" }, { outline: "2px solid transparent" }], { duration: 1500 }); } }
 });
-$("#main").addEventListener("click", (e) => { const c = e.target.closest(".clamp"); if (!c) return; c.classList.toggle("open"); const k = c.dataset.k; opened.has(k) ? opened.delete(k) : opened.add(k); });
+$("#main").addEventListener("click", (e) => { const c = e.target.closest(".clamp"); if (!c) return; c.classList.toggle("open"); const k = c.dataset.k; opened.has(k) ? opened.delete(k) : opened.add(k); c.setAttribute("aria-expanded", opened.has(k)); });
 // Display name only: the folder, its runs and OpenCode are untouched. Empty resets to the folder name.
 async function renameProject(project, current) {
   const name = await askText(`Display name for ${project} (leave empty to use the folder name):`, current);
@@ -3335,10 +3682,7 @@ document.addEventListener("toggle", async (e) => {
     try { const r = await api(`/api/queue/plan?id=${encodeURIComponent(d.dataset.plan)}`); planCache[pk] = r.ok ? (await r.json()).markdown : d.dataset.none ?? "No plan file found."; } catch { return; }
     refresh();
   }
-  if (d.dataset?.out && outCache[d.dataset.okey] == null) {
-    try { const r = await api(`/api/queue/output?id=${encodeURIComponent(d.dataset.out)}&step=${d.dataset.step}`); const j = await r.json().catch(() => ({})); outCache[d.dataset.okey] = r.ok ? j.text || "(empty)" : `Could not read this output: ${j.error ?? r.status}.`; } catch { return; }
-    refresh();
-  }
+  if (d.dataset?.out && outCache[d.dataset.okey] == null) { await loadOutput(d.dataset.out, d.dataset.step, d.dataset.okey); refresh(); }
   if (d.dataset?.log) { await refreshLogs(); refresh(); }
   if (d.dataset?.shots && await loadShots(d)) refresh();
 }, true);
