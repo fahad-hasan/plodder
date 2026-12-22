@@ -11,7 +11,7 @@
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { createResolver, noStrataMem, strataMemParse, strataSlot, strataTimings, type StrataMem } from "./modelserver";
+import { createResolver, loadedAt, modelLoads, noStrataMem, strataMemParse, strataSlot, strataTimings, type StrataMem } from "./modelserver";
 import { chainCost, chainSessionIds, transpileTs } from "./chaincost";
 import { createProject } from "./newproject";
 import { listDir, parseRef, projectDir, rawImage, readText, recentImages } from "./files";
@@ -338,19 +338,22 @@ function parseSteps(messages: any[]): SessionSteps {
 /** A served model id as a label from stack.json: OpenCode calls the model "local" (the default model's name), and each
  *  model's Strata name (its launch file's model_name, stack/strata.ts) is that model's name (a name with brackets shows
  *  the first part of them as its short label); unknown ids show as they are. */
-let stackNames: { at: number; map: Map<string, string> } | null = null;
-function modelTags(ids: string[]): { id: string; label: string; name: string }[] {
+let stackNames: { at: number; map: Map<string, string>; loads: { t: number; name: string }[] } | null = null;
+/** `at`: when the session started, so "local" names the model loaded then and not today's default. */
+function modelTags(ids: string[], at?: number): { id: string; label: string; name: string }[] {
   if (!stackNames || Date.now() - stackNames.at > 60_000) {
     const map = new Map<string, string>();
     const st = readStack(cfg.stackJson).stack, live = st?.models.find((m) => m.id === st.defaultModel);
     for (const m of st?.models ?? []) try { map.set(servedNameOf(strataLaunchDir(), m), m.name); } catch {}
     if (live) map.set("local", live.name);
-    stackNames = { at: Date.now(), map };
+    let loads: { t: number; name: string }[] = [];
+    try { loads = modelLoads(readFileSync(dataPath("logs", "llm-stack.log"), "utf8")); } catch { /* no log yet */ }
+    stackNames = { at: Date.now(), map, loads };
   }
   // Harness roles run variants of the served model: "local#<level>[-think<N>]" (older sessions: "local-effort-<level>...").
   return ids.map((id) => {
     const { base, extra } = splitModelId(id);
-    const stack = stackNames!.map.get(base), short = stack ? /\(([^,)]+)/.exec(stack)?.[1]?.trim() ?? stack : base;   // a name without brackets is its own label
+    const stack = base === "local" && at && stackNames!.loads.length ? loadedAt(stackNames!.loads, at) ?? "Local model" : stackNames!.map.get(base), short = stack ? /\(([^,)]+)/.exec(stack)?.[1]?.trim() ?? stack : base;   // a name without brackets is its own label
     if (stack) return { id, name: stack + (extra ? ` (${extra})` : ""), label: short + (extra ? ` ${extra}` : "") };
     const oc = ocModel("", id);   // a cloud model: its opencode.json name, brackets dropped for the chip
     return oc ? { id, name: oc.name, label: oc.name.replace(/\s*\(.*\)\s*$/, "") || id } : { id, name: id, label: id };
@@ -1161,7 +1164,7 @@ async function handle(req: Request, bunServer: any): Promise<Response | undefine
     return json({
       id: x.id, title: x.title ?? "", agent: x.agent ?? "", dir: x.location?.directory ?? x.directory ?? "",
       created: x.time?.created ?? 0, updated: x.time?.updated ?? 0, busy: isBusy(x), harness: /^harness:/.test(x.title ?? ""),
-      live: sp.live, stats: agg(sp.steps), models: modelTags(sp.models), cloud: sp.cloud,
+      live: sp.live, stats: agg(sp.steps), models: modelTags(sp.models, x.time?.created), cloud: sp.cloud,
       steps: sp.steps.slice(-20).reverse().map(({ at, end, out, genMs, ctx, tools, text, thinkTail, ttft }) => ({ at, end, out, genMs, ctx, tools, text, thinkTail, ttft })),
       // Every step, compact, for the charts: timing, size and how much of the output was thinking.
       chart: sp.steps.map((x) => ({ at: x.at, end: x.end, genEnd: x.at + x.ttft + x.genMs, ttft: x.ttft, genMs: x.genMs, out: x.out, ctx: x.ctx, ...stepSpeeds(x), think: x.thinkChars + x.otherChars ? x.thinkChars / (x.thinkChars + x.otherChars) : 0 })),
@@ -1203,7 +1206,7 @@ async function handle(req: Request, bunServer: any): Promise<Response | undefine
       created: x.time?.created ?? 0, updated: x.time?.updated ?? 0, busy: isBusy(x),
       harness: /^harness:/.test(x.title ?? ""), live: per[i]?.live ?? null,
       stats: per[i] ? agg(per[i]!.steps) : allQ ? sumOf(x)?.stats ?? null : null,
-      models: per[i] ? modelTags(per[i]!.models) : allQ && sumOf(x) ? modelTags(sumOf(x)!.models) : [],
+      models: per[i] ? modelTags(per[i]!.models, x.time?.created) : allQ && sumOf(x) ? modelTags(sumOf(x)!.models, x.time?.created) : [],
       cloud: per[i]?.cloud ?? (allQ && sumOf(x)?.cloud ? { cost: sumOf(x)!.cloud } : null),
     }));
     const groups: Record<string, any> = {};

@@ -98,3 +98,18 @@ export function strataMemParse(text: string, m: StrataMem) {
     else if ((x = /decode expert cache hit rate: [\d.]+% \((\d+) hits \/ (\d+) lookups\)/.exec(line))) { m.hits.push({ h: +x[1], l: +x[2] }); if (m.hits.length > 20) m.hits.shift(); }
   }
 }
+
+/** When each model was loaded, from stack.ps1's log (local time). OpenCode calls every one of them "local". */
+export function modelLoads(log: string): { t: number; name: string }[] {
+  const out: { t: number; name: string }[] = [];
+  let t = 0;
+  for (const line of log.split(/\r?\n/)) {
+    const w = /^==== worker start (\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)/.exec(line);
+    if (w) { t = new Date(`${w[1]}T${w[2]}`).getTime(); continue; }
+    const m = /^Strata: (?:already running (.+?)|(.+?) serving on port \d+)\s*$/.exec(line);
+    if (m && t) out.push({ t, name: m[1] ?? m[2] });
+  }
+  return out;
+}
+/** The model loaded at a time; null when the log does not reach back that far. */
+export const loadedAt = (loads: { t: number; name: string }[], t: number) => loads.filter((x) => x.t <= t).at(-1)?.name ?? null;

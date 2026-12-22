@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { strataPorts, strataSlot, strataTimings, strataMemParse, noStrataMem } from "../../dashboard/modelserver";
+import { strataPorts, strataSlot, strataTimings, strataMemParse, noStrataMem, modelLoads, loadedAt } from "../../dashboard/modelserver";
 
 // Shapes as Strata 0.2.28 serves them (/slots, /metrics), 2026-12-08.
 const raw = [{ id: 0, n_ctx: 98304, is_processing: true, n_prompt_tokens: 33054 }];
@@ -70,4 +70,20 @@ test("memory split: the Qwen engine's lines, and a restart clears the old figure
   expect(m).toMatchObject({ gpuGiB: 9.5, slots: 1500, ramGiB: 20, ramMapped: true, kvGpuGiB: null, ramPageableGiB: null });
   strataMemParse("2026-12-22 21:38:27 engine started: x", m);
   expect(m).toEqual({ ...noStrataMem(), startedAt: "2026-12-22 21:38:27" });
+});
+
+describe("which model a session ran on (stack.ps1's log; OpenCode calls each one \"local\")", () => {
+  const log = ["==== worker start 2026-12-20 10:35:50 ====", "Strata: Qwen4 TC Q6_K serving on port 8890", "==== worker start 2026-12-21 06:44:27 ====",
+    "Strata: already running Qwen4 TC IQ3_XXS", "==== worker start 2026-12-22 21:16:39 ====", "Strata: stopped Qwen4 TC IQ3_XXS", "Strata: NemoChonk Compact serving on port 8890"].join("\r\n");
+  const at = (x: string) => new Date(x).getTime();
+  test("a session keeps the model that was loaded when it started, not today's default", () => {
+    const l = modelLoads(log);
+    expect(loadedAt(l, at("2026-12-20T12:00:00"))).toBe("Qwen4 TC Q6_K");
+    expect(loadedAt(l, at("2026-12-21T22:03:00"))).toBe("Qwen4 TC IQ3_XXS");
+    expect(loadedAt(l, at("2026-12-22T22:08:00"))).toBe("NemoChonk Compact");
+  });
+  test("before the log starts, or without a log, no model is named", () => {
+    expect(loadedAt(modelLoads(log), at("2026-12-19T09:00:00"))).toBeNull();
+    expect(loadedAt(modelLoads(""), at("2026-12-22T09:00:00"))).toBeNull();
+  });
 });
