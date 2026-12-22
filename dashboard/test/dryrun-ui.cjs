@@ -680,6 +680,23 @@ function startEnv() {
       await waitUntil('empty name resets to the folder', async () => (await p.locator('#main .dhead .title').textContent()).trim() === 'ui2');
     }
 
+    // Pin: the project moves to the top of both lists, marked, and stays after a reload; unpin takes it back
+    // (operator 2026-12-23: "add project pin which will always show up").
+    if (await p.locator('#main .dhead [data-pin]').count()) {
+      const purl = p.url();
+      await p.locator('#main .dhead [data-pin]').click();
+      await waitUntil('pin: the button is on', async () => (await p.locator('#main .dhead [data-pin]').getAttribute('aria-pressed')) === 'true');
+      expect('pin: first in the Projects list, with a pin mark', String(await p.locator('.card.repo').first().locator('.rhead[data-proj$="ui2"] .pinm').count()), '1');
+      await p.goto(purl.split('#')[0] + '#now'); await p.reload(); await p.waitForTimeout(2500);
+      expect('pin: first on the Now page after a reload', String(await p.locator('.nowpage .prow').first().evaluate((el) => /ui2$/.test(el.dataset.gotoRepo) && !!el.querySelector('.pinm'))), 'true');
+      await p.goto(purl); await p.waitForTimeout(2500);
+      await p.locator('#main .dhead [data-pin]').click();
+      await waitUntil('unpin: the button is off', async () => (await p.locator('#main .dhead [data-pin]').getAttribute('aria-pressed')) === 'false');
+    } else expect('project page: a Pin button beside Rename', '0', '1');
+    // A plain address opens on Now, on the desktop too (operator 2026-12-23).
+    { const back = p.url(); await p.goto('about:blank'); await p.goto(`${DASH}/`); await p.waitForSelector('.nowpage', { timeout: 20_000 }).catch(() => {});
+      expect('desktop: the plain address opens on Now', String(await p.locator('.nowpage').count()), '1'); await p.goto(back); await p.waitForTimeout(2500); }
+
     // A tab switch during an in-flight refresh paints right after it, not at the next 5 s tick (plan 2026-12-14-dash-click-lag).
     await p.keyboard.press('Escape'); await p.waitForTimeout(300);
     await p.goto(`${DASH}/#projects`); await p.waitForTimeout(2500);
@@ -690,7 +707,7 @@ function startEnv() {
     const tq = Date.now();
     await p.locator('a[data-view="queue"]:visible').first().click();
     await p.waitForTimeout(100);
-    await p.waitForFunction(() => !!document.querySelector('#main .qcard') && !document.querySelector('#main .layout'), null, { timeout: 8000, polling: 20 }).catch(() => {});
+    await p.waitForFunction(() => !!document.querySelector('#main .qhist') && !document.querySelector('#main .layout'), null, { timeout: 8000, polling: 20 }).catch(() => {});
     const lag = Date.now() - tq;
     await p.unroute('**/api/sessions?*');
     expect('tab click during a refresh paints within 4 s', lag < 4000, true);

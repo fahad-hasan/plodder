@@ -99,6 +99,9 @@
   .btn:hover { border-color: var(--run); color: var(--run); }
   .btn.ghost { border-color: transparent; background: none; color: var(--muted); padding: 2px 6px; }
   .btn.ghost:hover { color: var(--ink); }
+  .pinm { display: inline-flex; margin-right: 6px; color: var(--brand); vertical-align: -1px; }
+  .btn.pinb.on { color: var(--brand); }
+  .btn.pinb.on .ic, .pinm .ic { fill: currentColor; }
   /* One fold marker everywhere: a flex summary loses the browser's own. */
   summary { list-style: none; }
   summary::-webkit-details-marker { display: none; }
@@ -792,7 +795,7 @@
     .crumb { display: flex; align-items: center; white-space: nowrap; margin: 0; } .crumb .crumbl { padding: 11px 0; border: 0; color: var(--brand-ink); overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 0; } .crumb .crumbl:first-child { flex: none; } .qfilter input { min-height: 44px; }
     .hbell, .iconbtn { width: 44px; }
     .hbell { height: 44px; }
-    [data-rename] { min-width: 44px; min-height: 44px; justify-content: center; }
+    [data-rename], [data-pin] { min-width: 44px; min-height: 44px; justify-content: center; }
     .stepchip button { width: 36px; height: 36px; line-height: 36px; }
     .at-thumb button { width: 32px; height: 32px; line-height: 32px; }
   }
@@ -913,8 +916,8 @@ const b64u = (t) => btoa(String.fromCharCode(...new TextEncoder().encode(t))).re
 const ocLink = (id) => `${OC}/server/${b64u(OC)}/session/${encodeURIComponent(id)}`;
 const openBtn = (id, label = "Open in OpenCode") => id ? `<a class="btn" href="${esc(ocLink(id))}" target="_blank" rel="noopener" title="Open session ${esc(id)} in OpenCode">${label} &#8599;</a>` : "";
 
-// Pages: projects, queue, stats, and now (the phone's home: live work, up next, projects).
-const viewOf = () => { const h = location.hash.slice(1); if (["stats", "queue", "now"].includes(h)) return h; return !h && innerWidth <= 700 ? "now" : "projects"; };
+// Pages: now (the home page: live work, up next, projects), projects, queue, stats.
+const viewOf = () => { const h = location.hash.slice(1); if (["stats", "queue", "now"].includes(h)) return h; return h ? "projects" : "now"; };
 const promptCache = {};
 let runs = [], sess = null, detailSess = null, view = viewOf(), range = 3600, sessHours = Number(localStorage.getItem("sessHours")) || 24;
 const key = (r) => `${r.project}|${r.id}`;
@@ -1258,7 +1261,7 @@ function projectHtml(dir) {
   const tab = tabs.some(([k]) => k === dtab) ? dtab : "overview";
   const body = tab === "files" ? filesPane(repo.path) : { overview: ov, sessions: ss, tasks: tk, runs: rn }[tab];
   return `<div class="crumb nophone">Project</div>
-    <div class="dhead projhead"><h1 class="title clamp1">${esc(pname(r ?? repo))}</h1>${nowd?.queue?.canEdit && renamable(repo) ? `<button class="btn ghost" data-rename="${esc(repo.name)}" data-label="${esc(pname(r ?? repo))}" title="Rename" aria-label="Rename ${esc(pname(r ?? repo))}">&#9998;</button>` : ""}${working ? pill("s-active", `${working} working`) : ""}<span class="grow"></span>${nowd?.queue?.canEdit ? `<button class="btnp" data-addtask="${esc(repo.path)}" aria-label="Add task">${ic(ICON.plus)}<span class="nophone">Add task</span></button>` : ""}</div>
+    <div class="dhead projhead"><h1 class="title clamp1">${esc(pname(r ?? repo))}</h1>${nowd?.queue?.canEdit && renamable(repo) ? `<button class="btn ghost" data-rename="${esc(repo.name)}" data-label="${esc(pname(r ?? repo))}" title="Rename" aria-label="Rename ${esc(pname(r ?? repo))}">&#9998;</button><button class="btn ghost pinb ${r?.pinned ? "on" : ""}" data-pin="${esc(repo.name)}" aria-pressed="${!!r?.pinned}" title="${r?.pinned ? "Unpin" : "Pin: always show this project first"}" aria-label="${r?.pinned ? "Unpin" : "Pin"} ${esc(pname(r ?? repo))}">${ic(ICON.pin)}</button>` : ""}${working ? pill("s-active", `${working} working`) : ""}<span class="grow"></span>${nowd?.queue?.canEdit ? `<button class="btnp" data-addtask="${esc(repo.path)}" aria-label="Add task">${ic(ICON.plus)}<span class="nophone">Add task</span></button>` : ""}</div>
     <div class="small muted clamp1 ppath">${esc(repo.path)}</div>
     <nav class="dtabs" role="tablist">${tabs.map(([k, l, n]) => `<button role="tab" data-dtab="${k}" class="${tab === k ? "on" : ""}" aria-selected="${tab === k}">${esc(l)}${n ? `<i>${esc(n)}</i>` : ""}</button>`).join("")}</nav>
     <div role="tabpanel" aria-label="${esc(tabs.find(([k]) => k === tab)[1])}">${body}</div>`;
@@ -1282,7 +1285,7 @@ async function loadFolderDetails(g) {
 }
 function folderModelHtml(ds) {
   if (ds.reduce((a, d) => a + (d.chart ?? []).length, 0) < 2) return "";
-  if (ds.length === 1) { const d = ds[0]; return `<section><div class="isec">The model: newest session</div>${sessionNumbers(d.stats ?? {})}<div style="margin-top:10px">${sessionCharts(d)}${sessionSpeedCharts(d)}</div></section>`; }
+  if (ds.length === 1) { const d = ds[0]; return `<section><div class="isec">The model: newest session</div>${sessionCharts(d)}${sessionSpeedCharts(d)}</section>`; }
   const sts = ds.map((d) => d.stats ?? {}), pts = ds.flatMap((d) => d.chart ?? []);
   const sum = (f) => sts.reduce((a, x) => a + (f(x) || 0), 0);
   const w = (k, t) => { const q = pts.filter((x) => x[k] != null && x[t] > 0); const tt = q.reduce((a, x) => a + x[t], 0); return tt ? q.reduce((a, x) => a + x[k] * x[t], 0) / tt : 0; };
@@ -1290,7 +1293,7 @@ function folderModelHtml(ds) {
   const st = { steps: sum((x) => x.steps), genTps: w("gen", "genMs"), thinking: gen ? sum((x) => (x.thinking || 0) * (x.generated || 0)) / gen : 0, cacheRate: tok ? sum((x) => x.cachedTok) / tok : 0, promptMs: sum((x) => x.promptMs), ctxPeak: Math.max(0, ...sts.map((x) => x.ctxPeak || 0)), generated: gen };
   const chart = ds.flatMap((d, i) => (d.chart ?? []).map((x) => ({ at: x.at, s: i, role: d.agent || "", ctx: x.ctx, gen: x.gen, pr: x.pr }))).sort((a, b) => a.at - b.at);
   const rows = ds.flatMap((d) => timeRows(d));
-  return `<section><div class="isec">The model: newest ${ds.length} sessions added up</div>${sessionNumbers(st)}<div style="margin-top:10px">${splitCard(rows, "Folder time split")}</div>
+  return `<section><div class="isec">The model: newest ${ds.length} sessions added up</div>${splitCard(rows, "Folder time split")}
     ${runModelCharts({ chart, nCtx: ds[0].nCtx, runStats: { ctxPeak: st.ctxPeak, genTps: st.genTps, promptTps: w("pr", "ttft") } }).replace('<section style="margin-top:24px"><div class="isec">The model during this run</div>', '<section style="margin-top:10px">')}</section>`;
 }
 
@@ -1314,6 +1317,7 @@ const pname = (r) => pnames?.[r.name] || r.label || r.name;
 /** A project folder's display name (names.json), else the folder name: wherever a page names a project by its path. */
 const dname = (dir) => pnames?.[dirName(dir)] || dirName(dir);
 /** A project folder under the roots (/api/folders), so it can be renamed (plan 2026-12-18-project-rename-back). */
+const pinMark = () => `<span class="pinm" role="img" aria-label="Pinned" title="Pinned">${ic(ICON.pin, 13)}</span>`;
 const renamable = (r) => (folders ?? []).some((f) => normDir(f) === r.key);
 function repoTree() {
   const repos = new Map(), t = (x) => typeof x === "number" ? x : Date.parse(x || 0) || 0;
@@ -1326,12 +1330,14 @@ function repoTree() {
   }
   for (const g of sess?.groups ?? []) { const r = get(g.dir); r.folders.push(g); r.working += g.working; r.updated = Math.max(r.updated, g.updated); }
   for (const t of (typeof qTasks === "function" ? qTasks() : [])) if (qActive(t)) { const r = get(t.dir); r.updated = Math.max(r.updated, t.updated ?? t.created); }
+  // A pinned project always shows, first, even with no session in the range or none at all (operator 2026-12-23).
+  for (const f of folders ?? []) if ((pins ?? []).includes(dirName(f))) get(f).pinned = true;
   for (const r of repos.values()) {
     r.runs.sort((a, b) => String(b.created).localeCompare(String(a.created)));
     r.folders.sort((a, b) => (b.working - a.working) || b.updated - a.updated);
     r.sessions = r.folders.reduce((n, g) => n + g.sessions.length, 0);
   }
-  return [...repos.values()].sort((a, b) => ((b.working + b.live) - (a.working + a.live)) || b.updated - a.updated);
+  return [...repos.values()].sort((a, b) => (!!b.pinned - !!a.pinned) || ((b.working + b.live) - (a.working + a.live)) || b.updated - a.updated);
 }
 function runItem(r, hs = []) {
   const status = r.finished ? (r.outcome === "done" ? pill("s-done", "done") : pill("s-failed", "failed")) : r.stopped ? pill("s-idle", "stopped") : pill("s-active", "working");
@@ -1370,7 +1376,7 @@ function projectsHtml() {
   const repos = repoTree(), now = Date.now(), cut = now - sessHours * 3600e3, edit = nowd?.queue?.canEdit;
   const selRepo = selected ? repoOf(selected.startsWith("dir:") ? selected.slice(4) : selected.includes("|") ? runs.find((r) => key(r) === selected)?.dir ?? "" : "").key : "";
   const tasksFor = (r) => qTasks().filter((t) => qActive(t) && t.state !== "running" && repoOf(t.dir).key === r.key);   // a running task shows as its run
-  const active = repos.filter((r) => r.working || r.live || tasksFor(r).length || r.updated >= cut || r.key === selRepo);
+  const active = repos.filter((r) => r.pinned || r.working || r.live || tasksFor(r).length || r.updated >= cut || r.key === selRepo);
   const quiet = repos.filter((r) => !active.includes(r));
   if (!localStorage.getItem("openRepos")) for (const r of active) if (r.working || r.live) openRepos.add(r.key);
   const hl = HOURS.find(([v]) => v === sessHours)?.[1] ?? `${sessHours}h`;
@@ -1381,7 +1387,7 @@ function projectsHtml() {
     const need = qt.some((t) => t.state === "questions" || t.state === "plan_ready");
     const status = r.working ? pill("s-active", r.working > 1 ? `${r.working} working` : "working") : r.live ? pill("s-active", "run going") : need ? pill("s-warn", "needs you") : "";
     h += `<div class="card repo ${open ? "open" : ""}">
-      <div class="rhead ${selected === "dir:" + r.path ? "sel" : ""}" data-repo="${esc(r.key)}" data-proj="${esc(r.path)}" role="button" tabindex="0" aria-expanded="${open}"><span class="caret" data-caret title="${open ? "Fold" : "Unfold"}">${open ? "&#9662;" : "&#9656;"}</span>${totCell(r.key)}<div class="grow" style="min-width:0"><div class="rname clamp1" title="Open the project page">${esc(pname(r))}</div>${pname(r) === dirName(r.path) ? "" : `<div class="rpath clamp1" title="${esc(r.path)}">${esc(tailPath(r.path))}</div>`}</div>${status}${edit && open && renamable(r) ? `<button class="btn ghost" data-rename="${esc(r.name)}" data-label="${esc(pname(r))}" title="Rename" aria-label="Rename ${esc(pname(r))}">&#9998;</button>` : ""}</div>`;
+      <div class="rhead ${selected === "dir:" + r.path ? "sel" : ""}" data-repo="${esc(r.key)}" data-proj="${esc(r.path)}" role="button" tabindex="0" aria-expanded="${open}"><span class="caret" data-caret title="${open ? "Fold" : "Unfold"}">${open ? "&#9662;" : "&#9656;"}</span>${totCell(r.key)}<div class="grow" style="min-width:0"><div class="rname clamp1" title="Open the project page">${r.pinned ? pinMark() : ""}${esc(pname(r))}</div>${pname(r) === dirName(r.path) ? "" : `<div class="rpath clamp1" title="${esc(r.path)}">${esc(tailPath(r.path))}</div>`}</div>${status}${edit && open && renamable(r) ? `<button class="btn ghost" data-rename="${esc(r.name)}" data-label="${esc(pname(r))}" title="Rename" aria-label="Rename ${esc(pname(r))}">&#9998;</button>` : ""}</div>`;
     if (open) {
       if (qt.length) h += `<div class="isec">Queue · ${qt.length}</div>${qt.map(qItem).join("")}`;
       const byRun = new Map(), loose = new Set();
@@ -1529,12 +1535,11 @@ function promptsHtml(p) {
     ${p.system ? `<details data-key="sys-${esc(p.id)}"><summary><b>Agent instructions</b> <span class="small muted pmeta">${kt(p.system.length)} chars</span> <span class="small muted clamp1">${esc(p.agent)}, sent before every prompt</span></summary><pre>${esc(p.system)}</pre></details>` : ""}
   </div></section>`;
 }
-const sessionNumbers = (st) => `<div class="card"><div class="kv" style="margin-top:0"><span><b>${st.steps ?? 0}</b> steps</span><span><b>${tps(st.genTps ?? 0)}</b> generation</span><span><b>${pct(st.thinking ?? 0)}</b> of output is thinking</span><span>prompt cache <b>${pct(st.cacheRate ?? 0)}</b></span><span>prompt reading <b>${dur(st.promptMs ?? 0)}</b></span><span>context peak <b>${kt(st.ctxPeak ?? 0)}</b></span><span><b>${kt(st.generated ?? 0)}</b> tokens generated</span></div></div>`;
 // Steps first: checking on a running job must not need a scroll past the charts (UX review 2026-12-22, S1; before that
 // Recent steps and Screenshots were the two tabs, operator 2026-12-19). A wide screen shows steps and charts together.
 function sessionTabs(d, feed) {
   const key = `s-${d.id}`, c = shotCache[key], np = d.prompts?.prompts?.length ?? 0;
-  const charts = (d.chart ?? []).length > 1 || d.stats?.steps ? `${sessionNumbers(d.stats ?? {})}<div style="margin-top:10px">${sessionCharts(d)}${sessionSpeedCharts(d)}</div>` : "";
+  const charts = (d.chart ?? []).length > 1 || d.stats?.steps ? `${sessionCharts(d)}${sessionSpeedCharts(d)}` : "";
   const tabs = [["steps", "Steps", ""], ...(d.dir ? [["shots", "Screenshots", c ? c.images.length + (c.more ? "+" : "") : ""]] : []), ...(charts ? [["charts", "Charts", ""]] : []), ["prompts", "Prompts", np || ""]];
   const on = tabs.some(([k]) => k === stab) ? stab : "steps", pane = (k, body) => `<div class="spane" role="tabpanel" data-spane="${k}" ${on === k ? "" : "hidden"}>${body}</div>`;
   return `<section class="stabs"><nav class="dtabs" role="tablist">${tabs.map(([k, l, n]) => `<button role="tab" data-stab="${k}" class="${on === k ? "on" : ""}" aria-selected="${on === k}">${esc(l)}${n !== "" ? `<i>${esc(String(n))}</i>` : ""}</button>`).join("")}</nav>
@@ -1557,6 +1562,7 @@ function sessionDetailHtml(d) {
       ${statCell("Generated", kt(st.generated ?? 0), `tokens, ${pct(st.thinking ?? 0)} thinking`)}
       ${statCell("Speed", tps(st.genTps ?? 0), `first token ${dur(st.ttftAvg ?? 0)} avg`)}
       ${statCell("Prompt cache", pct(st.cacheRate ?? 0), `${kt(st.cachedTok ?? 0)} of ${kt((st.cachedTok ?? 0) + (st.freshTok ?? 0))} reused`)}
+      ${statCell("Context", kt(st.ctxPeak ?? 0), `peak, ${st.steps ?? 0} step${st.steps === 1 ? "" : "s"}`)}
       ${d.cloud?.cost > 0 ? statCell("Cloud", usd(d.cloud.cost), "tokens times price") : ""}
     </div>
     ${sessionTabs(d, feed)}`;
@@ -2406,6 +2412,7 @@ function statsHtml(st, hist) {
 // ---------------- Redesign helpers: icons, pills, stat cells ----------------
 const ic = (p, s = 16) => `<svg class="ic" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
 const ICON = {
+  pin: '<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>',
   now: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
   folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
   queue: '<path d="M10 12h11M10 18h11M10 6h11M4 10h2M4 6h1v4M6 18H4c0-1 2-2 2-3s-1-1.5-2-1"/>',
@@ -2974,7 +2981,7 @@ function queueHtml() {
   if (!edit) h += `<div class="note">Only the PC's owner can add or change tasks. You can watch.</div>`;
   const sec = (title, list) => list.length ? `<section><div class="isec">${title} · ${list.length}</div><div class="qlist">${list.map((t) => qCard(t)).join("")}</div></section>` : "";
   h += sec("Needs you", needs) + sec("Running", run) + sec("Up next", next);
-  if (done.length) h += `<section class="qhist"><div class="isec">Finished · ${done.length}</div>${doneFilters(done)}<div id="qdone">${doneList(done)}</div><p class="small muted qold">Jobs older than 7 days are not listed here. Their sessions are under each project.</p></section>`;
+  if (done.length) h += `<section class="qhist"><div class="isec">Finished · ${done.length}</div>${doneFilters(done)}<div id="qdone">${doneList(done)}</div><p class="small muted qold">Jobs older than 30 days are not listed here. Their sessions are under each project.</p></section>`;
   if (!tasks.length) h += `<div class="emptybig">Nothing queued. Add a bug fix, a small change or a feature to any project; it starts when the stack has been idle for a minute.</div>`;
   return `<div class="qpage">${h}</div>`;
 }
@@ -3066,7 +3073,7 @@ function nowHtml() {
   for (const r of repoTree().slice(0, 14)) {
     const quiet = !r.working && !r.live && r.updated < cut;
     const last = r.runs[0], sub = [last ? (last.finished ? `run ${last.outcome === "done" ? "done" : "failed"}` : last.stopped ? "run stopped" : "run going") : "", r.working ? `${r.working} session${r.working === 1 ? "" : "s"} working` : `${r.sessions} session${r.sessions === 1 ? "" : "s"}`, quiet ? "quiet" : ""].filter(Boolean).join(" · ");
-    h += `<div class="card prow ${quiet ? "quiet" : ""}" data-goto-repo="${esc(r.key)}" role="button" tabindex="0"><div class="grow"><b>${esc(pname(r))}</b><div class="small muted">${esc(sub)}</div></div>${r.working || r.live ? pill("s-active", "working") : ""}<span class="chev">›</span></div>`;
+    h += `<div class="card prow ${quiet ? "quiet" : ""}" data-goto-repo="${esc(r.key)}" role="button" tabindex="0"><div class="grow"><b>${r.pinned ? pinMark() : ""}${esc(pname(r))}</b><div class="small muted">${esc(sub)}</div></div>${r.working || r.live ? pill("s-active", "working") : ""}<span class="chev">›</span></div>`;
   }
   return `<div class="nowpage"><div>${h}</div></div>`;
 }
@@ -3092,7 +3099,7 @@ const WARN_TEXT = {
   "Approval is first": "Approval is the first step, so there is nothing to approve yet.",
   "two Approvals in a row": "Two Approvals in a row: the second has nothing new to approve.",
 };
-let agentsReg = null, chainRules = null, folders = null, pnames = null;
+let agentsReg = null, chainRules = null, folders = null, pnames = null, pins = null;
 async function loadChainBits() {
   if (!agentsReg) { try { const r = await api("/api/agents"); if (r.ok) agentsReg = await r.json(); } catch { /* next time */ } }
   if (!chainRules) { try { chainRules = await import("/chainlogic.js"); } catch { /* next time */ } }
@@ -3116,6 +3123,7 @@ let atFromPicked = null;
 async function loadFolders(force) {
   if (force || !folders) { try { folders = await (await api("/api/folders")).json(); } catch { folders = []; } }
   if (force || !pnames) { try { pnames = await (await api("/api/names")).json(); } catch { pnames = {}; } }
+  if (force || !pins) { try { pins = await (await api("/api/pins")).json(); } catch { pins = []; } }
 }
 function fillDirs(pre) {
   const list = [...new Set([...(folders ?? []), ...repoTree().map((r) => r.path)])];
@@ -3623,6 +3631,8 @@ $("#main").addEventListener("click", (e) => {
   if (b) { range = Number(b.dataset.range); hovering = false; refresh(); return; }
   const rn = e.target.closest("[data-rename]");
   if (rn) { renameProject(rn.dataset.rename, rn.dataset.label); return; }
+  const pn = e.target.closest("[data-pin]");
+  if (pn) { pinProject(pn.dataset.pin, pn.getAttribute("aria-pressed") !== "true"); return; }
   const tb = e.target.closest("[data-dtab]");
   if (tb) { dtab = tb.dataset.dtab; localStorage.setItem("dtab", dtab); refresh(); return; }
   const rh = e.target.closest("[data-repo]");
@@ -3661,6 +3671,13 @@ async function renameProject(project, current) {
   if (name === null) return;
   const r = await fetch("/api/rename", { method: "POST", headers: { "content-type": "application/json", "x-harness": "1" }, body: JSON.stringify({ project, name }) });
   if (!r.ok) await notice(`Rename failed: ${(await r.json().catch(() => ({}))).error ?? r.status}`);
+  await loadFolders(true);
+  refresh();
+}
+
+async function pinProject(project, on) {
+  const r = await fetch("/api/pin", { method: "POST", headers: { "content-type": "application/json", "x-harness": "1" }, body: JSON.stringify({ project, on }) });
+  if (!r.ok) await notice(`${on ? "Pin" : "Unpin"} failed: ${(await r.json().catch(() => ({}))).error ?? r.status}`);
   await loadFolders(true);
   refresh();
 }

@@ -372,7 +372,7 @@ export function createQueue(d: QueueDeps) {
     view() {
       const order = queueOrder(db.tasks).map((t) => t.id);   // held tasks (an earlier task in the project waits) last
       // Model labels lose a trailing config file name: "Live coder (stack.json)" reads "Live coder".
-      const recent = Date.now() - 7 * 86400_000;
+      const recent = Date.now() - 30 * 86400_000;
       return { paused: db.paused, status, idleSince, order, models: models().map(({ id, label }) => ({ id, label: label.replace(/\s*\([\w.-]+\.json\)$/, "") })), loaded: db.loaded ?? "default", loading: db.modelJob?.target ?? null, stackAction: db.modelJob?.label ?? null, tasks: db.tasks.filter((t) => !["done", "failed", "cancelled"].includes(t.state) || (t.finished ?? t.updated) > recent).sort((a, b) => b.created - a.created)
         .map((t) => (editable(t) ? { ...t, editable: true } : t)) };
     },

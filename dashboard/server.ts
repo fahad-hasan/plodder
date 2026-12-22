@@ -3,7 +3,7 @@
 // task PlodderQueue, 127.0.0.1:4099); this server checks who asks and forwards.
 // It reads each project's .harness/runs/<id>/{state.json,events.jsonl} and asks the opencode service which
 // harness sessions are working right now. The only thing it writes is names.json next to this file: display names
-// for projects (rename in the page). Project folders and run files are never touched.
+// for projects (rename in the page), and pins.json, the projects always listed. Project folders and run files are never touched.
 // Run: bun run dashboard\server.ts from the Plodder repo   (task HarnessDashboard starts it at logon)
 // Config (optional): dashboard.json next to this file: { "port": 4097, "roots": ["D:/Code"], "opencode": "http://127.0.0.1:4096" }.
 // Without it the roots are stack.json's projectsRoot (plan 2026-12-21-plodder-public-plan), none when that is unset.
@@ -76,6 +76,15 @@ function rename(project: string, name: string): string | null {
   const all = names();
   if (clean && clean !== project) all[project] = clean; else delete all[project];
   writeFileSync(namesFile, JSON.stringify(all, null, 2));
+  return null;
+}
+
+/** Pinned projects (pins.json: folder names): the page always lists them, first. Kept here so every device shows them. */
+const pinsFile = dataPath("dashboard", "pins.json");
+const pins = (): string[] => { const p = readJson(pinsFile); return Array.isArray(p) ? p.filter((x) => typeof x === "string") : []; };
+function setPin(project: string, on: boolean): string | null {
+  if (!project || !projectFolders().some((d) => basename(d) === project)) return "no such project";
+  writeFileSync(pinsFile, JSON.stringify([...pins().filter((x) => x !== project), ...(on ? [project] : [])], null, 2));
   return null;
 }
 
@@ -879,6 +888,14 @@ async function handle(req: Request, bunServer: any): Promise<Response | undefine
     return err ? json({ error: err }, 400) : json({ ok: true });
   }
   if (url.pathname === "/api/names") return json(names());
+  if (url.pathname === "/api/pins") return json(pins());
+  if (url.pathname === "/api/pin") {
+    if (req.method !== "POST" || req.headers.get("x-harness") !== "1") return json({ error: "POST from the dashboard only" }, 403);   // as /api/rename
+    let body: any;
+    try { body = await req.json(); } catch { return json({ error: "bad body" }, 400); }
+    const err = setPin(String(body?.project ?? ""), body?.on === true);
+    return err ? json({ error: err }, 400) : json({ ok: true });
+  }
   if (url.pathname === "/api/projects/new") {
     // A new empty project folder under the first root, with its display name (plan 2026-12-12-new-project-button).
     // Same guard as the queue: the dashboard's own header, and the owner or this PC.
