@@ -248,12 +248,13 @@ Set-Prop $oc 'compaction' ([pscustomobject][ordered]@{ auto = $true; background 
 
 $utf8 = New-Object Text.UTF8Encoding $false
 # The prompts with the web part, written whole (under opencode\generated, or beside -OutFile).
+$promptChanged = $false
 if ($prompts.Count) {
     if (-not (Test-Path $promptDir)) { New-Item -ItemType Directory $promptDir | Out-Null }
     foreach ($k in $prompts.Keys) {
         $f = Join-Path $promptDir $k
         New-Item -ItemType Directory (Split-Path $f) -Force | Out-Null
-        if (-not (Test-Path $f) -or (Read-Text $f) -ne $prompts[$k]) { [IO.File]::WriteAllText($f, $prompts[$k], $utf8) }
+        if (-not (Test-Path $f) -or (Read-Text $f) -ne $prompts[$k]) { [IO.File]::WriteAllText($f, $prompts[$k], $utf8); $promptChanged = $true }
     }
 }
 $effortJson = $EffortMap | ConvertTo-Json
@@ -263,7 +264,12 @@ New-Item -ItemType Directory (Split-Path $idsFile) -Force | Out-Null
 if (-not (Test-Path $idsFile) -or (Read-Text $idsFile) -ne $idsJson) { [IO.File]::WriteAllText($idsFile, $idsJson, $utf8) }
 $after = $oc | ConvertTo-Json -Depth 20
 if ($OutFile) { [IO.File]::WriteAllText($OutFile, $after, $utf8); Write-Host "written to $OutFile (no backup, live config untouched)"; exit 0 }
-if (($before | ConvertFrom-Json | ConvertTo-Json -Depth 20) -eq $after) { Write-Host 'opencode.json: already up to date'; exit 0 }
+if (($before | ConvertFrom-Json | ConvertTo-Json -Depth 20) -eq $after) {
+    # OpenCode reads the prompts when it starts too, and stack.ps1 restarts it for a newer opencode.json only.
+    if ($promptChanged) { (Get-Item $OpencodeJson).LastWriteTime = Get-Date; Write-Host 'opencode.json: already up to date; prompts changed, so the next model start restarts OpenCode' }
+    else { Write-Host 'opencode.json: already up to date' }
+    exit 0
+}
 $backup = "$OpencodeJson.bak-harness-$(Get-Date -Format yyyyMMdd)"
 if (-not (Test-Path $backup)) { Copy-Item $OpencodeJson $backup }
 [IO.File]::WriteAllText($OpencodeJson, $after, $utf8)
