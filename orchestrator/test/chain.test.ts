@@ -1524,3 +1524,27 @@ describe("harness guard", () => {
     expect(pics).toContain("undone");
   });
 });
+
+// Operator 2026-12-23: NemoChonk runs text-only and was told to look at screenshots it could not open.
+describe("a local model that cannot see pictures", () => {
+  const vr: Step = { agent: "visual-review", model: "opus" } as Step;
+  const first = async (steps: Step[], sees: boolean) => {
+    put(root, "index.html", "<!doctype html><script src=app.js></script>");
+    put(root, "package.json", JSON.stringify({ name: "x", dependencies: { vite: "1" } }));
+    const b = new FakeBackend(root, () => "NOTES\nnone");
+    await runChain(chainFile(steps), { ...deps(b), localSees: () => sees });
+    return b.prompts("coder-local")[0].text!;
+  };
+  test("is not told to look at screenshots, and is told how to check instead", async () => {
+    expect(await first([coder], true)).toContain("To see your work while you build");
+    rmSync(join(root, ".harness", "chains"), { recursive: true, force: true });
+    const t = await first([coder], false);
+    expect(t).not.toContain("take screenshots with");
+    expect(t).toContain("You cannot see pictures");
+  });
+  test("still takes the pictures a Visual Review after it needs, without opening them", async () => {
+    const t = await first([coder, vr], false);
+    expect(t).toContain("A Visual Review follows this step");
+    expect(t).toContain("You cannot see pictures");
+  });
+});

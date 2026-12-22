@@ -16,6 +16,7 @@ import { GUIDES_DIR, declareKind, guidePart, projectKind } from "./guides";
 import { repoMap } from "./repomap";
 import { VIEWS_EXAMPLE, VIEWS_FILE } from "./shots";
 import { isWebProject } from "./acceptance";
+import { stackRaw } from "../../stack/paths";
 import { checkHarness, harnessDiffers, realGit, snapHarness, type GitRun, type HarnessSnap } from "./harnessguard";
 
 export interface ChainFile { task: string; dir: string; request: string; images: string[]; input?: string; steps: Step[] }
@@ -59,6 +60,8 @@ export interface ChainDeps {
   backend: Backend; spawn: (argv: string[], cwd: string) => Promise<number>; now: () => number; sleep?: (ms: number) => Promise<void>;
   /** The local model's effort entries, "provider/model" per level; null when there are none. Default: local-effort.json. */
   effortModels?: () => Partial<Record<Effort, string>> | null;
+  /** Whether the loaded local model can read pictures. Default: `vision` of stack.json's default model. */
+  localSees?: () => boolean;
   /** The product-type guides (opencode/guides); a test's own folder. */
   guidesDir?: string;
   /** The harness checkout to guard against agent edits (plan 2026-12-21-plodder-public-plan); off when not given. */
@@ -73,6 +76,8 @@ const AGENTS_FILE = join(HERE, "..", "..", "opencode", "agents.json");
 // HARNESS_EFFORT_FILE: the dry run's own map.
 const EFFORT_FILE = process.env.HARNESS_EFFORT_FILE ?? join(HERE, "..", "..", "opencode", "local-effort.json");
 const effortFile = (): Partial<Record<Effort, string>> | null => { try { return JSON.parse(readFileSync(EFFORT_FILE, "utf8").replace(/^\uFEFF/, "")); } catch { return null; } };
+const stackSees = () => { const s = stackRaw(); return (s.models ?? []).find((m: any) => m.id === s.defaultModel)?.vision !== false; };
+const BLIND = "You cannot see pictures, so do not open screenshots: check what the product shows through its state, its page text and measured positions.";
 const PACK_SCRIPT = join(HERE, "..", "..", "dashboard", "judge_pack.ps1");
 // HARNESS_CHAIN_CLI: a stand-in `cli.ts` for the dry run (plan Task 8a); the real one otherwise.
 const CLI = process.env.HARNESS_CHAIN_CLI ?? join(HERE, "cli.ts");
@@ -302,6 +307,8 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     const review = next?.agent === "visual-review";
     const hasViews = existsSync(join(dir, VIEWS_FILE));
     if (!review && !hasViews && !isWebProject(dir)) return "";
+    const blind = !(deps.localSees ?? stackSees)();
+    if (blind && !review) return BLIND;
     // The views live in the project and the harness takes them (plan 2026-12-16-shots-runner): Coders used to write a
     // new screenshot script every round.
     const out = join(cdir, `${i + 1}-shots`), check = join(cdir, `${i + 1}-check`);
@@ -310,7 +317,7 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     const oneOff = `For a look the views file lacks, write one-off views to a JSON file (a list of views in the same format: name, setup, wait) and add --extra <that file>: they run with the file's prepare, several per page load, and ${VIEWS_FILE} is left as it is.${review ? ` Take those with --out "${check}" so they do not replace the review's pictures.` : ""}`;
     if (review) return [
       "A Visual Review follows this step and compares screenshots with the reference images. Before you finish, take fresh screenshots of the same kind of views as the references, and list their paths in your report.",
-      `Take them with: ${cmd}`, fileLine, oneOff,
+      `Take them with: ${cmd}`, fileLine, oneOff, ...(blind ? [BLIND] : []),
     ].join("\n");
     return [`To see your work while you build, take screenshots with: ${cmd}`, fileLine, oneOff].join("\n");
   };
