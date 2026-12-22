@@ -506,8 +506,8 @@ function startEnv() {
       // Fonts come from the dashboard, not Google (plan 2026-12-19-dashboard-performance step 3).
       const ext = await qp.evaluate(() => performance.getEntriesByType('resource').map((e) => e.name).filter((n) => !n.startsWith(location.origin)));
       expect('no third-party requests (fonts served locally)', ext.join(' '), '');
-      const fontOk = await qp.evaluate(async () => { await document.fonts.ready; return [...document.fonts].some((f) => f.family.includes('JetBrains Mono') && f.status === 'loaded'); });
-      expect('local JetBrains Mono font loaded', String(fontOk), 'true');
+      const fontOk = await qp.evaluate(async () => { await document.fonts.ready; return [...document.fonts].some((f) => f.family.includes('Iosevka') && f.status === 'loaded'); });
+      expect('local Iosevka font loaded', String(fontOk), 'true');
       await qp.close();
     }
 
