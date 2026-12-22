@@ -37,7 +37,7 @@ foreach ($w in '--set vram-reserve-mib=1280', '--effort high', '--model GSQ-RCO-
 # 3b. NemoChonk: its own family, engine settings and effort; Strata's own download; none of the Qwen tunings.
 $a = ArgsOf 'nemochonk-compact'
 foreach ($w in '--family nemochonk', '--model Compact', '--context 256k', '--vision off', '--drafting off', '--effort low', '--port 8890',
-               '--set vram-reserve-mib=1024', '--set NCX_CPU_EXPERTS=6', '--set NCX_CPU_ADMIT=2', '--set NCX_KV_TYPE=q8', '--set STRATA_RAM_KEEP_GIB=6.3', '--set NCX_RAM_KEEP_GIB=6') {
+               '--set vram-reserve-mib=1536', '--set NCX_CPU_EXPERTS=6', '--set NCX_CPU_ADMIT=2', '--set NCX_KV_TYPE=q8', '--set STRATA_RAM_KEEP_GIB=6.3', '--set NCX_RAM_KEEP_GIB=6') {
     Check "nemochonk: $w" ([bool]($a -match [regex]::Escape($w))) $true
 }
 foreach ($w in '--model-path', 'HEADROOM', 'PLE_AUTO') { Check "nemochonk: no $w" ([bool]($a -match [regex]::Escape($w))) $false }
