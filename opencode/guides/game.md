@@ -12,6 +12,7 @@ The harness gives the Build part to the agents that build and the Check part to 
 - Frame rate: do not allocate every frame (objects, arrays, geometry, materials, textures, page elements); make them once and reuse them.
 - New code: modules with one job each and clear interfaces between them, tuning values and settings in one place, no hidden shared state, so the next feature touches few files. Do not restructure code that already works unless the operator explicitly asks for it.
 - Tests you write: one test file per module or feature, each setting up what it needs, so one file runs alone with the test runner's own filter. While fixing, rerun only that file; run the whole suite before you call it done.
+- Browser tests you write: launch the browser on the graphics card (`--ignore-gpu-blocklist --enable-gpu --use-angle=d3d11 --enable-unsafe-swiftshader`), not with `--use-angle=swiftshader`, which draws on the CPU and makes canvas and 3D tests several times slower.
 
 ## Check
 
