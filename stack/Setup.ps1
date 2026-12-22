@@ -2,7 +2,7 @@
 # can load them. Each Get-Setup*/Invoke-Setup*/Read-Setup* function below is a seam: the tests define their own after
 # dot-sourcing this file. Windows PowerShell 5.1, ASCII only. Keys are never printed.
 
-$script:OpencodeVersion = '2.5.1'
+$script:OpencodeVersion = '2.6.6'
 $script:OpencodeRepo    = 'anomalyco/opencode'
 $script:StrataPage      = 'https://github.com/Niko1221/Strata/releases/latest'
 $script:LocalBin        = Join-Path $env:USERPROFILE '.local\bin'
