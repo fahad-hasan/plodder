@@ -297,5 +297,19 @@ Check 'split: Tailscale down: the model and the dashboard still start' ($log -jo
 Check 'split: Tailscale down: said as an ERROR line' ([bool](($script:said -join "`n") -match 'ERROR: tailscale serve')) $true
 Check 'split: Tailscale down: StartApp ends as failed' (Test-AppUp) $false
 
+# Stop takes down OpenCode's own route only. Without --set-path, `off` removes every route on the port (someone's /plodder
+# to the dashboard too) and asks yes or no first when there is more than one.
+foreach ($f in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Stop-Opencode' }, $false)) { . ([scriptblock]::Create($f.Extent.Text)) }
+$script:routes = @('/', '/plodder'); $script:tsCalls = @()
+function Test-OpencodeRunning { return $false }
+function Test-TailscaleServing { return ($script:routes -contains '/') }
+function tailscale {
+    $script:tsCalls += ($args -join ' '); $global:LASTEXITCODE = 0
+    if ($args -contains 'off') { $path = @($args | Where-Object { $_ -like '--set-path=*' }) -replace '^--set-path=', ''; $script:routes = @($script:routes | Where-Object { $path -and $_ -ne $path[0] }) }
+}
+Stop-Opencode
+Check 'stop: only OpenCode''s Tailscale route goes' ($script:routes -join ',') '/plodder'
+Check 'stop: one Tailscale call' $script:tsCalls.Count 1
+
 Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
 if ($fails) { "$fails FAILED"; exit 1 } else { 'ALL OK'; exit 0 }

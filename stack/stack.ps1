@@ -253,7 +253,8 @@ function Stop-Opencode {
         Write-Host "OpenCode service: stopped" -ForegroundColor Green
     } else { Write-Host "OpenCode service: already stopped" -ForegroundColor Green }
     if ((Test-UseTailscale) -and (Test-TailscaleServing)) {
-        & tailscale serve --https=443 off 2>&1 | Out-Null
+        # --set-path=/: only OpenCode's route. Without it `off` removes every route on 443 (and asks first when there are more).
+        & tailscale serve --https=443 --set-path=/ off 2>&1 | Out-Null
         if (Test-TailscaleServing) { Write-Host "Tailscale serve: still serving port $port" -ForegroundColor Red } else { Write-Host "Tailscale serve: stopped" -ForegroundColor Green }
     }
 }
