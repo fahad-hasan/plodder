@@ -727,13 +727,6 @@
   #at-err { margin-top: 10px; }
   /* the phone's Now page */
   .nowpage { max-width: 560px; margin: 0 auto; padding-top: 14px; }
-  /* the same on a desktop: one row above the projects */
-  #nowrow { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 0 20px; padding: 18px 0 20px; border-bottom: 1px solid var(--line); }
-  #nowrow > div { min-width: 0; }
-  #nowrow .isec { display: flex; align-items: center; min-height: 20px; margin: 0 0 8px; }
-  #nowrow .nowcard, #nowrow .joblist { margin-bottom: 0; }
-  #nowrow .nowcard.rest { padding: 9px 14px 10px; border-radius: 12px; } #nowrow .nowcard.rest .small { margin-top: 1px !important; }
-  @media (max-width: 960px) { #nowrow { grid-auto-flow: row; gap: 16px 0; } #nowrow:has(+ .detail-open) { display: none; } }
   .nowcard { border: 1px solid var(--brand); background: linear-gradient(180deg, #1f1a4a, var(--card)); border-radius: 14px; padding: 16px; cursor: pointer; }
   .nowcard.rest { border-color: var(--line); background: var(--card); cursor: default; }
   .nowcard.need { border-color: var(--warn); background: var(--warn-bg); cursor: pointer; }
@@ -951,7 +944,7 @@ const ocLink = (id) => `${OC}/server/${b64u(OC)}/session/${encodeURIComponent(id
 const openBtn = (id, label = "Open in OpenCode") => id ? `<a class="btn" href="${esc(ocLink(id))}" target="_blank" rel="noopener" title="Open session ${esc(id)} in OpenCode">${label} &#8599;</a>` : "";
 
 // Pages: now (the home page: live work, up next, projects), projects, queue, stats.
-// Now is a page of its own on a phone only; wider, it is the top row of Projects (operator 2026-12-23).
+// Now is a page on a phone only; wider, the header says it and Projects comes first (operator 2026-12-23).
 const wide = () => innerWidth > 700;
 const viewOf = () => { const h = location.hash.slice(1), home = wide() ? "projects" : "now"; if (["stats", "queue"].includes(h)) return h; return !h || h === "now" ? home : "projects"; };
 const promptCache = {};
@@ -3197,7 +3190,7 @@ function queueHtml() {
 // The Queue tab shows what matters now, not the job chosen last time.
 document.addEventListener("click", (e) => { if (qSplit() && e.target.closest?.('nav.tabs a[data-view="queue"]')) { highlightTask = qShown = null; if (view === "queue") refresh(); } }, true);
 
-// ---------------- Now: a page on the phone, the top row of Projects on a desktop ----------------
+// ---------------- Now page (phone only) ----------------
 /** The last day's finished jobs, newest first, at most three; one that failed in the last 12 hours comes first. */
 function latestJobs() {
   const now = Date.now(), bad = (t) => t.state === "failed" && now - t.finished < 12 * 3600e3;
@@ -3280,22 +3273,13 @@ function nowCard(add = "") {
 }
 const upNext = () => qTasks().filter((t) => t.state === "queued");
 const nowIdle = () => !nowJob().t && !nowd?.working?.length;
-const upRow = (t, c, lines = "clamp2") => `<div class="${c}" data-qtask="${esc(t.id)}" role="button" tabindex="0"><div class="grow"><b class="${lines}">${esc(taskText(t))}</b><div class="small muted">${esc(dname(t.dir))} · ${qSub(t)}</div></div></div>`;
+const upRow = (t) => `<div class="card qnow" data-qtask="${esc(t.id)}" role="button" tabindex="0"><div class="grow"><b class="clamp2">${esc(taskText(t))}</b><div class="small muted">${esc(dname(t.dir))} · ${qSub(t)}</div></div></div>`;
 const latestHtml = (last) => last.length ? `<div class="isec"><span class="grow">Latest</span><a class="linkbtn" href="#queue">All finished ›</a></div><div class="card joblist">${last.map((t) => jobRow(t, `data-qtask="${esc(t.id)}"`)).join("")}</div>` : "";
-/** The desktop's row above Projects: needs you, now, up next, latest; at most three, and none that has nothing to say. */
-function nowRow() {
-  if (!wide()) return "";
-  const need = needCards(), up = upNext(), last = latestJobs().slice(0, nowIdle() && !up.length ? 1 : 2);
-  const head = (t, link = "") => `<div class="isec"><span class="grow">${t}</span>${link}</div>`;
-  const next = up.length ? `${head(`Up next · ${up.length}`, up.length > 2 ? `<a class="linkbtn" href="#queue">All ${up.length} ›</a>` : "")}<div class="card joblist">${up.slice(0, 2).map((t) => upRow(t, "jobrow", "clamp1")).join("")}</div>` : "";
-  const parts = [need && head("Needs you") + need, head("Now") + nowCard(), next, latestHtml(last)].filter(Boolean).slice(0, 3);
-  return `<div id="nowrow">${parts.map((x) => `<div>${x}</div>`).join("")}</div>`;
-}
 /** The phone's Now page. */
 function nowHtml() {
   const up = upNext(), addBtn = nowd?.queue?.canEdit ? `<button class="linkbtn" data-addtask="">${ic(ICON.plus, 14)} Add task</button>` : "";
   let h = needCards() + nowCard(addBtn);
-  if (up.length || !nowIdle()) h += `<div class="isec"><span class="grow">Up next · ${up.length}</span>${addBtn}</div>${up.map((t) => upRow(t, "card qnow")).join("") || `<p class="empty">Nothing queued.</p>`}`;
+  if (up.length || !nowIdle()) h += `<div class="isec"><span class="grow">Up next · ${up.length}</span>${addBtn}</div>${up.map(upRow).join("") || `<p class="empty">Nothing queued.</p>`}`;
   h += latestHtml(latestJobs());
   h += `<div class="isec">Projects</div>`;
   const cut = Date.now() - sessHours * 3600e3;
@@ -3721,17 +3705,16 @@ async function refresh() {
     if (view === "now") { await refreshChains([...qTasks().filter((t) => t.state === "running"), ...latestJobs()]); paint(nowHtml()); showMood(); ok(); return; }
     // The jobs behind the sessions on screen: their steps name a Planner's session (each is read once, then on a change).
     const here = selected?.startsWith("dir:") ? repoOf(selected.slice(4)).key : null;
-    const latest = wide() ? latestJobs() : [];   // the row on top
-    await refreshChains(qTasks().filter((t) => t.state === "running" || latest.includes(t) || (here ? repoOf(t.dir).key === here : selected?.startsWith("sess:") && (t.sessions ?? []).includes(selected.slice(5)))));
+    await refreshChains(qTasks().filter((t) => t.state === "running" || (here ? repoOf(t.dir).key === here : selected?.startsWith("sess:") && (t.sessions ?? []).includes(selected.slice(5)))));
     if (!selected && sess?.groups?.length) selected = "dir:" + sess.groups[0].dir;
-    if (!selected) { paint(`${nowRow()}<div class="layout"><aside class="side">${projectsHtml()}</aside><div></div></div>`); ok(); return; }
+    if (!selected) { paint(`<div class="layout"><aside class="side">${projectsHtml()}</aside><div></div></div>`); ok(); return; }
     if (selected.startsWith("sess:")) {
       const sid = selected.slice(5);
       // Prompts do not change while you watch: fetched once per session, not on every poll.
       const [r, pr] = await Promise.all([api(`/api/session?id=${encodeURIComponent(sid)}`), promptCache[sid] ? null : api(`/api/session/prompts?id=${encodeURIComponent(sid)}`)]);
       if (pr?.ok) promptCache[sid] = await pr.json();
       showMood();
-      paint(`${nowRow()}<div class="layout ${mobileDetail ? "detail-open" : ""}"><aside class="side" aria-label="Projects">${projectsHtml()}</aside><div class="detail">${backBtn()}${r.ok ? sessionDetailHtml({ ...(await r.json()), prompts: promptCache[sid] }) : '<p class="empty">Session not found (it may be older than the 500 OpenCode lists).</p>'}</div></div>`);
+      paint(`<div class="layout ${mobileDetail ? "detail-open" : ""}"><aside class="side" aria-label="Projects">${projectsHtml()}</aside><div class="detail">${backBtn()}${r.ok ? sessionDetailHtml({ ...(await r.json()), prompts: promptCache[sid] }) : '<p class="empty">Session not found (it may be older than the 500 OpenCode lists).</p>'}</div></div>`);
       ok();
       return;
     }
@@ -3742,14 +3725,13 @@ async function refresh() {
         && $(".layout")?.classList.contains("detail-open") === mobileDetail) {
         const side = $(".side"), sy = side?.scrollTop ?? 0;
         if (side) { side.innerHTML = projectsHtml(); side.scrollTop = sy; }
-        if ($("#nowrow")) $("#nowrow").outerHTML = nowRow();
         if (filesHashPath !== null) filesDraw();
         showMood(); ok(); return;
       }
       await loadDetailSess(selected.slice(4), true);
       await loadFolderDetails({ sessions: (detailSess?.groups ?? []).flatMap((g) => g.sessions).sort((a, b) => (Number(b.busy) - Number(a.busy)) || b.updated - a.updated) });
       showMood();
-      paint(`${nowRow()}<div class="layout ${mobileDetail ? "detail-open" : ""}"><aside class="side" aria-label="Projects">${projectsHtml()}</aside><div class="detail">${backBtn()}${projectHtml(selected.slice(4))}</div></div>`);
+      paint(`<div class="layout ${mobileDetail ? "detail-open" : ""}"><aside class="side" aria-label="Projects">${projectsHtml()}</aside><div class="detail">${backBtn()}${projectHtml(selected.slice(4))}</div></div>`);
       filesDraw();
       if ($("#servers")) serversLoad($("#servers").dataset.dir);
       ok();
@@ -3759,7 +3741,7 @@ async function refresh() {
     const [r, sr] = await Promise.all([api(`/api/run?project=${encodeURIComponent(project)}&id=${encodeURIComponent(id)}`), api("/api/stats?range=900"), loadDetailSess(runs.find((x) => x.project === project)?.dir)]);
     if (sr.ok) stats = await sr.json();
     showMood();
-    paint(`${nowRow()}<div class="layout ${mobileDetail ? "detail-open" : ""}"><aside class="side" aria-label="Projects">${projectsHtml()}</aside><div class="detail">${backBtn()}${r.ok ? render(legacyKinds(await r.json())) : '<p class="empty">Run not found.</p>'}</div></div>`);
+    paint(`<div class="layout ${mobileDetail ? "detail-open" : ""}"><aside class="side" aria-label="Projects">${projectsHtml()}</aside><div class="detail">${backBtn()}${r.ok ? render(legacyKinds(await r.json())) : '<p class="empty">Run not found.</p>'}</div></div>`);
     ok();
   } catch (e) {
     if (e.conn) {                                  // two misses in a row, so one dropped request does not flash the banner

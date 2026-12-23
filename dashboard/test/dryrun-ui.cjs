@@ -697,11 +697,10 @@ function startEnv() {
       await p.locator('#main .dhead [data-pin]').click();
       await waitUntil('unpin: the button is off', async () => (await p.locator('#main .dhead [data-pin]').getAttribute('aria-pressed')) === 'false');
     } else expect('project page: a Pin button beside Rename', '0', '1');
-    // On a desktop Now is the top row of Projects, not a page of its own (operator 2026-12-23): a plain address and an
+    // A desktop has no Now page (operator 2026-12-23): a plain address and an
     // old #now link both land there, and Back does not get stuck on #now.
-    { const back = p.url(); await p.goto('about:blank'); await p.goto(`${DASH}/`); await p.waitForSelector('#nowrow', { timeout: 20_000 }).catch(() => {});
-      expect('desktop: the plain address opens on Projects with the Now row', `${await p.locator('#nowrow + .layout').count()} ${await p.locator('.nowpage').count()}`, '1 0');
-      expect('desktop: the row says what the stack does', String(await p.locator('#nowrow .nowcard').count() > 0), 'true');
+    { const back = p.url(); await p.goto('about:blank'); await p.goto(`${DASH}/`); await p.waitForSelector('.layout', { timeout: 20_000 }).catch(() => {});
+      expect('desktop: the plain address opens on Projects', `${await p.locator('#main > .layout:first-child .card.repo').count() > 0} ${await p.locator('.nowpage, .nowcard').count()}`, 'true 0');
       await p.goto(`${DASH}/#queue`); await p.waitForTimeout(1500); await p.evaluate(() => { location.hash = '#now'; }); await p.waitForTimeout(1500);
       expect('desktop: #now becomes #projects', new URL(p.url()).hash, '#projects');
       await p.goBack(); await p.waitForTimeout(1500);
@@ -728,7 +727,7 @@ function startEnv() {
     const tq = Date.now();
     await p.locator('a[data-view="queue"]:visible').first().click();
     await p.waitForTimeout(100);
-    await p.waitForFunction(() => !!document.querySelector('#main .qhist') && !document.querySelector('#nowrow'), null, { timeout: 8000, polling: 20 }).catch(() => {});
+    await p.waitForFunction(() => !!document.querySelector('#main .qhist') && !!document.querySelector('.qsplit'), null, { timeout: 8000, polling: 20 }).catch(() => {});
     const lag = Date.now() - tq;
     await p.unroute('**/api/sessions?*');
     expect('tab click during a refresh paints within 4 s', lag < 4000, true);
