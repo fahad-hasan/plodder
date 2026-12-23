@@ -640,6 +640,40 @@ function startEnv() {
     expect('stopped chain rows', await rows(r9.task.id), 'Planner:done Approval:stopped');
     expect('stopped chain: no current step mark', String(await p.locator(`${c9} .cstep.now`).count()), '0');
 
+    // Continue and Restart on a stopped job, then Stop queue on a running one (plan 2026-12-23-queue-stop-restart).
+    expect('stopped job: its buttons', (await p.locator(`${c9} [data-retry], ${c9} [data-restart]`).allTextContents()).map((x) => x.trim()).join(' | '), 'Continue from step 2 | Restart');
+    await p.locator(`${c9} [data-retry]`).click();
+    await waitUntil('stopped job continues to its approval', async () => (await queueJson()).tasks.find((t) => t.id === r9.task.id)?.state === 'plan_ready', 90_000);
+    await fetch(`${DASH}/api/queue/cancel`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-harness': '1' }, body: JSON.stringify({ id: r9.task.id }) });
+    await waitUntil('Restart is back', async () => (await openJob(r9.task.id), await p.locator(`${c9} [data-restart]`).count()) === 1);
+    await p.locator(`${c9} [data-restart]`).click(); await p.waitForTimeout(300);
+    await p.locator('#ask button', { hasText: 'Restart' }).click();
+    const copy = async () => (await queueJson()).tasks.find((t) => t.dir.endsWith('ui9') && t.id !== r9.task.id);
+    await waitUntil('the copy reaches its approval', async () => (await copy())?.state === 'plan_ready', 90_000);
+    expect('Restart keeps the old job as stopped', (await queueJson()).tasks.find((t) => t.id === r9.task.id).state, 'cancelled');
+    await fetch(`${DASH}/api/queue/cancel`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-harness': '1' }, body: JSON.stringify({ id: (await copy()).id }) });
+    // A Coder whose turns take 12 s, so the job is still at work when the queue is stopped.
+    const r11 = await (await fetch(`${DASH}/api/queue/add`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-harness': '1' },
+      body: JSON.stringify({ kind: 'chain', dir: path.join(env.code, 'ui9'), text: 'Paint it. dry:coder-local=slow', steps: [{ agent: 'coder', model: 'local' }] }) })).json();
+    const slow = async () => (await queueJson()).tasks.find((t) => t.id === r11.task.id);
+    const stepOf = async () => (await (await fetch(`${DASH}/api/queue/chain?id=${r11.task.id}`)).json()).state?.steps?.[0] ?? {};
+    await p.goto(`${DASH}/#queue`);
+    await waitUntil('the slow Coder is at work', async () => (await stepOf()).sent === true, 90_000);
+    const r12 = await fetch(`${DASH}/api/queue/stop`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-harness': '1' }, body: '{}' });
+    const cut = await stepOf();
+    expect('Stop queue: paused, the job back in line, its turn to be sent again', `${r12.status} ${(await queueJson()).paused} ${(await slow()).state} ${cut.sent}`, '200 true queued false');
+    await p.reload(); await p.waitForTimeout(1500);
+    expect('no Stop button when nothing runs', String(await p.locator('[data-stopq]').count()), '0');
+    await p.locator('[data-pause="0"]').first().click();
+    // The button itself: asks first; Keep going leaves the job alone.
+    await waitUntil('Resume starts it again', async () => (await slow()).state === 'running', 90_000);
+    await p.reload(); await waitUntil('a Stop button while it runs', async () => (await p.locator('[data-stopq]').count()) === 1, 8_000);
+    await p.locator('[data-stopq]').click(); await p.waitForTimeout(200);
+    expect('Stop queue asks first', String(await p.locator('#ask button', { hasText: 'Stop the queue' }).count()), '1');
+    await p.locator('#ask button', { hasText: 'Keep going' }).click();
+    await waitUntil('the stopped job finishes in the same session', async () => (await slow()).state === 'done', 90_000);
+    expect('one session for the whole step', String((await stepOf()).sessions.length), '1');
+
     // The project details page has its own Add task button, which opens the form on that project
     // (plan 2026-12-17-project-add-task; on the phone the details page is the only view of a project).
     await p.keyboard.press('Escape'); await p.waitForTimeout(300);

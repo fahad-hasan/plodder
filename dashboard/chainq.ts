@@ -78,3 +78,15 @@ export function editChainState(file: string, edit: (s: ChainState) => void): Cha
   renameRetry(tmp, file);   // tried again when Windows holds the file for a moment
   return s;
 }
+
+/** What an agent is told when its turn was cut off by a stop and the job carries on (plan 2026-12-23-queue-stop-restart). */
+const WAS_STOPPED = "This job was stopped in the middle of your last turn and has now started again. Check what is already done, then carry on.";
+/** Makes a stopped chain runnable again: the stop marks go, and a turn that was cut off is sent again in the same
+ *  session. Without that the runner would wait for it and read the interrupted turn as the step's answer. */
+export function resumable(s: ChainState) {
+  delete s.stopped; delete s.result;
+  for (const st of s.steps) {
+    delete st.stopped;
+    for (const turn of [st, st.shotTaker]) if (turn?.sent && !turn.ended) Object.assign(turn, { sent: false, next: WAS_STOPPED });
+  }
+}

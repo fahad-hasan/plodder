@@ -12,11 +12,11 @@
 // tasks stay in queue.json as history, and one left unfinished is failed when the queue starts, never run.
 // PLODDER_QUEUE_LAUNCH=spawn (dry runs off the PC): jobs run as `bun run` children instead of the scheduled task.
 
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { ChainFile, ChainState } from "../orchestrator/src/chain";
 import { collapseRounds, EFFORTS, expandRounds, takesEffort, withAutoCoders, type Step } from "../orchestrator/src/chainlogic";
-import { chainTaskState, editChainState, nextTask, planLabel, queueOrder, readOutputs } from "./chainq";
+import { chainTaskState, editChainState, nextTask, planLabel, queueOrder, readOutputs, resumable } from "./chainq";
 
 export type Kind = "chain";
 /** The removed kinds: only finished tasks of these are left, shown as history. */
@@ -368,6 +368,17 @@ export function createQueue(d: QueueDeps) {
       save(); return t;
   }
 
+  function killJob(pid: number) {
+    if (d.kill) d.kill(pid);
+    else if (spawnLaunch()) { try { process.kill(pid); } catch { /* gone */ } }
+    else Bun.spawnSync(["taskkill", "/PID", String(pid), "/T", "/F"]);
+  }
+  /** The harness's own sessions in that folder keep generating after the job is killed unless interrupted. */
+  async function interruptSessions(dir: string) {
+    for (const s of (await d.sessions()).filter((s) => d.isBusy(s) && (s.location?.directory ?? s.directory ?? "").toLowerCase() === dir.toLowerCase()))
+      await oc("POST", `/api/session/${s.id}/interrupt`, {}).catch(() => {});
+  }
+
   return {
     view() {
       const order = queueOrder(db.tasks).map((t) => t.id);   // held tasks (an earlier task in the project waits) last
@@ -418,16 +429,7 @@ export function createQueue(d: QueueDeps) {
       const t = find(id);
       if (!t) return "no such task";
       if (["done", "failed", "cancelled"].includes(t.state)) return "already finished";
-      if (t.state === "running") {
-        if (t.pid) {
-          if (d.kill) d.kill(t.pid);
-          else if (spawnLaunch()) { try { process.kill(t.pid); } catch { /* gone */ } }
-          else Bun.spawnSync(["taskkill", "/PID", String(t.pid), "/T", "/F"]);
-          // the harness's own sessions in that folder keep generating unless interrupted
-          for (const s of (await d.sessions()).filter((s) => d.isBusy(s) && (s.location?.directory ?? s.directory ?? "").toLowerCase() === t.dir.toLowerCase()))
-            await oc("POST", `/api/session/${s.id}/interrupt`, {}).catch(() => {});
-        }
-      }
+      if (t.state === "running" && t.pid) { killJob(t.pid); await interruptSessions(t.dir); }
       // A chain is stopped in its state too, after the kill: a write while the runner lives could replace one of its
       // saves (losing its sessions) or be dropped by its next one.
       try { editChainState(join(chainDir(t), "state.json"), (s) => { s.stopped = true; s.result = "stopped"; }); } catch { /* unreadable: the task is cancelled anyway */ }
@@ -455,10 +457,42 @@ export function createQueue(d: QueueDeps) {
       touch(t, { state: "queued" });
       return null;
     },
-    /** A failed chain runs again: chain.ts resumes at the failed step from its state.json (finished steps never rerun). */
+    /** Stops the queue at once (plan 2026-12-23-queue-stop-restart): pauses it and puts the running job back in line. */
+    async stop(): Promise<string | null> {
+      db.paused = true; save();
+      const t = running();
+      // A job that has just ended keeps its result: the next tick reads it.
+      if (!t || (t.job && existsSync(join(jobsDir, `${t.job}.result.json`)))) return null;
+      if (t.pid) killJob(t.pid);
+      let err: string | null = null;
+      try { editChainState(join(chainDir(t), "state.json"), resumable); } catch (e: any) { err = `the job is back in line, but its saved state could not be read: ${String(e?.message ?? e).slice(0, 120)}`; }
+      touch(t, { state: "queued", pid: undefined, job: undefined, error: undefined, finished: undefined });
+      await interruptSessions(t.dir);
+      return err;
+    },
+    /** A new copy of a stopped or failed chain, from its first step. The old one stays as history. */
+    restart(id: string): Task | string {
+      const t = find(id);
+      if (!t || t.kind !== "chain" || !["failed", "cancelled"].includes(t.state)) return "only a stopped or failed chain can be restarted";
+      if (!existsSync(t.dir)) return "the project folder is gone";
+      let cf: ChainFile;
+      try { cf = JSON.parse(readFileSync(join(chainDir(t), "chain.json"), "utf8")); } catch { return "the job's saved steps cannot be read"; }
+      const now = Date.now(), nid = now.toString(36) + Math.random().toString(36).slice(2, 6);
+      const folder = join(jobsDir, `${nid}.images`), kept = (t.images ?? []).filter((f) => existsSync(f));
+      if (kept.length) mkdirSync(folder, { recursive: true });
+      const images = kept.map((f) => { const to = join(folder, basename(f)); copyFileSync(f, to); return to; });
+      const n: Task = { id: nid, dir: t.dir, title: t.title, text: t.text, kind: "chain", priority: t.priority, state: "queued", created: now, updated: now, by: t.by, chain: cf.steps,
+        ...(t.model ? { model: t.model } : {}), ...(t.continuesFrom ? { continuesFrom: t.continuesFrom } : {}), ...(images.length ? { images } : {}) };
+      mkdirSync(chainDir(n), { recursive: true });
+      writeFileSync(join(chainDir(n), "chain.json"), JSON.stringify({ ...cf, task: nid, images }, null, 1));
+      db.tasks.push(n); save(); return n;
+    },
+    /** A failed chain runs again: chain.ts resumes at the failed step from its state.json (finished steps never rerun).
+     *  A stopped one carries on the same way, once its stop marks are gone. */
     retry(id: string): string | null {
       const t = find(id);
-      if (!t || t.kind !== "chain" || t.state !== "failed") return "only a failed chain can be retried";
+      if (!t || t.kind !== "chain" || !["failed", "cancelled"].includes(t.state)) return "only a failed or stopped chain can carry on";
+      if (t.state === "cancelled") try { editChainState(join(chainDir(t), "state.json"), resumable); } catch { return "the job's saved state cannot be read; restart it instead"; }
       touch(t, { state: "queued", error: undefined, finished: undefined, pid: undefined });
       return null;
     },

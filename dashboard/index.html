@@ -2449,6 +2449,7 @@ const ICON = {
   plus: '<path d="M5 12h14M12 5v14"/>',
   bell: '<path d="M10.27 21a2 2 0 0 0 3.46 0"/><path d="M3.26 15.33A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.67C19.41 13.96 18 12.5 18 8A6 6 0 0 0 6 8c0 4.5-1.41 5.96-2.74 7.33"/>',
   terminal: '<path d="M12 19h8"/><path d="m4 17 6-6-6-6"/>',
+  stop: '<rect x="6" y="6" width="12" height="12" rx="1.5"/>',
   pause: '<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>',
   play: '<path d="M6 3l14 9-14 9z"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
@@ -2893,10 +2894,13 @@ const jobResult = (t) => t.result && t.kind !== "chain" ? `<details data-key="re
 function jobActions(t) {
   const edit = nowd?.queue?.canEdit, chain = t.kind === "chain";
   const links = (t.session ? openBtn(t.session) : "") + (t.runId ? `<button class="btn" data-sel-run="${esc(dirName(t.dir))}|${esc(t.runId)}">Open the run</button>` : "");
-  const retry = edit && chain && t.state === "failed" ? `<button class="btnp" data-retry="${esc(t.id)}" title="Finished steps are not run again">Retry from step ${esc(t.step ?? 1)}</button>` : "";
+  const over = edit && chain && (t.state === "failed" || t.state === "cancelled");
+  // A stopped job that never started has no step to continue from: Restart is the same thing.
+  const retry = over && (t.state === "failed" || t.step) ? `<button class="btnp" data-retry="${esc(t.id)}" title="Finished steps are not run again">${t.state === "failed" ? "Retry" : "Continue"} from step ${esc(t.step ?? 1)}</button>` : "";
+  const again = over ? `<button class="btn" data-restart="${esc(t.id)}" title="Run it again from the first step">Restart</button>` : "";
   const stop = edit && qActive(t) && t.state !== "plan_ready" ? `<button class="btn ghost" data-stop="${esc(t.id)}">Stop</button>` : "";
   const editB = edit && chain && t.editable ? `<button class="btn" data-qedit="${esc(t.id)}" title="${t.state === "failed" ? "Change this job and run it again; no step had finished" : "Change this job before it starts; it keeps its place"}">Edit</button>` : "";
-  return { links, own: retry + editB + stop };
+  return { links, own: retry + again + editB + stop };
 }
 function qCard(t, fold = "") {
   // Only chains run; a task of an old kind (fix, change, feature, judge-fix) is shown as the history it is.
@@ -3172,13 +3176,14 @@ function queueHtml() {
   const finished = done.length ? `<section class="qhist"><div class="isec">Finished · ${done.length}</div>${doneFilters(done)}<div id="qdone">${doneList(done)}</div><p class="small muted qold">Jobs older than 30 days are not listed here. Their sessions are under each project.</p></section>` : "";
   const none = tasks.length ? "" : `<div class="emptybig">Nothing queued. Add a bug fix, a small change or a feature to any project; it starts when the stack has been idle for a minute.</div>`;
   const guest = edit ? "" : `<div class="note">Only the PC's owner can add or change tasks. You can watch.</div>`;
+  const stopQ = run.length ? `<button class="btn2" data-stopq="" aria-label="Stop the queue" title="Pause the queue and stop the running job; it goes back in line">${ic(ICON.stop)}<span class="nophone">Stop</span></button>` : "";
   if (qSplit()) {
     const cur = qCurrent(), part = (title, list) => list.length ? `<section><div class="isec">${title} · ${list.length}</div>${list.map(qSideRow).join("")}</section>` : "", word = q.paused ? "Resume" : "Pause";
-    return `<div class="layout qpage qsplit"><aside class="side" aria-label="Jobs"><div class="phead qhead"><h3>Queue</h3>${edit ? `<div class="pacts"><button class="btn2" data-pause="${q.paused ? 0 : 1}" title="${word} the queue">${ic(q.paused ? ICON.play : ICON.pause)}${word}</button><button class="iconbtn" data-addtask="" title="Add task" aria-label="Add task">${ic(ICON.plus)}</button></div>` : ""}</div>
+    return `<div class="layout qpage qsplit"><aside class="side" aria-label="Jobs"><div class="phead qhead"><h3>Queue</h3>${edit ? `<div class="pacts"><button class="btn2" data-pause="${q.paused ? 0 : 1}" title="${word} the queue">${ic(q.paused ? ICON.play : ICON.pause)}${word}</button>${stopQ}<button class="iconbtn" data-addtask="" title="Add task" aria-label="Add task">${ic(ICON.plus)}</button></div>` : ""}</div>
       <div class="small muted">${esc(queueSentence(q))}</div>${guest}${part("Needs you", needs)}${part("Running", run)}${part("Up next", next)}${finished}</aside><div class="detail">${cur ? jobPage(cur) : none}</div></div>`;
   }
   let h = `<div class="shead qhead"><h1 class="title grow">Queue</h1>
-    ${edit ? `<button class="btn2" data-pause="${q.paused ? 0 : 1}" aria-label="${q.paused ? "Resume" : "Pause"} the queue" title="${q.paused ? "Resume" : "Pause"} the queue">${ic(q.paused ? ICON.play : ICON.pause)}<span class="nophone">${q.paused ? "Resume" : "Pause"}</span></button><button class="btnp" data-addtask="">${ic(ICON.plus)} Add task</button>` : ""}</div>
+    ${edit ? `<button class="btn2" data-pause="${q.paused ? 0 : 1}" aria-label="${q.paused ? "Resume" : "Pause"} the queue" title="${q.paused ? "Resume" : "Pause"} the queue">${ic(q.paused ? ICON.play : ICON.pause)}<span class="nophone">${q.paused ? "Resume" : "Pause"}</span></button>${stopQ}<button class="btnp" data-addtask="">${ic(ICON.plus)} Add task</button>` : ""}</div>
     <div class="muted qsent">${esc(queueSentence(q))}</div>`;
   h += guest;
   const sec = (title, list) => list.length ? `<section><div class="isec">${title} · ${list.length}</div><div class="qlist">${list.map((t) => qCard(t)).join("")}</div></section>` : "";
@@ -3803,6 +3808,7 @@ document.addEventListener("click", (e) => {
   if (sk) { e.preventDefault(); stackClick(sk); return; }
   const pz = e.target.closest("[data-pause]");
   if (pz) { queueAction("pause", { paused: pz.dataset.pause === "1" }); return; }
+  if (e.target.closest("[data-stopq]")) { askConfirm("Stop the queue? The running job stops now and goes back in line. Resume carries on from the same step.", "Stop the queue", { danger: true, cancel: "Keep going" }).then((y) => { if (y) queueAction("stop", {}); }); return; }
   const nb = e.target.closest("#nowbar");
   if (nb && innerWidth <= 700) { go("now"); return; }   // the phone's bar is a glance; the Now page has the rest
   if (nb) { if (nb.dataset.sel) { selected = nb.dataset.sel; mobileDetail = true; if (view !== "projects") go("projects"); else refresh(); } else go("queue"); return; }
@@ -3830,6 +3836,8 @@ $("#main").addEventListener("click", (e) => {
   if (ca) { const id = ca.dataset.capprove, note = (noteDraft[id] ?? "").trim(); queueAction("approve", note ? { id, note } : { id }).then((ok) => { if (ok) delete noteDraft[id]; }); return; }
   const rt = e.target.closest("[data-retry]");
   if (rt) { queueAction("retry", { id: rt.dataset.retry }); return; }
+  const ra = e.target.closest("[data-restart]");
+  if (ra) { const id = ra.dataset.restart; askConfirm("Run this job again from the first step? Files it already changed in the project stay as they are.", "Restart").then((y) => { if (y) queueAction("restart", { id }); }); return; }
   const qe = e.target.closest("[data-qedit]");
   if (qe) { openEditTask(qe.dataset.qedit); return; }
   const sr = e.target.closest("[data-sel-run]");

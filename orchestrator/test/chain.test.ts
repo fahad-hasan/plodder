@@ -1,4 +1,5 @@
 import { describe, expect, test, beforeEach, afterEach } from "bun:test";
+import { resumable } from "../../dashboard/chainq";
 import { appendFileSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, utimesSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
@@ -106,6 +107,19 @@ describe("runChain", () => {
     expect(b.prompts().length).toBe(0);
     expect(b.calls.filter((c) => c.op === "wait").map((c) => c.session)).toEqual(["s1"]);
     expect(st.steps[0].status).toBe("done");
+    expect(st.result).toBe("done");
+  });
+
+  test("a job stopped mid-turn carries on in the same session with a word about the stop (plan 2026-12-23-queue-stop-restart)", async () => {
+    const f = chainFile([coder]);
+    writeFileSync(join(dirname(f), "state.json"), JSON.stringify({ step: 1, stopped: true, result: "stopped", steps: [{ status: "running", sessions: ["s1"], sent: true, turns: 0, idle: 0, next: "Build a counter page." }] }));
+    setState(f, resumable);
+    const b = new FakeBackend(root, () => "Built the counter.");
+    b.sessions.set("s1", { agent: "coder-local", title: "t", replies: ["half a"] });
+    const st = await runChain(f, deps(b));
+    expect(b.prompts().map((c) => c.session)).toEqual(["s1"]);
+    expect(b.prompts()[0].text).toContain("was stopped");
+    expect(st.steps[0].sessions).toEqual(["s1"]);
     expect(st.result).toBe("done");
   });
 

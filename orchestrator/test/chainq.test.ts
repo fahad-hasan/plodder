@@ -245,8 +245,8 @@ describe("queue: chain tasks", () => {
     expect(q.retry("t0")).toBeNull();
     expect(taskOf(q, "t0")).toMatchObject({ state: "queued", error: undefined, finished: undefined });
     expect(readJ(stateF("t0"))).toEqual(s);
-    expect(q.retry("t0")).toBe("only a failed chain can be retried");
-    expect(q.retry("t1")).toBe("only a failed chain can be retried");
+    expect(q.retry("t0")).toBe("only a failed or stopped chain can carry on");
+    expect(q.retry("t1")).toBe("only a failed or stopped chain can carry on");
   });
 
   test("add seeds the project's outputs from its plans for every chain", () => {
@@ -370,6 +370,89 @@ describe("queue: chain tasks", () => {
     expect(seen).toEqual([{ pid: 4242, stopped: undefined }]);
     expect(readJ(stateF("t0"))).toMatchObject({ stopped: true, result: "stopped", steps: [{ sessions: ["s1"] }] });
     expect(taskOf(q, "t0").state).toBe("cancelled");
+  });
+
+  // Plan 2026-12-23-queue-stop-restart.
+  test("stop pauses, kills the running job and puts it back in line; its cut-off turn is sent again", async () => {
+    seed([{ state: "running", job: "t0-chain", stage: "chain" as any, pid: 4242, step: 2 }, {}]);
+    putState("t0", { step: 2, steps: [{ status: "done", sessions: ["s1"] }, { status: "running", sessions: ["s2"], sent: true, turns: 3, next: "old" }] } as ChainState);
+    const killed: number[] = [];
+    const q = queue((pid) => killed.push(pid));
+    expect(await q.stop()).toBeNull();
+    expect(killed).toEqual([4242]);
+    expect(q.view().paused).toBe(true);
+    const t = taskOf(q, "t0");
+    expect(t.state).toBe("queued"); expect(t.pid).toBeUndefined(); expect(t.finished).toBeUndefined();
+    const s = readJ(stateF("t0"));
+    expect(s.stopped).toBeUndefined(); expect(s.result).toBeUndefined();
+    expect(s.steps[0]).toEqual({ status: "done", sessions: ["s1"] });
+    expect(s.steps[1]).toMatchObject({ status: "running", sessions: ["s2"], sent: false, turns: 3 });
+    expect(s.steps[1].next).toContain("stopped");
+    await q.tick();
+    expect(taskOf(q, "t0").state).toBe("queued");
+  });
+
+  test("stop with nothing running only pauses", async () => {
+    seed([{}]);
+    const q = queue();
+    expect(await q.stop()).toBeNull();
+    expect(q.view().paused).toBe(true);
+    expect(taskOf(q, "t0").state).toBe("queued");
+  });
+
+  test("stop leaves a job that has just finished to its result", async () => {
+    seed([{ state: "running", job: "t0-chain", stage: "chain" as any, pid: 4242 }]);
+    put("harness/queue/jobs/t0-chain.result.json", JSON.stringify({ exit: 0 }));
+    putState("t0", { step: 1, result: "done", steps: [{ status: "done", sessions: ["s1"] }] });
+    const killed: number[] = [];
+    const q = queue((pid) => killed.push(pid));
+    expect(await q.stop()).toBeNull();
+    expect(killed).toEqual([]);
+    await q.tick();
+    expect(taskOf(q, "t0").state).toBe("done");
+  });
+
+  test("a turn not sent yet keeps its message, and a shot taker at work is sent again too", async () => {
+    seed([{ state: "running", job: "t0-chain", stage: "chain" as any, pid: 1 }]);
+    putState("t0", { step: 1, steps: [{ status: "running", sessions: ["s1"], sent: false, next: "the request", shotTaker: { sessions: ["s9"], sent: true } }] } as any);
+    const q = queue(() => {});
+    await q.stop();
+    const s = readJ(stateF("t0")).steps[0];
+    expect(s.next).toBe("the request");
+    expect(s.shotTaker.sent).toBe(false); expect(s.shotTaker.next).toContain("stopped");
+  });
+
+  test("retry carries a stopped chain on from its step", async () => {
+    seed([{ state: "running", job: "t0-chain", stage: "chain" as any, pid: 1 }]);
+    putState("t0", { step: 2, steps: [{ status: "done", sessions: ["s1"] }, { status: "running", sessions: ["s2"], sent: true }] } as ChainState);
+    const q = queue(() => {});
+    await q.cancel("t0");
+    expect(q.retry("t0")).toBeNull();
+    expect(taskOf(q, "t0")).toMatchObject({ state: "queued", finished: undefined });
+    const s = readJ(stateF("t0"));
+    expect(s.stopped).toBeUndefined(); expect(s.result).toBeUndefined();
+    expect(s.steps[1]).toMatchObject({ status: "running", sessions: ["s2"], sent: false });
+  });
+
+  test("restart queues a fresh copy of a stopped or failed job and keeps the old one", async () => {
+    const q = queue();
+    const png = "data:image/png;base64,iVBORw0KGgo=";
+    const a = q.add({ dir: proj, text: "Build it.", kind: "chain", priority: "high", steps: [{ agent: "coder", model: "local" }], images: [png], imageNames: ["look.png"] }, "me") as Task;
+    expect(typeof a).toBe("object");
+    expect(q.restart(a.id)).toBe("only a stopped or failed chain can be restarted");
+    await q.cancel(a.id);
+    const b = q.restart(a.id) as Task;
+    expect(typeof b).toBe("object");
+    expect(b.id).not.toBe(a.id);
+    expect(b).toMatchObject({ state: "queued", text: "Build it.", priority: "high", chain: a.chain, dir: proj });
+    expect(b.job).toBeUndefined();
+    expect(taskOf(q, a.id).state).toBe("cancelled");
+    const cf = readJ(join(proj, ".harness", "chains", b.id, "chain.json"));
+    expect(cf).toMatchObject({ task: b.id, request: "Build it.", steps: a.chain });
+    expect(cf.images).toEqual(b.images);
+    expect(b.images![0]).toContain(b.id); expect(existsSync(b.images![0])).toBe(true);
+    expect(existsSync(stateF(b.id))).toBe(false);
+    expect(q.restart("nope")).toBe("only a stopped or failed chain can be restarted");
   });
 
   test("approve and answer check what the step waits for", () => {

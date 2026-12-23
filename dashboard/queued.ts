@@ -82,6 +82,8 @@ export const handler = (queue: Queue) => async (req: Request): Promise<Response>
   else if (p === "/approve") err = queue.approve(String(body?.id ?? ""), body?.note);
   else if (p === "/retry") err = queue.retry(String(body?.id ?? ""));
   else if (p === "/pause") queue.pause(!!body?.paused);
+  else if (p === "/stop") err = await queue.stop();
+  else if (p === "/restart") { const t = queue.restart(String(body?.id ?? "")); if (typeof t === "string") err = t; else { queue.tick(); return json({ ok: true, task: t }); } }
   else if (p === "/stack") err = await queue.stack(body?.action, body?.model, body?.name);   // plan 2026-12-19-plodder-model-controls
   else return json({ error: "unknown action" }, 404);
   return err ? json({ error: err }, 400) : json({ ok: true });

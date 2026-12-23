@@ -992,7 +992,7 @@ async function handle(req: Request, bunServer: any): Promise<Response | undefine
     let body: any;
     try { body = await req.json(); } catch { return json({ error: "bad body" }, 400); }
     const action = url.pathname.slice("/api/queue/".length);
-    if (!["add", "edit", "cancel", "answer", "approve", "pause", "retry", "message", "stack"].includes(action)) return json({ error: "unknown action" }, 404);
+    if (!["add", "edit", "cancel", "answer", "approve", "pause", "stop", "retry", "restart", "message", "stack"].includes(action)) return json({ error: "unknown action" }, 404);
     // Model controls (plan 2026-12-19-plodder-model-controls): only a model stack.json lists can be started.
     if (action === "stack" && body?.action === "start") {
       const m = stackModels().models.find((x) => x.id === body?.model);
