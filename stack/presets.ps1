@@ -6,6 +6,9 @@
 #   STRATA_RESIDENT_HEADROOM_GIB=4    32 GB of RAM: with Strata's 8 GiB default the Q6's RAM copy of the experts
 #                                     shrinks to 12.5 GiB and tg_code falls from 85 to 40 (plan 2026-12-08-strata-research)
 #   STRATA_PLE_AUTO_RAM=0             keeps the n-gram table out of RAM (plan 2026-12-08-strata-research)
+#   STRATA_RESIDENT_PIN=0             Q6 only: its RAM copy in ordinary memory. Since 0.2.39 Strata caps a page-locked copy
+#                                     on a one-card Windows PC (its #10654): 9.7 GiB instead of 18, the rest read from the
+#                                     SSD, and writing fell from about 80 to 25-30 tok/s (2026-12-24)
 # NemoChonk (its own engine; plan 2026-12-22-nemochonk-nano-trial, 23 -> 34 tok/s writing on this PC):
 #   NCX_CPU_EXPERTS=6, NCX_CPU_ADMIT=2             the CPU's 6 cores work on the experts that are not on the card
 #   NCX_KV_TYPE=q8                                 a smaller context cache, so more experts fit on the card
@@ -37,7 +40,7 @@ param(
 $known = @{
     'tcap-iq3-xxs' = @{ model = 'GSQ-RCO-IQ3_XXS'; effort = 'high'; reserve = 1280
         path = 'D:\Models\Qwen4_ThinkingCap_IQ3_XXS\strata-names\Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf' }
-    'tcap-q6-k'    = @{ model = 'UD-Q6_K_XL'; effort = 'xhigh'; reserve = 1536
+    'tcap-q6-k'    = @{ model = 'UD-Q6_K_XL'; effort = 'xhigh'; reserve = 1536; extra = @('STRATA_RESIDENT_PIN=0')
         path = 'D:\Models\Qwen4_ThinkingCap_Q6_K\strata-names\Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf' }
     # Strata's own download, so no path; no picture reader.
     'nemochonk-compact' = @{ model = 'Compact'; effort = 'low'; family = 'nemochonk'; vision = 'off'; drafting = 'off'
@@ -48,6 +51,7 @@ if ($known.ContainsKey($Preset) -and -not $Model) {
     $m = $known[$Preset]
     $family, $vision, $drafting = if ($m.family) { $m.family, $m.vision, $m.drafting } else { 'qwen4-35b-a3b', 'on', 'dflash2' }
     $set = if ($m.set) { $m.set } else { "vram-reserve-mib=$($m.reserve)", 'STRATA_RESIDENT_HEADROOM_GIB=4', 'STRATA_PLE_AUTO_RAM=0' }
+    if ($m.extra) { $set += $m.extra }
     $a = @('launch', '--family', $family, '--model', $m.model)
     if ($m.path) { $a += @('--model-path', $m.path, '--custom-label', $Preset) }
     $a += @('--data-dir', 'D:\Models\_strata', '--context', '256k', '--vision', $vision, '--drafting', $drafting, '--effort', $m.effort,
