@@ -113,3 +113,16 @@ export function modelLoads(log: string): { t: number; name: string }[] {
 }
 /** The model loaded at a time; null when the log does not reach back that far. */
 export const loadedAt = (loads: { t: number; name: string }[], t: number) => loads.filter((x) => x.t <= t).at(-1)?.name ?? null;
+
+const GIB = 1024 ** 3, BASE_N = 12, NOW_N = 5, OFF_CARD_GIB = 0.4;
+const median = (a: number[]) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
+/** GiB of the model that Windows moved off the card since it was loaded at `loadedAt`, or null. A loaded model's shared
+ *  GPU memory is flat; when the card fills up, part of the model moves there and writing halves until a reload
+ *  (NemoChonk 2026-12-24: 12.59 to 13.34 GiB, 32 to 17 tok/s). Windows moves it back for a few seconds every few
+ *  minutes, so the last samples' median counts, not the last one. Null too when the load itself was not sampled. */
+export function offCard(samples: { t: number; shared?: number; modelUp: boolean }[], loadedAt: number): number | null {
+  const s = samples.filter((x) => x.t >= loadedAt && x.modelUp && x.shared != null);
+  if (s.length < BASE_N + NOW_N || s[0].t > loadedAt + 5 * 60_000) return null;
+  const up = (median(s.slice(-NOW_N).map((x) => x.shared!)) - median(s.slice(0, BASE_N).map((x) => x.shared!))) / GIB;
+  return up > OFF_CARD_GIB ? up : null;
+}

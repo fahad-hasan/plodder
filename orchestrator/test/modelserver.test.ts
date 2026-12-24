@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { strataPorts, strataSlot, strataTimings, strataMemParse, noStrataMem, modelLoads, loadedAt } from "../../dashboard/modelserver";
+import { strataPorts, strataSlot, strataTimings, strataMemParse, noStrataMem, modelLoads, loadedAt, offCard } from "../../dashboard/modelserver";
 
 // Shapes as Strata 0.2.28 serves them (/slots, /metrics), 2026-12-08.
 const raw = [{ id: 0, n_ctx: 98304, is_processing: true, n_prompt_tokens: 33054 }];
@@ -85,5 +85,28 @@ describe("which model a session ran on (stack.ps1's log; OpenCode calls each one
   test("before the log starts, or without a log, no model is named", () => {
     expect(loadedAt(modelLoads(log), at("2026-12-19T09:00:00"))).toBeNull();
     expect(loadedAt(modelLoads(""), at("2026-12-22T09:00:00"))).toBeNull();
+  });
+});
+
+// Windows moves part of the model off a full card and never brings it back: writing halves (2026-12-24, 18:28).
+describe("part of the model off the card", () => {
+  const G = 1024 ** 3, T = 1_000_000_000_000;
+  /** One sample every 5 s from `T`, with the shared GPU memory in GiB. */
+  const at = (gib: number[], from = 0) => gib.map((g, i) => ({ t: T + from + i * 5000, shared: g * G, modelUp: true }));
+  const flat = (g: number, n: number) => Array(n).fill(g);
+  test("a flat load is fine, and so are a test browser's few MB", () => expect(offCard(at([...flat(12.59, 20), ...flat(12.62, 20)]), T)).toBeNull());
+  test("0.75 GiB more than after loading is reported", () => expect(offCard(at([...flat(12.59, 20), ...flat(13.34, 20)]), T)).toBeCloseTo(0.75, 2));
+  test("one sample back on the card (Windows tries every few minutes) does not clear it", () => {
+    expect(offCard(at([...flat(12.59, 20), ...flat(13.34, 20), 12.57]), T)).toBeCloseTo(0.75, 2);
+  });
+  test("one high sample alone is not reported", () => expect(offCard(at([...flat(12.59, 20), 13.4]), T)).toBeNull());
+  test("back on the card for good: cleared", () => expect(offCard(at([...flat(12.59, 20), ...flat(13.34, 20), ...flat(12.59, 8)]), T)).toBeNull());
+  test("samples from before this load, or while it loads, do not count", () => {
+    const loading = at([0.04, 5, 9]).map((x) => ({ ...x, modelUp: false }));
+    expect(offCard([...at(flat(0.33, 20), -200_000), ...loading, ...at(flat(12.59, 30), 15_000)], T)).toBeNull();
+  });
+  test("no answer when the start of this load was not sampled, or too few samples", () => {
+    expect(offCard(at([...flat(13.3, 30)], 600_000), T)).toBeNull();
+    expect(offCard(at(flat(12.59, 6)), T)).toBeNull();
   });
 });

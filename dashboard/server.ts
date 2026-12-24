@@ -11,7 +11,7 @@
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { createResolver, loadedAt, modelLoads, noStrataMem, strataMemParse, strataSlot, strataTimings, type StrataMem } from "./modelserver";
+import { createResolver, loadedAt, modelLoads, noStrataMem, offCard, strataMemParse, strataSlot, strataTimings, type StrataMem } from "./modelserver";
 import { chainCost, chainSessionIds, transpileTs } from "./chaincost";
 import { createProject } from "./newproject";
 import { listDir, parseRef, projectDir, rawImage, readText, recentImages } from "./files";
@@ -25,7 +25,7 @@ import { newVapidKeys, sendPush, validSub, type PushSub, type VapidKeys } from "
 import { dataPath, projectsRootOf, repoRoot, secretsDir, stackRaw } from "../stack/paths";
 import { readStack } from "../stack/stack";
 import { splitModelId } from "../stack/opencode";
-import { servedNameOf, strataLaunchDir } from "../stack/strata";
+import { servedNameOf, setupOf, strataLaunchDir, type ModelSetup } from "../stack/strata";
 
 const here = import.meta.dir;
 const startedAt = Date.now();
@@ -849,11 +849,16 @@ function modelLine(served: string): string {
   const n = props?.nCtx ?? slotsNow()[0]?.nCtx, d = server.current()?.kind === "strata" ? strataMemory()?.drafter : null;
   return [modelTags([served])[0].name, n ? `${Math.round(n / 1024)}K` : "", d ?? ""].filter(Boolean).join(" · ");
 }
+/** GiB of the running model that Windows moved off the card since it was loaded (operator 2026-12-24), or null. */
+function modelOffCard(): number | null {
+  const at = server.current()?.kind === "strata" ? new Date((strataMemory()?.startedAt ?? "").replace(" ", "T")).getTime() : NaN;
+  return Number.isFinite(at) ? offCard(history, at) : null;
+}
 /** stack.json's models as the tray lists them, or its problems (one line each) when the file is bad. */
-function stackModels(): { models: { id: string; name: string; live: boolean }[]; live: string | null; errors: string[] } {
+function stackModels(): { models: { id: string; name: string; live: boolean; setup: ModelSetup | null }[]; live: string | null; errors: string[] } {
   const { stack, errors } = readStack(cfg.stackJson);
   if (!stack) return { models: [], live: null, errors };
-  return { models: stack.models.map((m) => ({ id: m.id, name: m.name, live: m.id === stack.defaultModel })), live: stack.defaultModel, errors: [] };
+  return { models: stack.models.map((m) => ({ id: m.id, name: m.name, live: m.id === stack.defaultModel, setup: setupOf(strataLaunchDir(), m) })), live: stack.defaultModel, errors: [] };
 }
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
 
@@ -1004,7 +1009,7 @@ async function handle(req: Request, bunServer: any): Promise<Response | undefine
     return json(r.data, r.status);
   }
   // The models the tray offers, from stack.json (plan 2026-12-19-plodder-model-controls).
-  if (url.pathname === "/api/stack") return json({ ...stackModels(), canEdit: who(req).canEdit });
+  if (url.pathname === "/api/stack") return json({ ...stackModels(), offCard: modelOffCard(), canEdit: who(req).canEdit });
   if (url.pathname === "/api/now") {
     // The top bar and the phone's Now page: what is working this second, the model slot, and the queue.
     const all = await sessions();

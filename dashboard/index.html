@@ -751,7 +751,10 @@
   .mcard { margin-top: 12px; }
   .mdl-row { display: flex; align-items: center; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line); min-height: 48px; }
   .mdl-row:first-child, .mcard .ct + .mdl-row { border-top: 0; }
-  .mdl-row b { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mdl-n { flex: 1; min-width: 0; }
+  .mdl-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .mdl-off { display: flex; align-items: flex-start; gap: 6px; flex-basis: 100%; } .mdl-off .ic { flex: none; margin-top: 2px; }
+  .mdl-row b { display: block; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .mcard .mact { display: flex; justify-content: space-between; gap: 32px; flex-wrap: wrap; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
   @media (min-width: 1100px) {
     .toprow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 16px; margin: 12px 0 22px; align-items: stretch; }
@@ -2514,7 +2517,17 @@ function modelCardHtml(d) {
   const sw = switching(d);
   const down = qv.loaded === "stopped" || d?.modelUp === false;
   const btn = (m) => !edit || busy || (m.live && !down) ? "" : `<button class="btn2 small" data-stack="start" data-model="${esc(m.id)}" data-name="${esc(m.name)}">${m.live ? "Start" : "Activate"}</button>`;
-  const rows = ms.map((m) => `<div class="mdl-row"><b title="${esc(m.name)}">${esc(m.name)}</b>${m.live ? pill("s-active", sw?.stackish ? sw.word : down ? "active, stopped" : "active") : ""}${btn(m)}</div>`).join("");
+  // What each model is set up with (operator 2026-12-24), from its Strata preset; and a warning when Windows has moved
+  // part of the running one off the card, which halves its speed until it is restarted.
+  const tag = (t, tip, cls = "") => `<span class="kchip${cls}" title="${esc(tip)}">${t}</span>`;
+  const tags = (m) => {
+    const s = m.setup, off = m.live && !down && !busy ? stackd.offCard : null, eff = EFFORT_LEVELS.find(([k]) => k && k === s?.effort)?.[1] ?? s?.effort;
+    const h = !s ? "" : tag(s.vision ? "Vision" : "No vision", s.vision ? `Reads screenshots and pictures, on the ${s.vision === "cpu" ? "CPU" : "graphics card"}` : "Cannot see screenshots or pictures")
+      + (eff ? tag(`${esc(eff)} effort`, "How much it thinks when a job says Model default") : "") + tag(s.drafting ? esc(s.drafting) : "No drafting", s.drafting ? "A small helper model guesses ahead, so it writes faster" : "No helper model guessing ahead");
+    const w = off ? `<span class="small warnt mdl-off">${ic(ICON.warn, 14)} ${off.toFixed(1)} GB moved off the card, so it writes slower. Restart the model when it is idle.</span>` : "";
+    return h || w ? `<div class="mdl-tags">${h}${w}</div>` : "";
+  };
+  const rows = ms.map((m) => `<div class="mdl-row"><div class="mdl-n"><b title="${esc(m.name)}">${esc(m.name)}</b>${tags(m)}</div>${m.live ? pill("s-active", sw?.stackish ? sw.word : down ? "active, stopped" : "active") : ""}${btn(m)}</div>`).join("");
   const act = edit && !busy && !down ? `<div class="mact"><button class="btn2 small" data-stack="restart">Restart model</button><button class="btn2 small danger" data-stack="stop">Stop model</button></div>` : "";
   const st = busy ? `<div class="small muted" style="margin-top:8px">${esc(qv.status ?? "")}</div>${switchBar()}` : d?.modelUp === false ? `<div class="small muted" style="margin-top:8px">Model not answering</div>` : "";
   return `<div class="card chart mcard"><div class="ct"><b>Model</b></div>${rows}${act}${st}</div>`;

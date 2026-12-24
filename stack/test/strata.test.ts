@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { launchFile, servedNameOf } from "../strata";
+import { launchFile, servedNameOf, setupOf } from "../strata";
 
 // Plan 2026-12-20-strata-standard-setup: a model is a Strata preset; the name it serves under is Strata's, read from
 // the launch file the preset made (launch\<slug>.json, profile launch-<slug>), never written by Plodder.
@@ -23,5 +23,18 @@ describe("Strata launch files", () => {
   });
   test("a launch file with no model_name is refused", () => {
     expect(() => servedNameOf(dirWith({ exe: "component:strata" }), m)).toThrow(/has no model_name/);
+  });
+  // The Model card's tags (operator 2026-12-24). Shapes as Strata 0.2.41 writes them.
+  test("a Qwen preset: vision on the CPU, its effort, DFlash2", () => {
+    expect(setupOf(dirWith({ model_name: "q", effort: "xhigh", drafting: "dflash2", vision: { exe: "v.exe", gpu: false } }), m)).toEqual({ vision: "cpu", effort: "xhigh", drafting: "DFlash2" });
+  });
+  test("vision on the card is told apart", () => expect(setupOf(dirWith({ vision: { gpu: true } }), m)?.vision).toBe("gpu"));
+  test("a NemoChonk preset: no vision, no drafting, its effort under reasoning_effort", () => {
+    expect(setupOf(dirWith({ model_name: "n", reasoning_effort: "low", drafting: "off" }), m)).toEqual({ vision: null, effort: "low", drafting: null });
+  });
+  test("no launch file, or a broken one: nothing to show", () => {
+    expect(setupOf(mkdtempSync(join(tmpdir(), "strata-none-")), m)).toBeNull();
+    const d = dirWith({}); writeFileSync(join(d, "tcap-q6-k.json"), "{");
+    expect(setupOf(d, m)).toBeNull();
   });
 });

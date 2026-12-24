@@ -21,3 +21,13 @@ export function servedNameOf(launchDir: string, m: Pick<StackModel, "id" | "stra
   if (typeof name !== "string" || !name.trim()) throw new Error(`${f} has no model_name (Strata's launch file for ${m.id})`);
   return name;
 }
+
+/** What a model is set up with, for the Model card's tags (operator 2026-12-24): where its picture reader runs (null:
+ *  none), its own effort, and its drafter (null: none). NemoChonk's engine keeps the effort under reasoning_effort. */
+export interface ModelSetup { vision: "cpu" | "gpu" | null; effort: string | null; drafting: string | null }
+export function setupOf(launchDir: string, m: Pick<StackModel, "strataBase">): ModelSetup | null {
+  try {
+    const j = JSON.parse(readFileSync(launchFile(launchDir, m), "utf8").replace(/^﻿/, "")), d = String(j.drafting ?? "off");
+    return { vision: j.vision ? (j.vision.gpu ? "gpu" : "cpu") : null, effort: j.reasoning_effort || j.effort || null, drafting: d === "off" ? null : d === "dflash2" ? "DFlash2" : d };
+  } catch { return null; }   // not set up, or Strata is writing it
+}
