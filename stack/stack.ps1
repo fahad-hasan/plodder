@@ -32,6 +32,12 @@ param(
 . (Join-Path $PSScriptRoot 'Paths.ps1')
 . (Join-Path $PSScriptRoot 'trim.ps1')
 $env:BROWSER = 'none'   # dev servers (vite open: true) must not open tabs on the desktop (plan 2026-12-10-browser-none)
+# Test browsers share the graphics card with the model: one at a time and only while there is room (gpu-share.cjs).
+$gpuShare = Join-Path $PSScriptRoot 'gpu-share.cjs'
+if ((Test-Path $gpuShare) -and "$env:NODE_OPTIONS" -notmatch 'gpu-share') {
+    $env:NODE_OPTIONS = ("$env:NODE_OPTIONS --require ""$($gpuShare -replace '\\', '/')""").Trim()
+    $env:PLODDER_CARD_LOG = Join-Path (Get-PlodderData) 'dashboard\history.jsonl'
+}
 $TaskName     = 'LocalLLMStack'
 $DashboardTask = 'HarnessDashboard'
 $LogDir       = Join-Path (Get-PlodderData) 'logs'
