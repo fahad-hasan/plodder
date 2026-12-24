@@ -176,7 +176,7 @@ Check 'same action: left' $r.HarnessDashboard 'ok'
 Check 'missing: registered' $r.PlodderQueue 'registered'
 Check 'other action: reported, not replaced' $r.HarnessSerp 'different:-File "C:\elsewhere\start.ps1"'
 Check 'one registration' $script:registered.Count 1
-Check 'the path with a space is quoted' ($script:registered[0] -like "PlodderQueue|powershell.exe|*-File `"$root\dashboard\start-queue.ps1`"") $true
+Check 'the path with a space is quoted' ($script:registered[0] -like "PlodderQueue|*conhost.exe|--headless powershell.exe *-File `"$root\dashboard\start-queue.ps1`"") $true
 
 # ---- 12. review fixes (Fable 2026-12-21) ----
 # A number from a list: asks again until it is one of them; -Yes takes 1.

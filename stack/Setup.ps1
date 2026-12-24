@@ -389,12 +389,13 @@ function Add-StackModel([string]$Path, [string]$ExamplePath, $Entry) {
 
 # ---- services -------------------------------------------------------------------------------------------------------
 # The three at-logon services that no other script registers, in the form they run on the operator's PC.
+# conhost --headless: without it Windows opens an empty window at sign-in, and closing it stops the service.
 function Get-ServiceSpecs([string]$Root) {
     $conhost = Join-Path $env:WINDIR 'System32\conhost.exe'
     $ps = { param($f) "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$f`"" }
     @(
         [pscustomobject]@{ Name = 'HarnessDashboard'; Exe = $conhost; Args = '--headless powershell.exe ' + (& $ps (Join-Path $Root 'dashboard\start.ps1')) }
-        [pscustomobject]@{ Name = 'PlodderQueue'; Exe = 'powershell.exe'; Args = (& $ps (Join-Path $Root 'dashboard\start-queue.ps1')) }
+        [pscustomobject]@{ Name = 'PlodderQueue'; Exe = $conhost; Args = '--headless powershell.exe ' + (& $ps (Join-Path $Root 'dashboard\start-queue.ps1')) }
         [pscustomobject]@{ Name = 'HarnessSerp'; Exe = $conhost; Args = '--headless powershell.exe ' + (& $ps (Join-Path $Root 'serp\start.ps1')) }
     )
 }
