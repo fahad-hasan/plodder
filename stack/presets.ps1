@@ -13,9 +13,12 @@
 #   NCX_CPU_EXPERTS=6, NCX_CPU_ADMIT=2             the CPU's 6 cores work on the experts that are not on the card
 #   NCX_KV_TYPE=q8                                 a smaller context cache, so more experts fit on the card
 #   STRATA_RAM_KEEP_GIB=6.3, NCX_RAM_KEEP_GIB=6    how much RAM stays free for Windows and the tests
-#   vram-reserve-mib 1536                          room for other programs on the card: in one job Windows moved 0.75 GiB
-#                                                  of the model to RAM at 1024 and writing halved (cause unproven)
-# No drafting: it runs at temperature 0 only and gained 11 %. Effort low: max took 4 times as long on a real job.
+#   vram-reserve-mib 2048                          room for test browsers on the card: with less, Windows moved 0.8 GiB of
+#                                                  the model to RAM in two jobs and writing halved
+#   NCX_TMAX=256, NCX_SCRATCH_MAX=16               less working space, more experts on the card: reads about 8 % faster
+#   spec=1, NCX_SPEC_MTP=1, NCX_SPEC_SAMPLED=1     drafting, on although only 18 % of the experts are on the card (Strata
+#                                                  waits for 40 %) and at any temperature: 32 -> 39 tok/s (2026-12-24)
+# Effort low: max took 4 times as long on a real job.
 # The Q6 needs no --ple: Strata reads ThinkingCap's part 2, the Q8_0 n-gram table.
 #
 # Stop the model first (Stop model), then:
@@ -43,8 +46,9 @@ $known = @{
     'tcap-q6-k'    = @{ model = 'UD-Q6_K_XL'; effort = 'xhigh'; reserve = 1536; extra = @('STRATA_RESIDENT_PIN=0')
         path = 'D:\Models\Qwen4_ThinkingCap_Q6_K\strata-names\Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf' }
     # Strata's own download, so no path; no picture reader.
-    'nemochonk-compact' = @{ model = 'Compact'; effort = 'low'; family = 'nemochonk'; vision = 'off'; drafting = 'off'
-        set = @('vram-reserve-mib=1536', 'NCX_CPU_EXPERTS=6', 'NCX_CPU_ADMIT=2', 'NCX_KV_TYPE=q8', 'STRATA_RAM_KEEP_GIB=6.3', 'NCX_RAM_KEEP_GIB=6') }
+    'nemochonk-compact' = @{ model = 'Compact'; effort = 'low'; family = 'nemochonk'; vision = 'off'; drafting = 'mtp'
+        set = @('vram-reserve-mib=2048', 'NCX_CPU_EXPERTS=6', 'NCX_CPU_ADMIT=2', 'NCX_KV_TYPE=q8', 'STRATA_RAM_KEEP_GIB=6.3', 'NCX_RAM_KEEP_GIB=6',
+                'NCX_TMAX=256', 'NCX_SCRATCH_MAX=16', 'spec=1', 'NCX_SPEC_MTP=1', 'NCX_SPEC_SAMPLED=1') }
 }
 if (-not $Strata) { $Strata = Get-StrataCmd }
 if ($known.ContainsKey($Preset) -and -not $Model) {
