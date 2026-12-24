@@ -146,7 +146,8 @@ $webPart = Join-Path $PSScriptRoot 'agents\parts\web.md'
 # Every generated agent, local and cloud, also gets the batch part: ask for the next files together, since each step
 # re-reads the conversation (time locally, money in the cloud; plan 2026-12-16-investigate-batch-reads).
 $batchPart = Join-Path $PSScriptRoot 'agents\parts\batch.md'
-# And the think part: thinking does not repeat file contents or draft the code twice (operator 2026-12-22).
+# And the think part: thinking does not repeat file contents or draft the code twice (operator 2026-12-22); replies lead
+# with the answer and say each thing once (operator 2026-12-24).
 $thinkPart = Join-Path $PSScriptRoot 'agents\parts\think.md'
 # An agent that may call harness_report (the reviews) gets the report part: how to send its findings as data
 # (plan 2026-12-17-review-report-tool).
