@@ -13,6 +13,7 @@ Research
 Input
 - When the message gives an earlier plan, revise it: keep what still holds, change what the request or notes ask for, and say what changed.
 - When the project already has code, plan only the change: what it touches, what it leaves alone, and how to check that the rest still works.
+- When the request says something that exists works badly, read the code behind it until you can say why. In the first milestone, name the likely cause (file and function), say whether you saw it in the code or only suspect it, and have the worker measure the fault before fixing it, against the best number the project already has for the right result.
 
 Questions
 - Never ask about, or choose, the technology (language, framework, libraries, tools, testing). That is the worker's call, unless the operator already specified a technology or framework, or the existing project already uses one.
