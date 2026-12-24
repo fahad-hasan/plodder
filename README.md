@@ -120,6 +120,7 @@ Stop the model first (**Stop model**). Strata's command is the desktop app's CLI
 ```
 
 1. Download it: `powershell -File stack\download_model.ps1 -Repo <org/repo> -Variant <quant>`.
+   It needs Hugging Face's `hf` tool, once per PC: `uv tool install huggingface_hub`.
    `download_model.ps1 -Status` shows progress. Once a model has an entry with a `folder`, `-Model <id>`
    downloads straight into that folder.
 2. See what Strata makes of it (changes nothing): `& $strata scan <model folder>`

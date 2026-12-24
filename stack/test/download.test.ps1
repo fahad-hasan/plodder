@@ -11,6 +11,7 @@ $tmp = Join-Path $env:TEMP ("dltest-" + [guid]::NewGuid().ToString('N').Substrin
 $keep = $env:USERPROFILE; $env:USERPROFILE = $tmp; $ErrorActionPreference = 'Continue'
 try { $out = @(powershell -NoProfile -ExecutionPolicy Bypass -File $Script -Repo 'someone/Some-GGUF' -Variant Q4_K_M -ModelsDir $tmp 2>&1 | ForEach-Object { "$_" }) } finally { $env:USERPROFILE = $keep; $ErrorActionPreference = 'Stop' }
 Check 'no hf.exe: said plainly' ([bool](($out -join "`n") -match 'hf\.exe not found')) $true
+Check 'no hf.exe: says how to get it' ([bool](($out -join "`n") -match 'uv tool install huggingface_hub')) $true
 Check 'no hf.exe: no request written for the task' ([bool](($out -join "`n") -match 'Download started')) $false
 
 # 2. A finished download leaves a MODEL.md saying where it came from; an existing one is kept.

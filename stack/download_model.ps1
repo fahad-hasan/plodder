@@ -4,7 +4,9 @@
 # Resumable and idempotent: rerun it and finished files are skipped.
 #
 # Over SSH it runs itself as a non-elevated scheduled task (SSH is elevated, which breaks
-# Unsloth's uv-based `hf` launcher, and SSH children die on disconnect) and follows the log.
+# uv's `hf` launcher, and SSH children die on disconnect) and follows the log.
+#
+# Needs Hugging Face's `hf` tool, once per PC: uv tool install huggingface_hub
 #
 #   download_model.ps1 -Repo unsloth/Qwen4-35B-A3B-GGUF -Variant UD-Q3_K_XL
 #   download_model.ps1 -Repo unsloth/Qwen4-35B-A3B-GGUF -Include 'engram/*Q8_0*','UD-Q5_K_XL/*-00001-of-*.gguf'
@@ -27,11 +29,11 @@ $TaskName = 'LocalLLMDownload'
 $LogDir   = Join-Path (Get-PlodderData) 'logs'
 $LogFile  = Join-Path $LogDir 'download.log'
 $ReqFile  = Join-Path $LogDir 'download-request.txt'
-$Hf       = Join-Path $env:USERPROFILE '.unsloth\studio\unsloth_studio\Scripts\hf.exe'
+$Hf       = Join-Path $env:USERPROFILE '.local\bin\hf.exe'
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 
 if ($Status) { Get-Content $LogFile -Tail 15 -ErrorAction SilentlyContinue; exit 0 }
-$NoHf = "hf.exe not found at $Hf (it comes with Unsloth Studio): install Unsloth Studio, or download the files by hand into the model's folder"
+$NoHf = "hf.exe not found at $Hf - install it with: uv tool install huggingface_hub (uv: https://docs.astral.sh/uv), or download the files by hand into the model's folder"
 
 # A MODEL.md in a new model folder: where its files came from and what to do next. One that exists is kept.
 function Write-DownloadNote([string]$dir, [string]$repo, [string]$what) {
