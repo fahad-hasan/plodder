@@ -3315,11 +3315,12 @@ function nowHtml() {
 // Quick Review, the warnings, when the Planner asks) are the orchestrator's own chainlogic.ts, served as /chainlogic.js.
 const stp = (agent, model = "local") => agent === "approval" ? { agent } : { agent, model };
 // Presets (operator 2026-12-19: Small change, Feature, Visual change, Custom; the Planner on Opus). Plan
-// 2026-12-19-presets-and-commit-step. Anything else is built from Custom with the + menu.
+// 2026-12-19-presets-and-commit-step. Bug fix since 2026-12-25 (operator), Investigate on Opus. Anything else is built from Custom with the + menu.
 const VR2 = { agent: "visual-review", model: "opus", rounds: 2 };
 const TEMPLATES = [
   ["change", "Small change", [stp("coder")], "The Coder makes the change directly."],
   ["feature", "Feature", [stp("planner", "opus"), stp("coder"), stp("judge", "opus")], "The Planner writes a plan on its own recommended answers, the Coder builds it, then a Judge checks the work and the Coder fixes what it finds. Add an Approval after the Planner to answer its questions and approve the plan first."],
+  ["bug-fix", "Bug fix", [stp("investigate", "opus"), stp("planner", "opus"), stp("coder"), stp("judge", "opus")], "Investigate reads the code to find why it happens, the Planner plans the fix from its report, the Coder makes it, then a Judge checks the work and the Coder fixes what it finds. For a small bug, remove the Planner."],
   ["visual-change", "Visual change", [stp("planner", "opus"), stp("coder"), VR2, stp("judge", "opus")], "Feature for something you look at: after the build, two Visual Review rounds compare screenshots with your reference images and the Coder fixes each round, then a Judge checks the code and the Coder fixes what it finds."],
   ["custom", "Custom", [], "Build your own chain: add steps with +."],
 ];

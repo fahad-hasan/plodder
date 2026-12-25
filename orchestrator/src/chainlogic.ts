@@ -16,13 +16,14 @@ export const takesEffort = (s: { agent: string; model?: string }): boolean =>
 
 const isReview = (s: Step) => s.agent === "judge" || s.agent === "quick-review" || s.agent === "investigate";
 
-/** A Coder after the last of each run of judge/quick-review/investigate steps, unless a Coder already follows. */
+/** A Coder after the last of each run of judge/quick-review/investigate steps, unless a Coder already follows, or a
+ *  Planner, which plans from the report (the Bug fix preset, operator 2026-12-25). */
 export function withAutoCoders(steps: Step[]): Step[] {
   const out: Step[] = [];
   steps.forEach((s, i) => {
     out.push(s);
     const next = steps[i + 1];
-    if (isReview(s) && !(next && isReview(next)) && !(next && next.agent === "coder")) {
+    if (isReview(s) && !(next && isReview(next)) && !(next && (next.agent === "coder" || next.agent === "planner"))) {
       out.push({ agent: "coder", model: "local" });
     }
   });

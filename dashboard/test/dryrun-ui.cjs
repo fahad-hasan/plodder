@@ -566,13 +566,15 @@ function startEnv() {
     expect('old queued judge-fix: no retry or stop', String(await card('oldjudge').locator('[data-retry], [data-stop]').count()), '0');
     await shot('old-kinds-history', p.locator('.qpage'));
     await p.locator('[data-addtask]').first().click(); await p.waitForTimeout(800);
-    expect('form: the four presets', (await p.locator('#at-tpl option').evaluateAll((os) => os.map((o) => o.value))).join(','), 'change,feature,visual-change,custom');
+    expect('form: the five presets', (await p.locator('#at-tpl option').evaluateAll((os) => os.map((o) => o.value))).join(','), 'change,feature,bug-fix,visual-change,custom');
     expect('form: the field is called Presets', (await p.locator('label[for="at-tpl"]').innerText()).trim(), 'Presets');
     expect('form: Small change first and chosen', await p.locator('#at-tpl').inputValue(), 'change');
     // The presets (plan 2026-12-19-presets-and-commit-step): what each fills in, auto Coders included.
     // Operator 2026-12-19: Small change, Feature, Visual change, Custom; everything else goes.
     for (const [k, want] of [['change', 'Coder (Local)'],
       ['feature', 'Planner (Opus (cloud)) > Coder (Local) > Judge (Opus (cloud)) > Coder (Local)'],
+      // Operator 2026-12-25: a bug fix preset after Feature. Investigate on Opus; no Coder before the Planner.
+      ['bug-fix', 'Investigate (Opus (cloud)) > Planner (Opus (cloud)) > Coder (Local) > Judge (Opus (cloud)) > Coder (Local)'],
       ['visual-change', 'Planner (Opus (cloud)) > Coder (Local) > Visual Review (2 rounds) > Judge (Opus (cloud)) > Coder (Local)'],
       ['custom', '']]) {
       await p.selectOption('#at-tpl', k); await p.waitForTimeout(300);

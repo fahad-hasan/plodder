@@ -12,6 +12,11 @@ describe("withAutoCoders", () => {
     expect(withAutoCoders([inv])).toEqual([inv, coder()]);
     expect(withAutoCoders([inv, coder()])).toEqual([inv, coder()]);
   });
+  test("a Planner after a review plans from its report, so no Coder goes between (the Bug fix preset, operator 2026-12-25)", () => {
+    const inv: Step = { agent: "investigate", model: "opus" };
+    expect(withAutoCoders([inv, planner, coder(), judge("opus")])).toEqual([inv, planner, coder(), judge("opus"), coder()]);
+    expect(withAutoCoders([judge(), planner, coder()])).toEqual([judge(), planner, coder()]);
+  });
   test("judge gets a coder after it", () => {
     expect(withAutoCoders([judge()])).toEqual([judge(), coder()]);
   });
