@@ -20,6 +20,12 @@ describe("chain notifications", () => {
     expect(taskNotes(m(b), [c], label)[0].body).toBe("1m, 5 findings. Restyle the world");
   });
 
+  test("a Switch model step is not announced (plan 2026-12-25-switch-model-step)", () => {
+    const a = snap("queued", [["coder", "done"], ["switch-model", "waiting"], ["coder", "pending"]]);
+    const b = snap("running", [["coder", "done"], ["switch-model", "done"], ["coder", "running"]]);
+    expect(taskNotes(m(a), [b], label)).toEqual([]);
+  });
+
   test("the chain ending is one notification with minutes and cost; its last step is folded in", () => {
     const a = snap("running", [["coder", "done"], ["coder", "running"]]);
     const b = snap("done", [["coder", "done"], ["coder", "done", { minutes: 54.5 }]], { minutes: 106.3, cost: 1.5788 });

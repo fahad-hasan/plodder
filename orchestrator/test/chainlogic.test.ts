@@ -39,6 +39,21 @@ describe("withAutoCoders", () => {
 });
 
 // Plan 2026-12-14-art-review-agent: Visual Review with rounds, a Coder built into each round.
+// Plan 2026-12-25-switch-model-step: Switch model steps sit between other steps, so the step rules look past them.
+describe("Switch model steps", () => {
+  const sw: Step = { agent: "switch-model", model: "iq3", name: "Q IQ3" }, j: Step = { agent: "judge", model: "opus" }, c: Step = { agent: "coder", model: "local" };
+  test("a Coder after a Judge and a switch is that Judge's Coder", () => expect(withAutoCoders([j, sw, c])).toEqual([j, sw, c]));
+  test("an added Coder runs after the switch, on the new model", () => expect(withAutoCoders([j, sw])).toEqual([j, sw, c]));
+  test("two Judges with a switch between them get one Coder", () => expect(withAutoCoders([j, sw, j])).toEqual([j, sw, j, c]));
+  test("the Planner asks when an Approval follows, also with a switch between", () => {
+    const p: Step = { agent: "planner", model: "opus" };
+    expect(plannerMode([p, sw, { agent: "approval" }, c], 0)).toBe("ask");
+    expect(plannerMode([p, sw, c], 0)).toBe("auto");
+    expect(plannerMode([p, sw], 0)).toBe("ask");
+  });
+  test("a chain that opens with a switch then a Judge needs no request text", () => expect(chainWarnings([sw, j, c], { hasInput: false, hasText: false })).toEqual([]));
+});
+
 describe("expandRounds", () => {
   const vr = (rounds?: number): Step => ({ agent: "visual-review", model: "opus", ...(rounds === undefined ? {} : { rounds }) }) as Step;
   test("each round is a Visual Review and its Coder", () => {

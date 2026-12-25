@@ -7,6 +7,8 @@
 //   paths here, as the Task 7 UI check did.
 //   bun run queuehost.ts <harnessDir> <root> <opencode url> <password>   -> prints {"port": n}
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { createQueue } from "../../../dashboard/queue";
 import { handler } from "../../../dashboard/queued";
 
@@ -23,7 +25,9 @@ async function sessions(): Promise<any[]> {
     return r.ok ? (((await r.json()) as any).data ?? []) : [];
   } catch { return []; }
 }
-const queue = createQueue({ harnessDir, dataDir: process.env.PLODDER_DATA || harnessDir, roots: [root], opencode: oc, authHeader: () => auth, sessions, isBusy, slotBusy: () => false, timer: false });
+const queue = createQueue({ harnessDir, dataDir: process.env.PLODDER_DATA || harnessDir, roots: [root], opencode: oc, authHeader: () => auth, sessions, isBusy, slotBusy: () => false, timer: false,
+  // The dry run's stack.json (env.ts writes it after this process starts): the models a Switch model step may name.
+  stack: () => { try { return JSON.parse(readFileSync(join(process.env.DRYRUN_DIR!, "stack.json"), "utf8")); } catch { return {}; } } });
 const h = handler(queue);
 const mac = (p: string) => p.replace(/\\/g, "/");
 const server = Bun.serve({
@@ -47,6 +51,6 @@ setInterval(async () => {
   busy = true;
   try {
     await queue.tick();
-    if (/^waiting: starts after/.test(queue.view().status)) offset += 61_000;
+    if (/^(waiting: starts after|idle: loads the live coder)/.test(queue.view().status)) offset += 61_000;
   } finally { busy = false; }
 }, 100);

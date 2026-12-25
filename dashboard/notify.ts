@@ -29,7 +29,7 @@ export function taskNotes(prev: Map<string, TaskSnap> | null, cur: TaskSnap[], l
     }
     // Steps finishing; the last step of a chain that ends now is said by the chain's own notification.
     t.steps.forEach((s, i) => {
-      if (s.agent === "approval" || s.status !== "done" || was(i) === "done") return;
+      if (s.agent === "approval" || s.agent === "switch-model" || s.status !== "done" || was(i) === "done") return;
       if (ended && !t.steps.slice(i + 1).some((x) => x.status === "done")) return;
       const extra = s.findings != null ? `, ${s.findings} finding${s.findings === 1 ? "" : "s"}` : "";
       out.push({ title: `${t.project}: ${label(s.agent)} done`, body: `${mins(s.minutes)}${extra}. ${t.title}`, tag: `${t.id}-${i + 1}`, task: t.id });

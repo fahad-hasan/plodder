@@ -7,7 +7,12 @@ export const EFFORTS: Effort[] = ["low", "high", "xhigh"];
 export type Step =
   | { agent: "planner" | "coder" | "task-coder" | "judge" | "quick-review" | "investigate" | "research" | "general" | "commit"; model: ModelKey; effort?: Effort }
   | { agent: "visual-review"; model: ModelKey; rounds?: number; effort?: Effort }   // rounds: the form's dropdown, expanded on add; effort: its Coder rounds'
-  | { agent: "approval" };
+  | { agent: "approval" }
+  | { agent: "switch-model"; model: string; name?: string };   // model: a stack.json model id; name: its name when added
+/** A step an agent works on. The others only steer the chain: an Approval pauses it, a Switch model (plan
+ *  2026-12-25-switch-model-step) changes the local model for the steps after it. */
+export type WorkStep = Exclude<Step, { agent: "approval" } | { agent: "switch-model" }>;
+export const isWork = (s: Step): s is WorkStep => s.agent !== "approval" && s.agent !== "switch-model";
 
 /** A local Planner, Coder, Task Coder or Judge takes an effort level (none: the loaded model's own), and so does a Visual
  *  Review, for the Coder rounds it expands to. */
@@ -17,14 +22,19 @@ export const takesEffort = (s: { agent: string; model?: string }): boolean =>
 const isReview = (s: Step) => s.agent === "judge" || s.agent === "quick-review" || s.agent === "investigate";
 
 /** A Coder after the last of each run of judge/quick-review/investigate steps, unless a Coder already follows, or a
- *  Planner, which plans from the report (the Bug fix preset, operator 2026-12-25). */
+ *  Planner, which plans from the report (the Bug fix preset, operator 2026-12-25). After any Switch model steps there. */
 export function withAutoCoders(steps: Step[]): Step[] {
   const out: Step[] = [];
+  let owed = false;
   steps.forEach((s, i) => {
     out.push(s);
-    const next = steps[i + 1];
-    if (isReview(s) && !(next && isReview(next)) && !(next && (next.agent === "coder" || next.agent === "planner"))) {
+    if (isReview(s)) {
+      const next = steps.slice(i + 1).find((x) => x.agent !== "switch-model");
+      owed = !(next && (isReview(next) || next.agent === "coder" || next.agent === "planner"));
+    }
+    if (owed && steps[i + 1]?.agent !== "switch-model") {
       out.push({ agent: "coder", model: "local" });
+      owed = false;
     }
   });
   return out;
@@ -68,7 +78,7 @@ export function chainWarnings(steps: Step[], o: { hasInput: boolean; hasText: bo
     }
   });
   // A Judge or Quick Review reads the code itself, so it needs no request text (the operator's findings are optional).
-  const first = list.find((s) => s.agent !== "approval");
+  const first = list.find(isWork);
   const reads = first?.agent === "judge" || first?.agent === "quick-review";
   if (!o.hasText && !o.hasInput && !reads) w.push("The first step has no request text and no input");
   if (list[0]?.agent === "approval") w.push("Approval is first");
@@ -167,7 +177,7 @@ export function reportLines(findings: Finding[]): string {
 
 /** The planner asks questions when nothing automatic follows it (next is an Approval, or it is last). */
 export function plannerMode(steps: Step[], i: number): "ask" | "auto" {
-  const next = steps[i + 1];
+  const next = steps.slice(i + 1).find((s) => s.agent !== "switch-model");
   return !next || next.agent === "approval" ? "ask" : "auto";
 }
 

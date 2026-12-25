@@ -10,7 +10,7 @@
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { projectPlans, renameRetry } from "./chainfs";
-import { changedFiles, pendingJobs, pendingJobInfo, countFindings, plannerMode, reportLines, turnDecision, type Effort, type Finding, type ModelKey, type ShotView, type Step } from "./chainlogic";
+import { changedFiles, pendingJobs, pendingJobInfo, countFindings, isWork, plannerMode, reportLines, turnDecision, type Effort, type Finding, type ModelKey, type ShotView, type Step, type WorkStep } from "./chainlogic";
 import { OpencodeClient, type Backend, type Session, type Turn } from "./opencode";
 import { GUIDES_DIR, declareKind, guidePart, projectKind } from "./guides";
 import { repoMap } from "./repomap";
@@ -22,7 +22,7 @@ import { checkHarness, harnessDiffers, realGit, snapHarness, type GitRun, type H
 export interface ChainFile { task: string; dir: string; request: string; images: string[]; input?: string; steps: Step[] }
 export interface StepState {
   status: "pending" | "running" | "waiting" | "done" | "skipped" | "failed"; sessions: string[]; output?: string; findings?: number;
-  error?: string; minutes?: number; wait?: "questions" | "approval"; answers?: Record<string, string>[]; note?: string; sent?: boolean;
+  error?: string; minutes?: number; wait?: "questions" | "approval" | "model"; answers?: Record<string, string>[]; note?: string; sent?: boolean;
   turns?: number; idle?: number;
   reportAsked?: boolean;   // a review gave neither harness_report nor NOTES and was asked once (plan 2026-12-17-review-report-tool)
   capAsked?: boolean;   // the step hit its step cap and was asked once for its findings (plan 2026-12-16-step-cap-recovery)
@@ -55,13 +55,22 @@ export type TurnState = Pick<StepState, "sessions" | "sent" | "next" | "ended" |
 /** `step` is the 1-based number of the step in progress (the last one once the chain is done). */
 /** `msgSeen`: how many lines of messages.jsonl (the operator's messages from Plodder) a step has been given. */
 export interface ChainState { step: number; steps: StepState[]; result?: "done" | "failed" | "stopped" | "waiting"; planOfRecord?: string; stopped?: boolean; msgSeen?: number }
+/** The model a chain's local steps run on at step i (0-based): the last Switch model step's before it (or at it), if it
+ *  was not skipped; undefined: the job's own. The queue loads what this says, so a resumed job is on the right model. */
+export function switchedTo(steps: Step[], st: ChainState | null, i: number): string | undefined {
+  for (let j = Math.min(i, steps.length - 1); j >= 0; j--) {
+    const s = steps[j];
+    if (s.agent === "switch-model" && st?.steps?.[j]?.status !== "skipped") return s.model;
+  }
+  return undefined;
+}
 export interface Output { id: string; label: string; kind: string; task: string; step: number; agent: string; model: string; at: string; path: string }
 export interface ChainDeps {
   backend: Backend; spawn: (argv: string[], cwd: string) => Promise<number>; now: () => number; sleep?: (ms: number) => Promise<void>;
   /** The local model's effort entries, "provider/model" per level; null when there are none. Default: local-effort.json. */
   effortModels?: () => Partial<Record<Effort, string>> | null;
-  /** Whether the loaded local model can read pictures. Default: `vision` of stack.json's default model. */
-  localSees?: () => boolean;
+  /** Whether a local model (stack.json id; none: the default model) can read pictures. Default: its `vision` there. */
+  localSees?: (model?: string) => boolean;
   /** The product-type guides (opencode/guides); a test's own folder. */
   guidesDir?: string;
   /** The harness checkout to guard against agent edits (plan 2026-12-21-plodder-public-plan); off when not given. */
@@ -76,7 +85,7 @@ const AGENTS_FILE = join(HERE, "..", "..", "opencode", "agents.json");
 // HARNESS_EFFORT_FILE: the dry run's own map.
 const EFFORT_FILE = process.env.HARNESS_EFFORT_FILE ?? join(HERE, "..", "..", "opencode", "local-effort.json");
 const effortFile = (): Partial<Record<Effort, string>> | null => { try { return JSON.parse(readFileSync(EFFORT_FILE, "utf8").replace(/^\uFEFF/, "")); } catch { return null; } };
-const stackSees = () => { const s = stackRaw(); return (s.models ?? []).find((m: any) => m.id === s.defaultModel)?.vision !== false; };
+const stackSees = (model?: string) => { const s = stackRaw(); return (s.models ?? []).find((m: any) => m.id === (model ?? s.defaultModel))?.vision !== false; };
 const BLIND = "You cannot see pictures, so do not open screenshots: check what the product shows through its state, its page text and measured positions.";
 const PACK_SCRIPT = join(HERE, "..", "..", "dashboard", "judge_pack.ps1");
 // HARNESS_CHAIN_CLI: a stand-in `cli.ts` for the dry run (plan Task 8a); the real one otherwise.
@@ -214,7 +223,7 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     writeAtomic(outF, JSON.stringify(list, null, 1));
   };
   const outputLabel = (j: number) => outputs().find((o) => o.id === `${chain.task}-${j + 1}`)?.label
-    ?? `${chain.steps[j].agent === "approval" ? "Approval" : labelOf(chain.steps[j].agent)} output`;
+    ?? `${isWork(chain.steps[j]) ? labelOf(chain.steps[j].agent) : "Approval"} output`;
   const labelOfPath = (p: string) => outputs().find((o) => resolve(o.path) === resolve(p))?.label ?? basename(p);
 
   // ---- plan of record: the newest plan made in this chain, else a carried-forward plan, else the project's latest ----
@@ -232,7 +241,7 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
   }
 
   // ---- what a step gets ----
-  const firstWork = chain.steps.findIndex((s) => s.agent !== "approval");
+  const firstWork = chain.steps.findIndex(isWork);
   /** A chain that starts with a Judge, Quick Review or Investigate: the operator's text is their own findings (bug reports), not a spec. */
   // A Visual Review first compares with the reference: the request says what to match (plan 2026-12-14-art-review-agent).
   const opFindings = isReview(chain.steps[firstWork]) && chain.steps[firstWork].agent !== "visual-review";
@@ -240,11 +249,11 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     const r = chain.request.trim();
     return r && opFindings ? `Operator's findings (seen while using the product; treat them as real):\n${r}` : r;
   };
-  /** Judge and Quick Review steps right before step i (Approvals skipped over), oldest first. */
+  /** Judge and Quick Review steps right before step i (Approvals and Switch model steps skipped over), oldest first. */
   const reviewsBefore = (i: number): number[] => {
     const out: number[] = [];
     for (let j = i - 1; j >= 0; j--) {
-      if (chain.steps[j].agent === "approval") continue;
+      if (!isWork(chain.steps[j])) continue;
       if (!isReview(chain.steps[j])) break;
       out.unshift(j);
     }
@@ -261,7 +270,7 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
   function inputBlocks(i: number): Block[] {
     const revs = reviewsBefore(i);
     if (revs.length) return revs.flatMap(blockOf);
-    for (let j = i - 1; j >= 0; j--) if (chain.steps[j].agent !== "approval") return blockOf(j);
+    for (let j = i - 1; j >= 0; j--) if (isWork(chain.steps[j])) return blockOf(j);
     if (!chain.input) return [];
     if (!existsSync(chain.input)) throw new Error(`input file not found: ${chain.input}`);
     return [{ label: labelOfPath(chain.input), path: chain.input, text: readText(chain.input) }];
@@ -272,7 +281,7 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     const revs = isCoder(i) ? reviewsBefore(i) : [];
     if (!revs.length) return "";
     let j = revs[0] - 1;
-    while (j >= 0 && chain.steps[j].agent === "approval") j--;
+    while (j >= 0 && !isWork(chain.steps[j])) j--;
     const b = j >= 0 && isCoder(j) ? blockOf(j) : [];
     return b.length ? `EARLIER CODER'S REPORT (what was done before the review and how it was checked; where a finding says otherwise, trust the finding):\n\n${blocksText(b)}` : "";
   };
@@ -313,11 +322,11 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
   };
   const shotsText = (i: number) => {
     if (!["coder", "task-coder"].includes(chain.steps[i].agent)) return "";
-    const next = chain.steps.slice(i + 1).find((x) => x.agent !== "approval");
+    const next = chain.steps.slice(i + 1).find(isWork);
     const review = next?.agent === "visual-review";
     const hasViews = existsSync(join(dir, VIEWS_FILE));
     if (!review && !hasViews && !isWebProject(dir)) return "";
-    const blind = !(deps.localSees ?? stackSees)();
+    const blind = !(deps.localSees ?? stackSees)(switchedTo(chain.steps, st, i));
     if (blind && !review) return BLIND;
     // The views live in the project and the harness takes them (plan 2026-12-16-shots-runner): Coders used to write a
     // new screenshot script every round.
@@ -408,7 +417,7 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
 
   // ---- step bookkeeping ----
   const finish = (i: number, body: string, kind: string, label: string) => {
-    const step = chain.steps[i] as Exclude<Step, { agent: "approval" }>;
+    const step = chain.steps[i] as WorkStep;
     const s = st.steps[i];
     const out = join(cdir, `${i + 1}-${step.agent}.md`);
     writeFileSync(out, body);
@@ -447,7 +456,7 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
   type Said = { text: string; report?: Finding[]; shots?: ShotView[] };
 
   async function converse(i: number, first: () => Promise<string>, cap: number | null, slot?: Slot): Promise<Said | { fail: string }> {
-    const step = chain.steps[i] as Exclude<Step, { agent: "approval" }>;
+    const step = chain.steps[i] as WorkStep;
     const own = !slot;
     const s: TurnState = slot?.state ?? st.steps[i];
     const who = slot ?? { agent: step.agent, model: step.model, effort: (step as { effort?: Effort }).effort, title: labelOf(step.agent), tag: step.agent, snap: () => tree(dir) };
@@ -556,22 +565,26 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
   }
 
   // ---- step kinds ----
-  async function sessionStep(i: number): Promise<Outcome> {
-    const step = chain.steps[i] as Exclude<Step, { agent: "approval" }>;
-    const s = st.steps[i];
-    const revs = reviewsBefore(i);
+  /** A Coder after reviews that found nothing. */
+  const nothingToFix = (i: number) => {
+    const revs = chain.steps[i].agent === "coder" ? reviewsBefore(i) : [];
     // The reviews that open the chain come with the operator's own findings (the request): the Coder fixes those too.
     const opToFix = opFindings && revs[0] === firstWork && !!chain.request.trim();
+    return revs.length > 0 && !opToFix && revs.reduce((a, j) => a + (st.steps[j].findings ?? 0), 0) === 0;
+  };
+  async function sessionStep(i: number): Promise<Outcome> {
+    const step = chain.steps[i] as WorkStep;
+    const s = st.steps[i];
     // Visual Review rounds end at a clean review: the next round would look at an unchanged product (no paid call).
     // Only after a clean Visual Review: a different review (a Judge after a Quick Review) still runs.
-    const prev = chain.steps.slice(0, i).map((x, j) => j).reverse().find((j) => chain.steps[j].agent !== "approval");
+    const prev = chain.steps.slice(0, i).map((x, j) => j).reverse().find((j) => isWork(chain.steps[j]));
     if (step.agent === "visual-review" && prev !== undefined && chain.steps[prev].agent === "coder" && st.steps[prev].status === "skipped"
       && st.steps[prev].note === "nothing to fix" && reviewsBefore(prev).some((j) => chain.steps[j].agent === "visual-review")) {
       s.status = "skipped";
       s.note = "no change since a clean review";
       return "next";
     }
-    if (step.agent === "coder" && revs.length && !opToFix && revs.reduce((a, j) => a + (st.steps[j].findings ?? 0), 0) === 0) {
+    if (nothingToFix(i)) {
       s.status = "skipped";
       s.note = "nothing to fix";
       return "next";
@@ -723,7 +736,7 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     return effort && !model ? { fail: `effort ${effort}: the local model has no effort entry (run opencode\\apply-config.ps1)` } : { model };
   }
   async function plannerStep(i: number): Promise<Outcome> {
-    const step = chain.steps[i] as Exclude<Step, { agent: "approval" }>;
+    const step = chain.steps[i] as WorkStep;
     const s = st.steps[i];
     const n = i + 1;
     const pdir = join(cdir, `${n}-planner`);
@@ -792,6 +805,20 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     return "next";
   }
 
+  /** Switch model (plan 2026-12-25-switch-model-step): ends this launch; the queue loads the model and starts the
+   *  runner again, which finds the step waiting and goes on. Skipped when no local step before the next switch runs. */
+  function switchStep(i: number): Outcome {
+    const s = st.steps[i];
+    if (s.wait === "model") { s.status = "done"; delete s.wait; return "next"; }
+    const end = chain.steps.findIndex((x, j) => j > i && x.agent === "switch-model");
+    const after = chain.steps.map((_, j) => j).slice(i + 1, end < 0 ? undefined : end).filter((j) => isWork(chain.steps[j]));
+    // Only the Coder right after the switch is known to have nothing to fix: later reviews have not run yet.
+    const runs = after.filter((j, k) => (chain.steps[j] as WorkStep).model === "local" && !(k === 0 && nothingToFix(j)));
+    if (!runs.length) { s.status = "skipped"; s.note = "no local step needs it"; return "next"; }
+    s.wait = "model";
+    return "wait";
+  }
+
   // ---- the run ----
   const stopped = () => { save(); return !!(st.stopped || st.steps.some((s) => s?.stopped)); };
   delete st.result;
@@ -816,6 +843,7 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     let r: Outcome;
     try {
       r = agent === "approval" ? approvalStep(i)
+        : agent === "switch-model" ? switchStep(i)
         : agent === "planner" ? await plannerStep(i)
         : agent === "task-coder" ? await taskCoderStep(i)
         : await sessionStep(i);

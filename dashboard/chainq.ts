@@ -15,9 +15,10 @@ const WAITING: TaskState[] = ["questions", "plan_ready"];   // a waiting chain i
 const held = (t: Task, tasks: Task[]) =>
   tasks.some((u) => u !== t && WAITING.includes(u.state) && u.created < t.created && u.dir.toLowerCase() === t.dir.toLowerCase());
 
-/** Queued tasks in run order: priority, then oldest; held tasks after the ones that can run. */
+/** Queued tasks in run order: a job in the middle of a Switch model step, then priority, then oldest; held tasks after
+ *  the ones that can run. */
 export function queueOrder(tasks: Task[]): Task[] {
-  const q = tasks.filter((t) => t.state === "queued").sort((a, b) => prio[a.priority] - prio[b.priority] || a.created - b.created);
+  const q = tasks.filter((t) => t.state === "queued").sort((a, b) => +!!b.switching - +!!a.switching || prio[a.priority] - prio[b.priority] || a.created - b.created);
   return [...q.filter((t) => !held(t, tasks)), ...q.filter((t) => held(t, tasks))];
 }
 
@@ -33,6 +34,7 @@ export function chainTaskState(s: ChainState): { state: TaskState; stage?: strin
   if (s.result === "stopped") return { state: "cancelled", stage: `stopped at step ${n}` };
   if (s.result === "waiting" && cur?.wait === "questions") return { state: "questions", stage: `questions at step ${n}` };
   if (s.result === "waiting" && cur?.wait === "approval") return { state: "plan_ready", stage: `approval at step ${n}` };
+  if (s.result === "waiting" && cur?.wait === "model") return { state: "queued", stage: `switching the model at step ${n}` };
   return { state: "failed", stage: `failed at step ${n}${cur?.error ? `: ${cur.error}` : ""}` };
 }
 

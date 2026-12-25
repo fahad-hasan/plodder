@@ -479,6 +479,45 @@ function startEnv() {
       expect('add task: no tags when no step runs locally', String(await tp.locator('#at-mtags').isVisible()), 'false');
       await tp.close();
     }
+    // The Switch model step (plan 2026-12-25-switch-model-step): added in the form, run by the real queue and runner.
+    {
+      const sp = await browser.newPage({ viewport: { width: 1200, height: 900 } });
+      const bad = []; sp.on('pageerror', (e) => bad.push(e.message));
+      const setup = (effort) => ({ vision: 'cpu', effort, drafting: 'DFlash2' });
+      await sp.route('**/api/stack', (r) => r.fulfill({ json: { live: 'dry-q6', canEdit: true, errors: [], models: [{ id: 'dry-q5', name: 'Dry Q5', live: false, setup: setup('low') }, { id: 'dry-q6', name: 'Dry Q6', live: true, setup: setup('xhigh') }] } }));
+      await sp.goto(`${DASH}/#queue`); await sp.waitForSelector('[data-addtask]', { timeout: 20_000 });
+      const dir = path.join(env.code, 'ui10');
+      await sp.evaluate((d) => openAddTask(d, 'fixed'), dir); await sp.waitForSelector('#at-mtags .kchip', { timeout: 5000 });
+      await sp.fill('#at-text', 'Tidy the sky.');
+      await sp.click('#at-plus'); await sp.click('#at-menu [data-sadd="switch-model"]');
+      const chip = sp.locator('#at-chain .stepchip').nth(1);
+      expect('switch model: starts on the other model, with its effort', `${await chip.locator('b').textContent()} | ${await chip.locator('select option:checked').textContent()} | ${await chip.locator('.kchip').textContent()}`, 'Switch model | Dry Q5 | Low effort');
+      await chip.locator('select').selectOption('dry-q6'); await chip.locator('select').selectOption('dry-q5');
+      await sp.click('#at-plus'); await sp.click('#at-menu [data-sadd="coder"]');
+      expect('switch model: the tags still name the starting model', (await sp.locator('#at-mtags .kchip').allInnerTexts()).join(' | '), 'Dry Q6 | Extra high effort');
+      expect('switch model: the form says what a switch costs', String((await sp.locator('#at-info').textContent()).includes('takes about a minute')), 'true');
+      await sp.screenshot({ path: path.join(OUT, 'switch-model-form.png') });
+      await sp.setViewportSize({ width: 390, height: 844 }); await sp.waitForTimeout(300);
+      expect('switch model: the step fits a phone', String(await sp.locator('#at-chain').evaluate((x) => x.scrollWidth <= x.clientWidth)), 'true');
+      await sp.locator('#at-chain').scrollIntoViewIfNeeded(); await sp.screenshot({ path: path.join(OUT, 'switch-model-phone.png') });
+      await sp.setViewportSize({ width: 1200, height: 900 });
+      const [res] = await Promise.all([sp.waitForResponse((r) => r.url().endsWith('/api/queue/add')), sp.click('#at-submit')]);
+      const id = (await res.json()).task?.id, get = async () => (await (await fetch(`${DASH}/api/queue`)).json());
+      let t; for (const end = Date.now() + 90_000; Date.now() < end;) { t = (await get()).tasks.find((x) => x.id === id); if (['done', 'failed'].includes(t?.state)) break; await sp.waitForTimeout(500); }
+      expect('switch model: the job ran to its end', `${t?.state} ${t?.error ?? ''}`.trim(), 'done');
+      const jobs = path.join(path.dirname(env.code), 'harness', 'queue', 'jobs'), loads = () => fs.readdirSync(jobs).filter((f) => /^model-.*\.args\.json$/.test(f)).map((f) => JSON.parse(fs.readFileSync(path.join(jobs, f), 'utf8')).model);
+      expect('switch model: the queue loaded the model once', loads().filter((m) => m === 'dry-q5').length, 1);
+      await sp.goto(`${DASH}/#queue`); await sp.waitForTimeout(1500);
+      const side = sp.locator(`#qr-${id} [data-qtask]`); if (await side.count()) await side.first().click();
+      await sp.waitForSelector(`#q-${id} .cstep`, { timeout: 15_000 });
+      expect('switch model: the job page names the model', (await sp.locator(`#q-${id} .cstep`).evaluateAll((els) => els.map((e) => `${e.querySelector('b').textContent} ${e.querySelector('.kchip').textContent} ${e.querySelector('.chip').textContent}`))).join(' > '),
+        'Coder Local done > Switch model Dry Q5 done > Coder Local done');
+      await sp.screenshot({ path: path.join(OUT, 'switch-model-job.png') });
+      let back = ''; for (const end = Date.now() + 30_000; Date.now() < end && back !== 'default';) { back = (await get()).loaded; await sp.waitForTimeout(500); }
+      expect('switch model: the active model comes back afterwards', back, 'default');
+      expect('switch model: no page errors', bad.join(' | '), '');
+      await sp.close();
+    }
     // A bad stack.json (plan 2026-12-19-plodder-takeover-plan, Task 3): the Model card lists its problems, one line each,
     // and the page keeps working.
     {

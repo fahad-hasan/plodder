@@ -3,6 +3,8 @@
 // the scheduled task PlodderQueueJob (desktop session) so they outlive dashboard restarts; each writes jobs\<id>-<stage>.result.json.
 // A task may name a model from queue\models.json (default: the live coder). The queue loads it before the task (a
 // model job: stack.ps1 -Action Restart -Model <id>) and loads the live coder again once nothing is queued.
+// A chain's Switch model step (plan 2026-12-25-switch-model-step) works the same way in the middle of a job: chain.ts
+// ends its launch there, the queue loads the model (a stack.json id) and launches the same job again at once.
 // Every task is a "chain" (plan 2026-12-12-agent-chains): a list of agent steps snapshotted at add() to
 // <project>\.harness\chains\<id>\chain.json and run by orchestrator\src\chain.ts as one job per launch. The job
 // ends done, failed, stopped or waiting (questions or approval); the queue reads which from the chain's state.json,
@@ -14,8 +16,9 @@
 
 import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import type { ChainFile, ChainState } from "../orchestrator/src/chain";
+import { switchedTo, type ChainFile, type ChainState } from "../orchestrator/src/chain";
 import { collapseRounds, EFFORTS, expandRounds, takesEffort, withAutoCoders, type Step } from "../orchestrator/src/chainlogic";
+import { stackRaw } from "../stack/paths";
 import { chainTaskState, editChainState, nextTask, planLabel, queueOrder, readOutputs, resumable } from "./chainq";
 
 export type Kind = "chain";
@@ -39,6 +42,7 @@ export interface Task {
   images?: string[];                // the operator's screenshots, saved in queue\jobs (only their paths in queue.json)
   chain?: Step[];                   // chain: the steps as added (also in the chain folder's chain.json)
   continuesFrom?: string;           // chain: the output it starts from (a path in the project's outputs.json)
+  switching?: boolean;              // chain: queued only to load a Switch model step's model; goes on before all others
   step?: number;                    // chain: the step it waits at or ended at (1-based)
   sessions?: string[];              // chain: every step's OpenCode sessions, as of the last launch (for cost)
 }
@@ -52,11 +56,14 @@ export interface QueueDeps {
   sessions: () => Promise<any[]>; isBusy: (s: any) => boolean;
   slotBusy: () => boolean;                              // the model is processing a request now
   timer?: boolean;                                      // false: no tick timer (tests call tick() themselves)
+  stack?: () => { defaultModel?: string; models?: { id: string; name: string }[] };   // default: stack.json as written
+  lastLoaded?: () => string | null;                     // the name of the model stack.ps1 last brought up, if known
   kill?: (pid: number) => void;                         // ends a job and its children (default: taskkill /T /F)
 }
 
 const IDLE_MS = 60_000, TICK_MS = 5_000;
 const STOPPED = "stopped";   // db.loaded after the operator stopped the model from Plodder
+const UNKNOWN = "unknown";   // db.loaded after a load that failed: the old model was stopped, the new one is not up
 const AGENTS_FILE = join(import.meta.dir, "..", "opencode", "agents.json");   // the agent registry (keyless)
 const spawnLaunch = () => process.env.PLODDER_QUEUE_LAUNCH === "spawn";
 
@@ -73,6 +80,19 @@ export function createQueue(d: QueueDeps) {
   if (!existsSync(modelsFile)) writeFileSync(modelsFile, JSON.stringify([{ id: "default", label: "Live coder", config: null }], null, 2));
   const models = (): ModelChoice[] => { try { return JSON.parse(readFileSync(modelsFile, "utf8").replace(/^\uFEFF/, "")); } catch { return [{ id: "default", label: "Live coder", config: null }]; } };
   const modelOf = (id?: string | null) => models().find((m) => m.id === (id ?? "default")) ?? models()[0];
+  const stack = () => { const s = (d.stack ?? stackRaw)() ?? {}; return { def: s.defaultModel as string | undefined, models: (Array.isArray(s.models) ? s.models : []) as { id: string; name: string }[] }; };
+  /** What a load target is called: a stack.json model's name, else its label in models.json. */
+  const nameOf = (target: string) => (target === "default" ? undefined : stack().models.find((m) => m.id === target)?.name) ?? modelOf(target).label;
+  /** stack.json's default model is the same as "default", so switching to it loads nothing that is already up. */
+  const target = (id: string) => (id === stack().def ? "default" : id);
+  /** The model that is loaded, as a load target. stack.ps1's log knows of a load the queue did not start (a PC restart
+   *  brings the default back; the tray); what the queue remembers counts otherwise. */
+  function loadedNow(): string {
+    if (db.loaded === STOPPED || db.loaded === UNKNOWN) return db.loaded;
+    const name = d.lastLoaded?.(), seen = name ? stack().models.find((m) => m.name === name)?.id : undefined;
+    if (seen && models().some((m) => m.id === db.loaded && m.config === seen)) return db.loaded!;   // models.json's own name for it
+    return seen ? target(seen) : db.loaded ?? "default";
+  }
   const save = () => writeFileSync(file, JSON.stringify(db, null, 2));
   if (stale.length) save();
   let idleSince: number | null = null, status = "starting", checking = false;
@@ -141,13 +161,13 @@ export function createQueue(d: QueueDeps) {
   function startJob(t: Task, stage: Stage, args: unknown) {
     const job = `${t.id}-${stage}`;
     const pid = launch(job, args);
-    touch(t, { state: "running", stage, job, pid, started: t.started ?? Date.now(), error: undefined });
+    touch(t, { state: "running", stage, job, pid, started: t.started ?? Date.now(), error: undefined, switching: undefined });
   }
-  /** Loads a model (id from models.json) for the queue. The task that needs it stays queued until it is up. */
+  /** Loads a model (an id from models.json or stack.json) for the queue. The task that needs it stays queued until it is up. */
   function loadModel(target: string, forTask?: Task) {
-    const m = modelOf(target), job = `model-${target}-${Date.now().toString(36)}`;
-    const pid = launch(job, { model: m.config ?? "" });
-    db.modelJob = { job, pid, target: m.id, started: Date.now(), forTask: forTask?.id }; save();
+    const own = models().find((m) => m.id === target), job = `model-${target}-${Date.now().toString(36)}`;
+    const pid = launch(job, { model: own ? own.config ?? "" : target });
+    db.modelJob = { job, pid, target, started: Date.now(), forTask: forTask?.id }; save();
   }
 
   function alive(pid?: number): boolean {
@@ -166,6 +186,11 @@ export function createQueue(d: QueueDeps) {
     const agents = registry().agents, steps: Step[] = [];
     for (const [i, s] of raw.entries()) {
       if (s?.agent === "approval") { steps.push({ agent: "approval" }); continue; }
+      if (s?.agent === "switch-model") {
+        const m = stack().models.find((x) => x.id === s.model);
+        if (!m) return `step ${i + 1}: Switch model has no ${String(s.model)} model`;
+        steps.push({ agent: "switch-model", model: m.id, name: m.name }); continue;
+      }
       const a = agents.find((x) => x.key === s?.agent);
       if (!a) return `step ${i + 1}: unknown agent ${String(s?.agent)}`;
       if (typeof s?.model !== "string" || !Object.hasOwn(a.models ?? {}, s.model)) return `step ${i + 1}: ${a.label} has no ${String(s?.model)} model`;
@@ -215,6 +240,7 @@ export function createQueue(d: QueueDeps) {
       return touch(t, { ...base, state: "questions", questions, result: m.stage });
     }
     if (m.state === "plan_ready") return touch(t, { ...base, state: "plan_ready", result: m.stage });
+    if (m.state === "queued") return touch(t, { ...base, state: "queued", job: undefined, switching: true, result: m.stage });
     if (m.state === "failed") return touch(t, { ...base, state: "failed", finished: Date.now(), error: `${m.stage}\n${tail}` });
     touch(t, { ...base, state: m.state, finished: Date.now(), result: m.state === "done" ? `chain done (${st.steps.length} steps)` : m.stage });
   }
@@ -252,15 +278,23 @@ export function createQueue(d: QueueDeps) {
         if (existsSync(res)) {
           const x = JSON.parse(readFileSync(res, "utf8").replace(/^\uFEFF/, ""));
           db.modelJob = null;
-          if (Number(x.exit) === 0) { db.loaded = mj.stop ? STOPPED : mj.target === "default" ? null : mj.target; save(); idleSince = now; status = mj.label ? `done: ${mj.label}` : `loaded ${modelOf(mj.target).label}`; }
+          if (Number(x.exit) === 0) { db.loaded = mj.stop ? STOPPED : mj.target === "default" ? null : mj.target; save(); idleSince = now; status = mj.label ? `done: ${mj.label}` : `loaded ${nameOf(mj.target)}`; }
           else {
+            // The model that ran was stopped first, so nothing may be up now: a later job loads what it needs. The live
+            // coder is not tried again until a job needs it.
+            if (!mj.label) db.loaded = mj.target === "default" ? STOPPED : UNKNOWN;
             save();
             const t = mj.forTask ? find(mj.forTask) : undefined;
-            if (t && t.state === "queued") touch(t, { state: "failed", finished: now, error: `${modelOf(mj.target).label} did not load (exit ${x.exit}); see queue\\jobs\\${mj.job}.log` });
-            status = mj.label ? `failed: ${mj.label}; see queue\\jobs\\${mj.job}.log` : `model load failed: ${modelOf(mj.target).label}`;
+            const error = `${nameOf(mj.target)} did not load (exit ${x.exit}); see queue\\jobs\\${mj.job}.log`;
+            if (t && t.state === "queued") {
+              // The job's own step says so too; it keeps waiting for its model, which Retry loads again.
+              try { editChainState(join(chainDir(t), "state.json"), (s) => { const c = s.steps[s.step - 1]; if (c?.wait === "model") { s.result = "failed"; Object.assign(c, { status: "failed", error }); } }); } catch { /* the card says it */ }
+              touch(t, { state: "failed", finished: now, error, switching: undefined });
+            }
+            status = mj.label ? `failed: ${mj.label}; see queue\\jobs\\${mj.job}.log` : `model load failed: ${nameOf(mj.target)}`;
           }
         } else if (!alive(mj.pid) && now - mj.started > 30_000) { db.modelJob = null; save(); status = "model load stopped without a result"; }
-        else { status = `${mj.label ?? `loading model: ${modelOf(mj.target).label}`} (${Math.round((now - mj.started) / 1000)}s)`; return; }
+        else { status = `${mj.label ?? `loading model: ${nameOf(mj.target)}`} (${Math.round((now - mj.started) / 1000)}s)`; return; }
       }
       // follow the running task (always a chain job: no other kind is ever started)
       const r = running();
@@ -287,12 +321,14 @@ export function createQueue(d: QueueDeps) {
         const held = [...new Set(db.tasks.filter((x) => x.state === "queued").map((x) => basename(x.dir)))];
         status = held.length ? `held: ${held.join(", ")} ${held.length === 1 ? "waits" : "wait"} for you` : "idle: nothing queued"; return;
       }
-      if (db.paused) { status = "paused"; return; }
-      if (left > 0) { status = `waiting: starts after ${Math.ceil(left / 1000)}s more idle`; return; }
+      // A job at a Switch model step is still the running one: a pause lets it finish, and it does not wait to be idle.
+      if (db.paused && !t.switching) { status = "paused"; return; }
+      if (left > 0 && !t.switching) { status = `waiting: starts after ${Math.ceil(left / 1000)}s more idle`; return; }
       const other = harnessActivity();
       if (other) { idleSince = now; status = `waiting: ${other}`; return; }
-      const want = modelOf(t.model).id, have = db.loaded ?? "default";
-      if (want !== have) { loadModel(want, t); status = `loading model: ${modelOf(want).label}`; return; }
+      const st = chainState(t), switched = switchedTo(t.chain ?? [], st, (st?.step ?? 1) - 1);
+      const want = switched ? target(switched) : modelOf(t.model).id;
+      if (want !== loadedNow()) { loadModel(want, t); status = `loading model: ${nameOf(want)}`; return; }
       dispatch(t);
       status = `running: ${t.title}`;
     } catch (e: any) {
@@ -339,7 +375,7 @@ export function createQueue(d: QueueDeps) {
       const priority = (["low", "normal", "high"] as const).find((p) => p === body?.priority) ?? "normal";
       const model = body?.model && body.model !== "default" ? models().find((m) => m.id === body.model)?.id : undefined;
       if (body?.model && body.model !== "default" && !model) return "unknown model";
-      const labels = () => { const ag = registry().agents; return chain.map((s) => (s.agent === "approval" ? "Approval" : ag.find((a) => a.key === s.agent)!.label)).join(" > "); };
+      const labels = () => { const ag = registry().agents; return chain.map((s) => (s.agent === "approval" ? "Approval" : s.agent === "switch-model" ? "Switch model" : ag.find((a) => a.key === s.agent)!.label)).join(" > "); };
       const first = text ? text.split("\n")[0] : `${labels()}: ${basename(dir)}`;
       const t: Task = { id: prev?.id ?? Date.now().toString(36) + Math.random().toString(36).slice(2, 6), dir, text, kind: "chain", priority, state: "queued",
         title: first.length > 80 ? first.slice(0, 77) + "..." : first, created: prev?.created ?? Date.now(), updated: Date.now(), by: prev?.by ?? by,
@@ -433,7 +469,7 @@ export function createQueue(d: QueueDeps) {
       // A chain is stopped in its state too, after the kill: a write while the runner lives could replace one of its
       // saves (losing its sessions) or be dropped by its next one.
       try { editChainState(join(chainDir(t), "state.json"), (s) => { s.stopped = true; s.result = "stopped"; }); } catch { /* unreadable: the task is cancelled anyway */ }
-      touch(t, { state: "cancelled", finished: Date.now(), pid: undefined });
+      touch(t, { state: "cancelled", finished: Date.now(), pid: undefined, switching: undefined });
       return null;
     },
     answer(id: string, given: any): string | null {
@@ -459,10 +495,13 @@ export function createQueue(d: QueueDeps) {
     },
     /** Stops the queue at once (plan 2026-12-23-queue-stop-restart): pauses it and puts the running job back in line. */
     async stop(): Promise<string | null> {
-      db.paused = true; save();
-      const t = running();
-      // A job that has just ended keeps its result: the next tick reads it.
-      if (!t || (t.job && existsSync(join(jobsDir, `${t.job}.result.json`)))) return null;
+      db.paused = true;
+      // A job that has just ended keeps its result, read here: it may have ended at a Switch model step.
+      const t = running(), res = t?.job ? join(jobsDir, `${t.job}.result.json`) : "", ended = !!res && existsSync(res);
+      if (ended) try { jobDone(t!, Number(JSON.parse(readFileSync(res, "utf8").replace(/^\uFEFF/, "")).exit ?? 1)); } catch { /* half written: the next tick reads it */ }
+      for (const x of db.tasks) delete x.switching;   // a job between two models waits like the others
+      save();
+      if (!t || ended) return null;
       if (t.pid) killJob(t.pid);
       let err: string | null = null;
       try { editChainState(join(chainDir(t), "state.json"), resumable); } catch (e: any) { err = `the job is back in line, but its saved state could not be read: ${String(e?.message ?? e).slice(0, 120)}`; }

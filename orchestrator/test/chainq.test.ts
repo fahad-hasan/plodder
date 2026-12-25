@@ -372,6 +372,128 @@ describe("queue: chain tasks", () => {
     expect(taskOf(q, "t0").state).toBe("cancelled");
   });
 
+  // Plan 2026-12-25-switch-model-step: the queue loads the model a Switch model step names and starts the same job again.
+  describe("Switch model", () => {
+    const steps: Step[] = [{ agent: "coder", model: "local" }, { agent: "switch-model", model: "iq3", name: "Q IQ3" }, { agent: "coder", model: "local" }];
+    let log: string | null, now: number;
+    const real = Date.now;
+    beforeEach(() => { log = null; now = real(); Date.now = () => now; process.env.PLODDER_QUEUE_LAUNCH = "spawn"; });
+    afterEach(() => { Date.now = real; delete process.env.PLODDER_QUEUE_LAUNCH; });
+    const sq = () => createQueue({ harnessDir: harness, dataDir: harness, roots: [join(root, "code")], opencode: "http://127.0.0.1:1", authHeader: () => "", sessions: async () => [], isBusy: () => false, slotBusy: () => false, timer: false,
+      kill: () => {}, stack: () => ({ defaultModel: "q6", models: [{ id: "iq3", name: "Q IQ3" }, { id: "q6", name: "Q Q6" }] }), lastLoaded: () => log });
+    const db = () => readJ(join(harness, "queue", "queue.json"));
+    const setDb = (o: object) => writeFileSync(join(harness, "queue", "queue.json"), JSON.stringify({ ...db(), ...o }));
+    const args = () => readdirSync(join(harness, "queue", "jobs")).filter((f) => f.startsWith("model-") && f.endsWith(".args.json")).map((f) => readJ(join(harness, "queue", "jobs", f)));
+    const atSwitch: ChainState = { step: 2, result: "waiting", steps: [{ status: "done", sessions: ["a"] }, { status: "waiting", sessions: [], wait: "model" }, { status: "pending", sessions: [] }] };
+    const ended = (over: Partial<Task>[] = [{}]) => { seed(over.map((o, i) => (i ? o : { state: "running", job: "t0-chain", stage: "chain" as any, pid: 1, chain: steps, ...o }))); put("harness/queue/jobs/t0-chain.result.json", JSON.stringify({ exit: 0 })); putState("t0", atSwitch); };
+
+    test("add takes a model from stack.json and keeps its name; others are refused", () => {
+      const q = sq();
+      const t = q.add({ dir: proj, text: "x", kind: "chain", steps: [steps[0], { agent: "switch-model", model: "iq3" }, steps[2]] }, "me") as Task;
+      expect(t.chain).toEqual(steps);
+      expect(q.add({ dir: proj, text: "x", kind: "chain", steps: [{ agent: "switch-model", model: "gone" }] }, "me")).toBe("step 1: Switch model has no gone model");
+      const named = q.add({ dir: proj, text: "", kind: "chain", steps: [{ agent: "judge", model: "opus" }, { agent: "switch-model", model: "iq3" }] }, "me") as Task;
+      expect(named.title).toBe("Judge > Switch model: proj");
+    });
+    test("loads the model at once, ahead of other jobs and also while paused, then starts the same job", async () => {
+      ended([{ created: 5 }, { priority: "high", created: 1, chain: steps }]);
+      setDb({ paused: true });
+      const q = sq(); await q.tick();
+      expect(args()).toEqual([{ model: "iq3" }]);
+      expect(q.view().order[0]).toBe("t0");
+      expect(q.view().status).toBe("loading model: Q IQ3");
+      await q.tick();
+      expect(q.view().loaded).toBe("iq3");
+      expect(taskOf(q, "t0")).toMatchObject({ state: "running" });
+      expect(taskOf(q, "t0").switching).toBeUndefined();
+      expect(args().length).toBe(1);
+    });
+    test("the next job without a switch gets the active model back; so does an empty queue", async () => {
+      seed([{ chain: [steps[0]] }]); setDb({ loaded: "iq3" });
+      let q = sq(); await q.tick(); now += 61_000; await q.tick();
+      expect(args()).toEqual([{ model: "" }]);
+      await q.tick();
+      expect(q.view().loaded).toBe("default");
+      seed([]); setDb({ loaded: "iq3" });
+      q = sq(); await q.tick(); now += 61_000; await q.tick();
+      expect(q.view().status).toContain("live coder");
+    });
+    test("a switch to the active model loads nothing", async () => {
+      ended([{ chain: [steps[0], { agent: "switch-model", model: "q6", name: "Q Q6" }, steps[2]] }]);
+      const q = sq(); await q.tick();
+      expect(args()).toEqual([]);
+      expect(taskOf(q, "t0").state).toBe("running");
+    });
+    test("a load that fails fails the job at that step; Retry loads again, and the queue no longer counts on the old model", async () => {
+      ended();
+      let q = sq(); await q.tick();
+      const job = db().modelJob.job;
+      writeFileSync(join(harness, "queue", "jobs", `${job}.result.json`), JSON.stringify({ exit: 1 }));
+      await q.tick();
+      expect(taskOf(q, "t0")).toMatchObject({ state: "failed", error: expect.stringContaining("Q IQ3 did not load") });
+      expect(readJ(stateF("t0"))).toMatchObject({ result: "failed", steps: [{}, { status: "failed", wait: "model", error: expect.stringContaining("Q IQ3 did not load") }, {}] });
+      expect(q.view().loaded).not.toBe("default");
+      expect(q.retry("t0")).toBeNull();
+      await q.tick(); now += 61_000; await q.tick();
+      expect(args()).toEqual([{ model: "iq3" }, { model: "iq3" }]);
+    });
+    test("a failed load of the active model is not tried again every minute", async () => {
+      seed([]); setDb({ loaded: "iq3", modelJob: { job: "model-default-x", pid: 1, target: "default", started: 0 } });
+      put("harness/queue/jobs/model-default-x.result.json", JSON.stringify({ exit: 1 }));
+      const q = sq(); await q.tick(); now += 61_000; await q.tick();
+      expect(args()).toEqual([]);
+      expect(q.view().loaded).toBe("stopped");
+    });
+    test("a job resumed after its switch runs on the switched model, not on what the queue last loaded", async () => {
+      seed([{ chain: steps, state: "failed" }]);
+      putState("t0", { step: 3, result: "failed", steps: [{ status: "done", sessions: [] }, { status: "done", sessions: [] }, { status: "failed", sessions: [] }] });
+      const q = sq(); q.retry("t0"); await q.tick(); now += 61_000; await q.tick();
+      expect(args()).toEqual([{ model: "iq3" }]);
+    });
+    test("a PC restart that brought the active model back is noticed", async () => {
+      seed([{ chain: steps }]); setDb({ loaded: "iq3" }); log = "Q Q6";
+      putState("t0", { step: 3, steps: [{ status: "done", sessions: [] }, { status: "done", sessions: [] }, { status: "running", sessions: [] }] });
+      const q = sq(); await q.tick(); now += 61_000; await q.tick();
+      expect(args()).toEqual([{ model: "iq3" }]);
+    });
+    // The three below: Fable review 2026-12-25.
+    test("Stop just after the runner ended at the switch holds the job too", async () => {
+      ended();
+      const q = sq();
+      expect(await q.stop()).toBeNull();
+      await q.tick(); now += 61_000; await q.tick();
+      expect(args()).toEqual([]);
+      expect(taskOf(q, "t0").state).toBe("queued");
+    });
+    test("a job cancelled at a switch and carried on waits for a paused queue", async () => {
+      ended();
+      const q = sq(); await q.tick(); await q.tick();
+      seed([{ chain: steps, switching: true }]); putState("t0", atSwitch);
+      const q2 = sq();
+      await q2.cancel("t0"); q2.pause(true); q2.retry("t0");
+      await q2.tick(); now += 61_000; await q2.tick();
+      expect(taskOf(q2, "t0").state).toBe("queued");
+    });
+    test("a model listed in models.json under its own id is loaded once", async () => {
+      put("harness/queue/models.json", JSON.stringify([{ id: "default", label: "Live coder", config: null }, { id: "big", label: "Big", config: "iq3" }]));
+      seed([{ chain: [steps[0]], model: "big" }]);
+      const q = sq(); await q.tick(); now += 61_000; await q.tick();
+      log = "Q IQ3";
+      await q.tick(); now += 61_000; await q.tick();
+      expect(args()).toEqual([{ model: "iq3" }]);
+      expect(taskOf(q, "t0").state).toBe("running");
+    });
+    test("Stop during the switch holds the job until the queue is started again", async () => {
+      ended();
+      const q = sq(); await q.tick();
+      expect(await q.stop()).toBeNull();
+      await q.tick(); now += 61_000; await q.tick();
+      expect(taskOf(q, "t0").state).toBe("queued");
+      q.pause(false); await q.tick(); now += 61_000; await q.tick();
+      expect(taskOf(q, "t0").state).toBe("running");
+    });
+  });
+
   // Plan 2026-12-23-queue-stop-restart.
   test("stop pauses, kills the running job and puts it back in line; its cut-off turn is sent again", async () => {
     seed([{ state: "running", job: "t0-chain", stage: "chain" as any, pid: 4242, step: 2 }, {}]);

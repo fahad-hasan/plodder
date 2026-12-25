@@ -815,6 +815,63 @@ describe("runChain", () => {
     expect(b.prompts("coder-local").length).toBe(1);
   });
 
+  // Plan 2026-12-25-switch-model-step: the runner stops at the step, the queue loads the model and starts it again.
+  const sw = (model = "iq3"): Step => ({ agent: "switch-model", model, name: model.toUpperCase() });
+  const judge: Step = { agent: "judge", model: "opus" };
+  const fakeRound = (findings = "- [major] BUG-A it crashes") => new FakeBackend(root, ({ agent }) => (agent.startsWith("judge") ? `NOTES\n${findings}` : "REPORT pause key added."));
+  test("Switch model ends the launch, and the next launch carries on with the findings and the earlier report", async () => {
+    const f = chainFile([coder, judge, sw(), coder]);
+    const b = fakeRound();
+    const st = await runChain(f, deps(b));
+    expect(st).toMatchObject({ step: 3, result: "waiting" });
+    expect(st.steps[2]).toMatchObject({ status: "waiting", wait: "model" });
+    expect(b.prompts("coder-local").length).toBe(1);
+    const end = await runChain(f, deps(b));
+    expect(end.result).toBe("done");
+    expect(end.steps[2].status).toBe("done");
+    expect(end.steps[2].wait).toBeUndefined();
+    const fix = b.prompts("coder-local")[1].text!;
+    expect(fix).toContain("BUG-A");
+    expect(fix).toContain("EARLIER CODER'S REPORT");
+    expect(outputs().some((o: any) => o.agent === "switch-model")).toBe(false);
+  });
+  test("Switch model is skipped when the Judge found nothing, or only cloud steps follow", async () => {
+    const b = fakeRound("none");
+    const st = await runChain(chainFile([coder, judge, sw(), coder]), deps(b));
+    expect(st.result).toBe("done");
+    expect(st.steps.map((s) => s.status)).toEqual(["done", "done", "skipped", "skipped"]);
+    rmSync(join(root, ".harness"), { recursive: true });
+    const st2 = await runChain(chainFile([coder, sw(), judge]), deps(fakeRound()));
+    expect(st2.steps.map((s) => s.status)).toEqual(["done", "skipped", "done"]);
+  });
+  test("Switch model still happens when a later local step runs after a skipped fix, but not for steps after the next switch", async () => {
+    const st = await runChain(chainFile([coder, judge, sw(), coder, { agent: "commit", model: "local" }]), deps(fakeRound("none")));
+    expect(st).toMatchObject({ step: 3, result: "waiting" });
+    rmSync(join(root, ".harness"), { recursive: true });
+    const st2 = await runChain(chainFile([coder, judge, sw(), coder, sw("q6"), coder]), deps(fakeRound("none")));
+    expect(st2.steps[2].status).toBe("skipped");
+  });
+  test("after a failed load the step carries on once the queue starts the runner again", async () => {
+    const f = chainFile([coder, sw(), coder]);
+    const b = fakeRound();
+    await runChain(f, deps(b));
+    setState(f, (s) => { s.result = "failed"; Object.assign(s.steps[1], { status: "failed", error: "IQ3 did not load" }); });
+    const st = await runChain(f, deps(b));
+    expect(st.result).toBe("done");
+    expect(st.steps[1].error).toBeUndefined();
+  });
+  test("whether a Coder is told it can see follows the switched model", async () => {
+    const f = chainFile([coder, sw("blind"), coder]);
+    put(root, "index.html", "<html></html>"); put(root, "package.json", JSON.stringify({ scripts: { dev: "vite" }, devDependencies: { vite: "5" } }));
+    const asked: (string | undefined)[] = [], b = fakeRound();
+    const d = { ...deps(b), localSees: (m?: string) => { asked.push(m); return m !== "blind"; } };
+    await runChain(f, d); await runChain(f, d);
+    expect(new Set(asked)).toEqual(new Set([undefined, "blind"]));
+    const [one, two] = b.prompts("coder-local").map((x) => x.text!);
+    expect(one).not.toContain("You cannot see pictures");
+    expect(two).toContain("You cannot see pictures");
+  });
+
   // 40 % of job time was fix rounds that started without knowing what the Coder before had done (Fable review 2026-12-25).
   test("a Coder fixing review findings also gets the report of the Coder before the reviews, after the findings", async () => {
     const f = chainFile([coder, { agent: "judge", model: "local" }, { agent: "approval" }, { agent: "judge", model: "local" }, coder, { agent: "judge", model: "local" }, coder]);

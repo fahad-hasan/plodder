@@ -2529,7 +2529,7 @@ function modelCardHtml(d) {
     const w = off ? `<span class="small warnt mdl-off">${ic(ICON.warn, 14)} ${off.toFixed(1)} GB moved off the card, so it writes slower. Restart the model when it is idle.</span>` : "";
     return h || w ? `<div class="mdl-tags">${h}${w}</div>` : "";
   };
-  const rows = ms.map((m) => `<div class="mdl-row"><div class="mdl-n"><b title="${esc(m.name)}">${esc(m.name)}</b>${tags(m)}</div>${m.live ? pill("s-active", sw?.stackish ? sw.word : down ? "active, stopped" : "active") : ""}${btn(m)}</div>`).join("");
+  const rows = ms.map((m) => `<div class="mdl-row"><div class="mdl-n"><b title="${esc(m.name)}">${esc(m.name)}</b>${tags(m)}</div>${m.id === qv.loaded ? pill("s-warn", "loaded for a job") : ""}${m.live ? pill("s-active", sw?.stackish ? sw.word : down ? "active, stopped" : "active") : ""}${btn(m)}</div>`).join("");
   const act = edit && !busy && !down ? `<div class="mact"><button class="btn2 small" data-stack="restart">Restart model</button><button class="btn2 small danger" data-stack="stop">Stop model</button></div>` : "";
   const st = busy ? `<div class="small muted" style="margin-top:8px">${esc(qv.status ?? "")}</div>${switchBar()}` : d?.modelUp === false ? `<div class="small muted" style="margin-top:8px">Model not answering</div>` : "";
   return `<div class="card chart mcard"><div class="ct"><b>Model</b></div>${rows}${act}${st}</div>`;
@@ -2836,6 +2836,7 @@ function chainRows(t) {
     const ss = st?.steps?.[i] ?? { status: "pending", sessions: [] }, sess = ss.sessions ?? [];
     let [cls, word] = SSTAT[ss.status] ?? ["s-idle", ss.status];
     if (s.agent === "approval" && (ss.status === "done" || ss.approved)) [cls, word] = ["s-done", "approved"];
+    else if (t.switching && ss.wait === "model") [cls, word] = ["s-active", "switching"];
     else if (stopped && ["waiting", "running"].includes(ss.status)) [cls, word] = ["s-idle", "stopped"];
     // Answered or approved but not yet picked up again: the step waits for the queue now, not for you.
     else if (ss.status === "waiting" && !["questions", "plan_ready"].includes(t.state)) [cls, word] = ["s-pending", "resumes next"];
@@ -2849,8 +2850,8 @@ function chainRows(t) {
     const now = !stopped && st && st.step === i + 1 && ["running", "waiting", "failed"].includes(ss.status);
     // A step with a session opens it in Plodder's Projects view (plan 2026-12-14-plodder-notifications: tap the row).
     const tap = sess.length ? ` tap" data-sel="sess:${esc(sess.at(-1))}" role="button" tabindex="0" title="Show this step's session` : "";
-    return `<li class="cstep${now ? " now" : ""}"><div class="row${tap}"><span class="sn">${i + 1}</span><b>${esc(stepName(s))}</b>${s.agent === "approval" ? "" : `<span class="kchip${isCloud(s) ? " cloud" : ""}">${esc(modelName(s.model))}${isCloud(s) ? '<span class="cl"> (cloud)</span>' : ""}${s.effort ? ` · ${esc(s.effort)}` : ""}</span>`}<span class="grow"></span>${meta ? `<span class="smeta">${meta}</span>` : ""}${pill(cls, word)}</div>
-      ${ss.status === "skipped" ? `<div class="sout">Nothing to fix, so this step was skipped.</div>` : ""}${ss.output ? outDetails(t, i + 1, ss.output) : ""}${s.agent === "approval" && ss.note ? `<div class="sout">Your note: ${esc(ss.note)}</div>` : ""}${ss.error ? `<div class="serr">${esc(ss.error)}</div>` : ""}</li>`;
+    return `<li class="cstep${now ? " now" : ""}"><div class="row${tap}"><span class="sn">${i + 1}</span><b>${esc(stepName(s))}</b>${s.agent === "approval" ? "" : `<span class="kchip${isCloud(s) ? " cloud" : ""}">${esc(s.agent === "switch-model" ? s.name ?? s.model : modelName(s.model))}${isCloud(s) ? '<span class="cl"> (cloud)</span>' : ""}${s.effort ? ` · ${esc(s.effort)}` : ""}</span>`}<span class="grow"></span>${meta ? `<span class="smeta">${meta}</span>` : ""}${pill(cls, word)}</div>
+      ${ss.status === "skipped" ? `<div class="sout">${s.agent === "switch-model" ? "No local step needed it, so the model was not switched." : "Nothing to fix, so this step was skipped."}</div>` : ""}${ss.output ? outDetails(t, i + 1, ss.output) : ""}${s.agent === "approval" && ss.note ? `<div class="sout">Your note: ${esc(ss.note)}</div>` : ""}${ss.error ? `<div class="serr">${esc(ss.error)}</div>` : ""}</li>`;
   }).join("");
   const from = t.continuesFrom ? `<div class="small muted" style="margin-top:8px;overflow-wrap:anywhere" title="${esc(t.continuesFrom)}">Continues from ${esc(fileName(t.continuesFrom))}</div>` : "";
   // The plan of record is an input of every step (the Judge's spec, Task Coder's tasks), so it is shown, not implied.
@@ -3244,7 +3245,7 @@ function nowJobHtml({ t, x, n, total, step, role }) {
   const doing = x ? `${x.doing}${x.since ? ` · ${dur(Date.now() - x.since)}` : ""}` : s?.processing ? "working" : "between turns";
   return `<div class="nowcard" ${x ? `data-sel="sess:${esc(x.id)}"` : `data-qtask="${esc(t.id)}"`} role="button" tabindex="0"><div class="row nowrap"><span class="dot live"></span><b class="brandt grow">Plodding</b><span class="mono muted small">${tshort(Date.now() - since)}</span></div>
     <div class="nc-title clamp2" data-qtask="${esc(t.id)}" title="Open in the queue">${esc(taskText(t))}</div>
-    <div class="nc-line clamp1">${esc([dname(t.dir), n ? `step ${n} of ${total}` : "", role, step && step.agent !== "approval" ? modelName(step.model) : ""].filter(Boolean).join(" · "))}</div>
+    <div class="nc-line clamp1">${esc([dname(t.dir), n ? `step ${n} of ${total}` : "", role, step && isWork(step) ? modelName(step.model) : ""].filter(Boolean).join(" · "))}</div>
     <div class="sbar" role="img" aria-label="Step ${n} of ${total}">${Array.from({ length: total }, (_, i) => `<i class="${cls(i)}"></i>`).join("")}</div>
     <div class="nc-doing clamp1" title="${esc(doing)}">${esc(doing)}</div>
     <div class="nc-stats">${mini("Speed", s?.processing && !s.readingPrompt ? tps(s.tps) : s?.readingPrompt ? `reading ${pct(s.promptDone)}` : "-")}${mini("Context", s?.processing ? `${kc(s.ctx)} / ${kc(s.nCtx || d.nCtx)}` : "-")}${mini("This step", `${stepFor}${x?.steps ? ` · ${x.steps} turns` : ""}`)}</div></div>`;
@@ -3340,14 +3341,15 @@ async function loadChainBits() {
 }
 const rules = () => chainRules ?? { withAutoCoders: (x) => x, chainWarnings: () => [], plannerMode: () => "auto" };
 const regAgent = (k) => agentsReg?.agents?.find((a) => a.key === k);
-const stepName = (s) => s.agent === "approval" ? "Approval" : regAgent(s.agent)?.label ?? s.agent.charAt(0).toUpperCase() + s.agent.slice(1);
+const stepName = (s) => s.agent === "approval" ? "Approval" : s.agent === "switch-model" ? "Switch model" : regAgent(s.agent)?.label ?? s.agent.charAt(0).toUpperCase() + s.agent.slice(1);
 const modelName = (m) => m === "local" ? "Local" : agentsReg?.models?.[m]?.label ?? m;
 /** "Planner (DeepSeek)" for a generated agent id like planner-deepseek; other ids (the run's own agents) as they are. */
 function agentLabel(id) {
   for (const a of agentsReg?.agents ?? []) for (const m of Object.keys(a.models ?? {})) if (id === `${a.key}-${m}`) return `${a.label} (${modelName(m)})`;
   return id;
 }
-const isCloud = (s) => s.agent !== "approval" && !!agentsReg?.models?.[s.model]?.cloud;
+const isWork = (s) => s.agent !== "approval" && s.agent !== "switch-model";   // as chainlogic.ts isWork
+const isCloud = (s) => isWork(s) && !!agentsReg?.models?.[s.model]?.cloud;
 let atSteps = [], atDrag = null, atOutputs = { dir: null, list: [] }, atEditId = null;   // atEditId: the queued job being edited (plan 2026-12-14-queue-edit)
 // "Continues from" follows the steps until the operator picks it (operator 2026-12-16): a chain that opens with a
 // Planner starts clean, any other continues from the newest output. atFromPicked: the folder it was picked in.
@@ -3420,8 +3422,7 @@ async function openAddTask(dir, mode) {
   $("#at-tpl").innerHTML = TEMPLATES.map(([k, name]) => `<option value="${k}" ${k === "change" ? "selected" : ""}>${esc(name)}</option>`).join("");
   const ms = nowd?.queue?.models ?? [];
   $("#at-model").innerHTML = ms.map((m) => `<option value="${esc(m.id)}">${esc(m.label)}</option>`).join("");
-  $("#at-menu").innerHTML = [...(agentsReg?.agents ?? []).filter((a) => madeModels(a.key).length).map((a) => [a.key, a.label, a.description]), ["approval", "Approval", "Pauses here: you approve, add a note for the next step, or stop"]]
-    .map(([k, l, d]) => `<button type="button" role="menuitem" data-sadd="${esc(k)}"><b>${esc(l)}</b><span>${esc(d ?? "")}</span></button>`).join("");
+  atMenu();
   $("#at-menu").hidden = true;
   atOutputs = { dir: null, list: [] }; atFromPicked = null;
   atEditId = null; atTouched = false; $("#at-dir").disabled = false; $("#at-submit").textContent = "Add to queue";
@@ -3432,7 +3433,7 @@ async function openAddTask(dir, mode) {
   $("#at-err").hidden = !missing;
   $("#at-submit").disabled = false;
   atTemplate();
-  api("/api/stack").then(async (r) => { if (r.ok) { stackd = await r.json(); addTaskInfo(); } }).catch(() => {});   // the model tags; not waited for
+  api("/api/stack").then(async (r) => { if (r.ok) { stackd = await r.json(); atMenu(); atSteps.some((s) => s.agent === "switch-model") ? atRender() : addTaskInfo(); } }).catch(() => {});   // the model tags; not waited for
   $("#addtask").showModal();
   setTimeout(() => $("#at-text").focus(), 30);
 }
@@ -3463,7 +3464,7 @@ const atTpl = () => TEMPLATES.find(([k]) => k === $("#at-tpl").value) ?? TEMPLAT
 const made = (k, m) => !Array.isArray(agentsReg?.generated) || agentsReg.generated.includes(`${k}-${m}`);
 const madeModels = (k) => Object.keys(regAgent(k)?.models ?? {}).filter((m) => made(k, m));
 /** A preset's step on a model that was not made moves to the agent's local model, or goes when it has none. */
-const onMade = (s) => s.agent === "approval" || made(s.agent, s.model) ? s : made(s.agent, "local") ? { ...s, model: "local" } : null;
+const onMade = (s) => !isWork(s) || made(s.agent, s.model) ? s : made(s.agent, "local") ? { ...s, model: "local" } : null;
 const tplSteps = (t) => rules().withAutoCoders(t[2].map((s) => onMade({ ...s })).filter(Boolean));
 // Effort per local Planner, Coder and Judge step (plan 2026-12-15-coder-effort-dropdown): the loaded model's own level (its preset) unless
 // the operator picks one (operator 2026-12-22; was High). A step without a pick carries no effort.
@@ -3477,6 +3478,15 @@ function atModelTags(on) {
   $("#at-mtags").hidden = !m;
   $("#at-mtags").innerHTML = m ? `<span class="small muted">Local model</span><span class="kchip" title="Local steps run on this model">${esc(m.name)}</span>${eff ? `<span class="kchip" title="How much it thinks when a Planner or Coder step says Model default">${esc(eff)} effort</span>` : ""}` : "";
 }
+/** The + menu: every agent that was made, Approval, and Switch model when there is another model to switch to (plan
+ *  2026-12-25-switch-model-step). */
+function atMenu() {
+  $("#at-menu").innerHTML = [...(agentsReg?.agents ?? []).filter((a) => madeModels(a.key).length).map((a) => [a.key, a.label, a.description]), ["approval", "Approval", "Pauses here: you approve, add a note for the next step, or stop"],
+    ...((stackd?.models ?? []).length > 1 ? [["switch-model", "Switch model", "Loads another local model for the local steps after it"]] : [])]
+    .map(([k, l, d]) => `<button type="button" role="menuitem" data-sadd="${esc(k)}"><b>${esc(l)}</b><span>${esc(d ?? "")}</span></button>`).join("");
+}
+/** The local model at step i of the form: the last switch before it, else the active one. */
+const atModelAt = (i) => { const id = atSteps.slice(0, i).findLast((s) => s.agent === "switch-model")?.model; return stackd?.models?.find((m) => id ? m.id === id : m.live); };
 let atTplPrev = "change", atTouched = false;   // atTouched: the text box was left once, so "nothing to work from" may show
 function atTemplate() {
   atTplPrev = $("#at-tpl").value;
@@ -3484,8 +3494,10 @@ function atTemplate() {
   atRender();
 }
 function atChip(s, i) {
-  const ms = madeModels(s.agent), name = stepName(s);
-  const model = s.agent === "approval" ? "" : ms.length > 1
+  const ms = madeModels(s.agent), name = stepName(s), sw = s.agent === "switch-model", all = stackd?.models ?? [], to = sw ? all.find((m) => m.id === s.model) : null;
+  const model = s.agent === "approval" ? "" : sw
+    ? `<span class="dd"><select data-smodel="${i}" aria-label="Model for step ${i + 1}, ${esc(name)}">${to ? "" : `<option value="${esc(s.model)}" selected>${esc(s.name ?? s.model)}</option>`}${all.map((m) => `<option value="${esc(m.id)}" ${m === to ? "selected" : ""}>${esc(m.name)}</option>`).join("")}</select></span>${to?.setup?.effort ? `<span class="kchip" title="How much it thinks when a step after this says Model default">${esc(effortName(to.setup.effort))} effort</span>` : ""}`
+    : ms.length > 1
     ? `<span class="dd"><select data-smodel="${i}" aria-label="Model for step ${i + 1}, ${esc(name)}">${ms.map((m) => `<option value="${esc(m)}" ${m === s.model ? "selected" : ""}>${esc(modelName(m))}${agentsReg.models?.[m]?.cloud ? " (cloud)" : ""}</option>`).join("")}</select></span>`
     : `<span class="smodel">${esc(modelName(s.model))}</span>`;
   // A Visual Review is rounds of review then Coder (plan 2026-12-14-art-review-agent): the chip carries the rounds.
@@ -3495,7 +3507,7 @@ function atChip(s, i) {
   const effort = takesEffort(s)
     ? `<span class="dd"><select data-seffort="${i}" aria-label="Effort for step ${i + 1}, ${esc(name)}${s.agent === "visual-review" ? "'s Coder" : ""}" title="How hard the local model thinks">${EFFORT_LEVELS.map(([v, l]) => `<option value="${v}" ${v === effortOf(s) ? "selected" : ""}>${l}</option>`).join("")}</select></span>`
     : "";
-  return `<div class="stepchip${isCloud(s) ? " cloud" : ""}${s.agent === "approval" ? " appr" : ""}" draggable="true" data-si="${i}" title="Drag to move"><b>${esc(name)}</b><span class="sctl">${model}${rounds}${effort}</span><button type="button" class="smove" data-smove="${i}" data-by="-1" aria-label="Move step ${i + 1}, ${esc(name)}, up" ${i ? "" : "disabled"}>&#9650;</button><button type="button" class="smove" data-smove="${i}" data-by="1" aria-label="Move step ${i + 1}, ${esc(name)}, down" ${i < atSteps.length - 1 ? "" : "disabled"}>&#9660;</button><button type="button" data-sdel="${i}" aria-label="Remove step ${i + 1}, ${esc(name)}" title="Remove">&times;</button></div>`;
+  return `<div class="stepchip${isCloud(s) ? " cloud" : ""}${isWork(s) ? "" : " appr"}" draggable="true" data-si="${i}" title="Drag to move"><b>${esc(name)}</b><span class="sctl">${model}${rounds}${effort}</span><button type="button" class="smove" data-smove="${i}" data-by="-1" aria-label="Move step ${i + 1}, ${esc(name)}, up" ${i ? "" : "disabled"}>&#9650;</button><button type="button" class="smove" data-smove="${i}" data-by="1" aria-label="Move step ${i + 1}, ${esc(name)}, down" ${i < atSteps.length - 1 ? "" : "disabled"}>&#9660;</button><button type="button" data-sdel="${i}" aria-label="Remove step ${i + 1}, ${esc(name)}" title="Remove">&times;</button></div>`;
 }
 function atRender() {
   $("#at-chain").innerHTML = atSteps.map(atChip).join(`<span class="sarrow" aria-hidden="true">&rsaquo;</span>`)
@@ -3523,15 +3535,17 @@ async function atFetchOutputs(dir) {
 function addTaskInfo() {
   const f = $("#atform"), dir = f.dir.value, prio = f.priority.value || "normal", q = nowd?.queue;
   // As the runner reads it: a chain that opens (after any Approval) with a review takes the text as your findings.
-  const review = ["judge", "quick-review", "investigate"].includes(atSteps.find((s) => s.agent !== "approval")?.agent);
+  const review = ["judge", "quick-review", "investigate"].includes(atSteps.find(isWork)?.agent);
   $("#at-textlabel").textContent = review ? "Your findings (optional)" : "What should happen?";
   $("#at-text").placeholder = review ? "What you saw while playing: what you did, what happened, what you expected. Fixed with the review's findings." : "Describe the bug as you see it, or the change you want.";
   const local = atSteps.some((s) => s.model === "local" || s.agent === "visual-review");
   $("#at-modelrow").hidden = (q?.models ?? []).length < 2 || !local;
-  atModelTags(local && ($("#at-modelrow").hidden || f.model.value === "default"));
+  // The tags name the model the chain starts on: a Switch model step carries its own.
+  const sw1 = atSteps.findIndex((s) => s.agent === "switch-model"), start = sw1 < 0 ? local : atSteps.slice(0, sw1).some((s) => s.model === "local" || s.agent === "visual-review");
+  atModelTags(start && ($("#at-modelrow").hidden || f.model.value === "default"));
   $("#at-fromrow").hidden = !dir;
   if (dir) atLoadOutputs(dir);
-  if (dir && atFromPicked !== dir && atOutputs.dir === dir) f.from.value = atSteps.find((s) => s.agent !== "approval")?.agent === "planner" ? "" : (atOutputs.list[0]?.id ?? "");
+  if (dir && atFromPicked !== dir && atOutputs.dir === dir) f.from.value = atSteps.find(isWork)?.agent === "planner" ? "" : (atOutputs.list[0]?.id ?? "");
   $("#at-fromx").hidden = !f.from.value;
   const cloud = atSteps.filter(isCloud);
   $("#at-cloud").hidden = !cloud.length;
@@ -3550,6 +3564,7 @@ function addTaskInfo() {
   if (q?.paused) txt += " The queue is paused.";
   if (atSteps.some((s, i) => s.agent === "planner" && rules().plannerMode(atSteps, i) === "ask")) txt += " The Planner stops to ask you its questions.";
   if (atSteps.some((s) => s.agent === "approval")) txt += " It waits for you at each Approval.";
+  if (sw1 >= 0) txt += " Each model switch takes about a minute; your active model comes back afterwards.";
   const mid = f.model?.value;
   if (!$("#at-modelrow").hidden && mid && mid !== (q?.loaded ?? "default")) txt += ` The queue loads ${(q?.models ?? []).find((m) => m.id === mid)?.label ?? mid} first (about a minute), and the live coder again when the queue is empty.`;
   $("#at-info").innerHTML = `${ic(ICON.info, 14)}<span>${esc(txt)}</span>`;
@@ -3589,7 +3604,7 @@ async function submitAddTask(e) {
   });
   row.addEventListener("change", (e) => {
     const m = e.target.closest("[data-smodel]");
-    if (m) { const i = Number(m.dataset.smodel); atSteps[i] = { ...atSteps[i], model: m.value }; if (!takesEffort(atSteps[i])) delete atSteps[i].effort; atRender(); }
+    if (m) { const i = Number(m.dataset.smodel); atSteps[i] = { ...atSteps[i], model: m.value }; if (atSteps[i].agent === "switch-model") atSteps[i].name = stackd?.models?.find((x) => x.id === m.value)?.name ?? m.value; if (!takesEffort(atSteps[i])) delete atSteps[i].effort; atRender(); }
     const r = e.target.closest("[data-srounds]");
     if (r) { const i = Number(r.dataset.srounds); atSteps[i] = { ...atSteps[i], rounds: Number(r.value) }; atRender(); }
     const ef = e.target.closest("[data-seffort]");
@@ -3601,6 +3616,11 @@ async function submitAddTask(e) {
     // A Judge or Quick Review brings its Coder (the operator can remove it); added at the end, so nothing follows it yet.
     const k = b.dataset.sadd;
     // A new Judge or Planner starts on Opus (operator 2026-12-15, 2026-12-19) when there is one; others on their first model.
+    if (k === "switch-model") {   // starts on a model that is not the one the steps before it run on
+      const at = atModelAt(atSteps.length), m = stackd.models.find((x) => x !== at);
+      atSteps.push({ agent: k, model: m.id, name: m.name });
+      $("#at-menu").hidden = true; atRender(); return;
+    }
     const ns = stp(k, (k === "judge" || k === "planner") && made(k, "opus") ? "opus" : madeModels(k)[0] ?? "local");
     if (k === "visual-review") ns.rounds = 2;   // its Coder is built into each round
     atSteps.push(...rules().withAutoCoders([ns]));

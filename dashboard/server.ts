@@ -1276,7 +1276,7 @@ async function costOfTask(t: any) {
   const byId = new Map(all.map((s) => [s.id, s]));
   return chainCost(ids, (id) => { const s = byId.get(id); return s ? sumOf(s) : sums[id] ?? null; });
 }
-const agentLabel = (key: string) => (readJson(join(here, "..", "opencode", "agents.json"))?.agents ?? []).find((a: any) => a.key === key)?.label ?? key.replace(/^./, (c) => c.toUpperCase());
+const agentLabel = (key: string) => (readJson(join(here, "..", "opencode", "agents.json"))?.agents ?? []).find((a: any) => a.key === key)?.label ?? key.replace(/^./, (c) => c.toUpperCase()).replace(/-/g, " ");
 const projectName = (dir: string) => { const f = basename(String(dir).replace(/\\/g, "/")); return names()[f] ?? f; };
 const shortT = (s: string) => { const one = String(s ?? "").split(/\n/)[0].trim(); return one.length > 70 ? one.slice(0, 69).replace(/\s+\S*$/, "") + "..." : one; };
 let lastSnaps: Map<string, TaskSnap> | null = null;

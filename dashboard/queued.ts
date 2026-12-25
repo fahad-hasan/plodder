@@ -9,9 +9,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { createResolver } from "./modelserver";
+import { createResolver, modelLoads } from "./modelserver";
 import { createQueue } from "./queue";
-import { dataDir, projectsRootOf, repoRoot, stackRaw } from "../stack/paths";
+import { dataDir, dataPath, projectsRootOf, repoRoot, stackRaw } from "../stack/paths";
 import { readStack } from "../stack/stack";
 
 const here = import.meta.dir;
@@ -54,6 +54,8 @@ const server = createResolver(cfg);
 async function sampleSlots() {
   try { slotBusy = !!(await server.slots())?.slots.some((x) => x.is_processing); } catch { slotBusy = false; }
 }
+/** The model stack.ps1 last brought up, by its log (as the dashboard names sessions' models); null when it cannot say. */
+const lastLoaded = () => { try { return modelLoads(readFileSync(dataPath("logs", "llm-stack.log"), "utf8")).at(-1)?.name ?? null; } catch { return null; } };
 const json = (x: unknown, status = 200) => new Response(JSON.stringify(x), { status, headers: { "Content-Type": "application/json" } });
 
 type Queue = ReturnType<typeof createQueue>;
@@ -92,7 +94,7 @@ export const handler = (queue: Queue) => async (req: Request): Promise<Response>
 if (import.meta.main) {
   setInterval(sampleSlots, 2000);
   sampleSlots();
-  const queue = createQueue({ harnessDir: repoRoot(), dataDir: dataDir(), roots: cfg.roots, opencode: cfg.opencode, authHeader, sessions, isBusy, slotBusy: () => slotBusy });
+  const queue = createQueue({ harnessDir: repoRoot(), dataDir: dataDir(), roots: cfg.roots, opencode: cfg.opencode, authHeader, sessions, isBusy, slotBusy: () => slotBusy, lastLoaded });
   Bun.serve({ hostname: "127.0.0.1", port: cfg.queuePort, fetch: handler(queue) });
   console.log(`${new Date().toISOString()} queue service on 127.0.0.1:${cfg.queuePort}`);
 }
