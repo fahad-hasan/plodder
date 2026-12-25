@@ -815,6 +815,22 @@ describe("runChain", () => {
     expect(b.prompts("coder-local").length).toBe(1);
   });
 
+  // 40 % of job time was fix rounds that started without knowing what the Coder before had done (Fable review 2026-12-25).
+  test("a Coder fixing review findings also gets the report of the Coder before the reviews, after the findings", async () => {
+    const f = chainFile([coder, { agent: "judge", model: "local" }, { agent: "approval" }, { agent: "judge", model: "local" }, coder, { agent: "judge", model: "local" }, coder]);
+    let c = 0, j = 0;
+    const b = new FakeBackend(root, ({ agent }) => (agent.startsWith("judge") ? `NOTES\n- [major] BUG-${++j}` : `REPORT-${++c} pause key added in ui.js.`));
+    await runChain(f, deps(b));
+    setState(f, (s) => { (s.steps[2] as any).approved = true; });
+    expect((await runChain(f, deps(b))).result).toBe("done");
+    const [first, second, third] = b.prompts("coder-local").map((x) => x.text!);
+    expect(first).not.toContain("EARLIER CODER");
+    expect(second).toContain("REPORT-1");
+    expect(second.indexOf("BUG-2")).toBeLessThan(second.indexOf("REPORT-1"));
+    expect(third).toContain("REPORT-2");
+    expect(third).not.toContain("REPORT-1");
+  });
+
   test("stopped on a step ends the chain stopped", async () => {
     const f = chainFile([coder, approval, coder]);
     const b = new FakeBackend(root, () => "Done.");

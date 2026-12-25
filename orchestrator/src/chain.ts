@@ -266,6 +266,16 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
     if (!existsSync(chain.input)) throw new Error(`input file not found: ${chain.input}`);
     return [{ label: labelOfPath(chain.input), path: chain.input, text: readText(chain.input) }];
   }
+  /** For a Coder that fixes review findings: the report of the Coder whose work was reviewed, so it need not work out
+   *  again what was changed and why (fix rounds were 40 % of job time; Fable review 2026-12-25). */
+  const reviewedReport = (i: number) => {
+    const revs = isCoder(i) ? reviewsBefore(i) : [];
+    if (!revs.length) return "";
+    let j = revs[0] - 1;
+    while (j >= 0 && chain.steps[j].agent === "approval") j--;
+    const b = j >= 0 && isCoder(j) ? blockOf(j) : [];
+    return b.length ? `EARLIER CODER'S REPORT (what was done before the review and how it was checked; where a finding says otherwise, trust the finding):\n\n${blocksText(b)}` : "";
+  };
   // The operator's notes (plan 2026-12-18-chain-messages): every earlier Approval's note and every message sent from
   // Plodder (messages.jsonl, appended by the queue) reach each later step; a step's input marks the messages seen.
   const msgF = join(cdir, "messages.jsonl");
@@ -387,7 +397,7 @@ export async function runChain(file: string, deps: ChainDeps): Promise<ChainStat
   // operator 2026-12-16). A Planner after a Judge, or continuing another chain's output, still gets both.
   const freshPlanner = (i: number) => chain.steps[i].agent === "planner" && i === firstWork && !chain.input;
   const stepInput = (i: number) => [
-    requestText(), blocksText(inputBlocks(i)), freshPlanner(i) ? "" : newerText(),
+    requestText(), blocksText(inputBlocks(i)), reviewedReport(i), freshPlanner(i) ? "" : newerText(),
     st.planOfRecord && !freshPlanner(i) ? `Plan of record: ${st.planOfRecord}` : "", noteText(i), imagesText(), shotsText(i),
     isCoder(i) ? mapText() : "", isCoder(i) ? guide("Build") : "",
   ].filter(Boolean).join("\n\n");
