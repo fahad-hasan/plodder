@@ -24,7 +24,7 @@ foreach ($m in (Get-Content (Join-Path (Get-PlodderRoot) 'stack.json') -Raw | Co
 
 # 2. The Q6: Strata's drafting, this PC's tunings through --set, saved under its name; nothing drafting-specific.
 $a = ArgsOf 'tcap-q6-k'
-foreach ($w in '--drafting dflash2', '--effort xhigh', '--set vram-reserve-mib=1536', '--set STRATA_RESIDENT_HEADROOM_GIB=4',
+foreach ($w in '--drafting dflash2', '--effort high', '--set vram-reserve-mib=1536', '--set STRATA_RESIDENT_HEADROOM_GIB=4',
                '--set STRATA_PLE_AUTO_RAM=0', '--model UD-Q6_K_XL', '--context 256k', '--vision on', '--port 8890') {
     Check "q6: $w" ([bool]($a -match [regex]::Escape($w))) $true
 }

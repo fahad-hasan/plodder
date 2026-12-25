@@ -18,7 +18,8 @@
 #   NCX_TMAX=256, NCX_SCRATCH_MAX=16               less working space, more experts on the card: reads about 8 % faster
 #   spec=1, NCX_SPEC_MTP=1, NCX_SPEC_SAMPLED=1     drafting, on although only 18 % of the experts are on the card (Strata
 #                                                  waits for 40 %) and at any temperature: 32 -> 39 tok/s (2026-12-24)
-# Effort low: max took 4 times as long on a real job.
+# Effort: NemoChonk low, because max took 4 times as long on a real job. Q6 high: xhigh passed no more of the bench and
+# took a little longer (0.945 against 0.888 and 0.919; plan 2026-12-15-stack-speed-tests).
 # The Q6 needs no --ple: Strata reads ThinkingCap's part 2, the Q8_0 n-gram table.
 #
 # Stop the model first (Stop model), then:
@@ -43,7 +44,7 @@ param(
 $known = @{
     'tcap-iq3-xxs' = @{ model = 'GSQ-RCO-IQ3_XXS'; effort = 'high'; reserve = 1280
         path = 'D:\Models\Qwen4_ThinkingCap_IQ3_XXS\strata-names\Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf' }
-    'tcap-q6-k'    = @{ model = 'UD-Q6_K_XL'; effort = 'xhigh'; reserve = 1536; extra = @('STRATA_RESIDENT_PIN=0')
+    'tcap-q6-k'    = @{ model = 'UD-Q6_K_XL'; effort = 'high'; reserve = 1536; extra = @('STRATA_RESIDENT_PIN=0')
         path = 'D:\Models\Qwen4_ThinkingCap_Q6_K\strata-names\Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf' }
     # Strata's own download, so no path; no picture reader.
     'nemochonk-compact' = @{ model = 'Compact'; effort = 'low'; family = 'nemochonk'; vision = 'off'; drafting = 'mtp'
