@@ -463,6 +463,22 @@ function startEnv() {
       await mp.screenshot({ path: path.join(OUT, 'switch-stats.png') }).catch(() => {});
       await mp.close();
     }
+    // The Add task form names the local model and its own effort, as tags (operator 2026-12-25): what "Model default" means.
+    {
+      const tp = await browser.newPage({ viewport: { width: 1200, height: 900 } });
+      const setup = (effort) => ({ vision: 'cpu', effort, drafting: 'DFlash2' });
+      await tp.route('**/api/stack', (r) => r.fulfill({ json: { live: 'b', canEdit: true, errors: [], models: [{ id: 'a', name: 'Dry IQ3', live: false, setup: setup('low') }, { id: 'b', name: 'Dry Q6', live: true, setup: setup('xhigh') }] } }));
+      await tp.goto(`${DASH}/#queue`); await tp.waitForSelector('[data-addtask]', { timeout: 20_000 });
+      await tp.evaluate(() => openAddTask('', 'pick')); await tp.waitForSelector('#at-mtags .kchip', { timeout: 5000 }).catch(() => {});
+      expect('add task: the active model and its effort as tags', (await tp.locator('#at-mtags .kchip').allInnerTexts()).join(' | '), 'Dry Q6 | Extra high effort');
+      await tp.screenshot({ path: path.join(OUT, 'addtask-tags.png') });
+      await tp.setViewportSize({ width: 390, height: 844 }); await tp.waitForTimeout(300);
+      expect('add task: the tags fit a phone', String(await tp.locator('#at-mtags').evaluate((x) => x.scrollWidth <= x.clientWidth)), 'true');
+      await tp.screenshot({ path: path.join(OUT, 'addtask-tags-phone.png') });
+      await tp.evaluate(() => { atSteps = [{ agent: 'judge', model: 'opus' }]; atRender(); });
+      expect('add task: no tags when no step runs locally', String(await tp.locator('#at-mtags').isVisible()), 'false');
+      await tp.close();
+    }
     // A bad stack.json (plan 2026-12-19-plodder-takeover-plan, Task 3): the Model card lists its problems, one line each,
     // and the page keeps working.
     {

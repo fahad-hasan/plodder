@@ -619,6 +619,7 @@
   #addtask textarea:focus, #addtask select:focus, .opt input[type=text]:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
   /* Chain builder (plan 2026-12-12-agent-chains): step chips you drag, a model per chip, + adds from the agent menu */
   .chain { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 12px; }
+  .at-mtags:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
   .stepchip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 10px; padding: 5px 6px 5px 10px; background: var(--bg); cursor: grab; user-select: none; }
   .stepchip b { font-size: var(--t-small); font-weight: 600; white-space: nowrap; }
   .stepchip.cloud { border-color: var(--warn); }
@@ -856,6 +857,7 @@
   <div class="kdesc" id="at-kdesc" aria-live="polite"></div>
   <div class="chain" id="at-chain" aria-label="Steps, in order. Drag a step to move it."></div>
   <div class="amenu" id="at-menu" role="menu" aria-label="Add a step" hidden></div>
+  <div class="at-mtags" id="at-mtags" hidden></div>
   <ul class="warns" id="at-warn" aria-live="polite"></ul>
   <div id="at-fromrow" hidden><label class="flabel" for="at-from">Continues from</label>
     <div class="fromrow"><span class="dd"><select id="at-from" name="from"></select></span><button type="button" class="btn2" id="at-fromx" title="Start clean" aria-label="Start clean">&times;</button></div></div>
@@ -2521,7 +2523,7 @@ function modelCardHtml(d) {
   // part of the running one off the card, which halves its speed until it is restarted.
   const tag = (t, tip, cls = "") => `<span class="kchip${cls}" title="${esc(tip)}">${t}</span>`;
   const tags = (m) => {
-    const s = m.setup, off = m.live && !down && !busy ? stackd.offCard : null, eff = EFFORT_LEVELS.find(([k]) => k && k === s?.effort)?.[1] ?? s?.effort;
+    const s = m.setup, off = m.live && !down && !busy ? stackd.offCard : null, eff = effortName(s?.effort);
     const h = !s ? "" : tag(s.vision ? "Vision" : "No vision", s.vision ? `Reads screenshots and pictures, on the ${s.vision === "cpu" ? "CPU" : "graphics card"}` : "Cannot see screenshots or pictures")
       + (eff ? tag(`${esc(eff)} effort`, "How much it thinks when a job says Model default") : "") + tag(s.drafting ? esc(s.drafting) : "No drafting", s.drafting ? "A small helper model guesses ahead, so it writes faster" : "No helper model guessing ahead");
     const w = off ? `<span class="small warnt mdl-off">${ic(ICON.warn, 14)} ${off.toFixed(1)} GB moved off the card, so it writes slower. Restart the model when it is idle.</span>` : "";
@@ -3430,6 +3432,7 @@ async function openAddTask(dir, mode) {
   $("#at-err").hidden = !missing;
   $("#at-submit").disabled = false;
   atTemplate();
+  api("/api/stack").then(async (r) => { if (r.ok) { stackd = await r.json(); addTaskInfo(); } }).catch(() => {});   // the model tags; not waited for
   $("#addtask").showModal();
   setTimeout(() => $("#at-text").focus(), 30);
 }
@@ -3467,6 +3470,13 @@ const tplSteps = (t) => rules().withAutoCoders(t[2].map((s) => onMade({ ...s }))
 const EFFORT_LEVELS = [["", "Model default"], ["low", "Low"], ["high", "High"], ["xhigh", "Extra high"]];
 const takesEffort = (s) => rules().takesEffort ? rules().takesEffort(s) : (["planner", "coder", "task-coder", "judge"].includes(s.agent) && s.model === "local") || s.agent === "visual-review";
 const effortOf = (s) => s.effort ?? "";
+const effortName = (e) => EFFORT_LEVELS.find(([k]) => k && k === e)?.[1] ?? e;
+/** The active local model and its own effort as tags (operator 2026-12-25), so "Model default" says what it is. */
+function atModelTags(on) {
+  const m = on ? stackd?.models?.find((x) => x.live) : null, eff = effortName(m?.setup?.effort);
+  $("#at-mtags").hidden = !m;
+  $("#at-mtags").innerHTML = m ? `<span class="small muted">Local model</span><span class="kchip" title="Local steps run on this model">${esc(m.name)}</span>${eff ? `<span class="kchip" title="How much it thinks when a Planner or Coder step says Model default">${esc(eff)} effort</span>` : ""}` : "";
+}
 let atTplPrev = "change", atTouched = false;   // atTouched: the text box was left once, so "nothing to work from" may show
 function atTemplate() {
   atTplPrev = $("#at-tpl").value;
@@ -3516,7 +3526,9 @@ function addTaskInfo() {
   const review = ["judge", "quick-review", "investigate"].includes(atSteps.find((s) => s.agent !== "approval")?.agent);
   $("#at-textlabel").textContent = review ? "Your findings (optional)" : "What should happen?";
   $("#at-text").placeholder = review ? "What you saw while playing: what you did, what happened, what you expected. Fixed with the review's findings." : "Describe the bug as you see it, or the change you want.";
-  $("#at-modelrow").hidden = (q?.models ?? []).length < 2 || !atSteps.some((s) => s.model === "local" || s.agent === "visual-review");
+  const local = atSteps.some((s) => s.model === "local" || s.agent === "visual-review");
+  $("#at-modelrow").hidden = (q?.models ?? []).length < 2 || !local;
+  atModelTags(local && ($("#at-modelrow").hidden || f.model.value === "default"));
   $("#at-fromrow").hidden = !dir;
   if (dir) atLoadOutputs(dir);
   if (dir && atFromPicked !== dir && atOutputs.dir === dir) f.from.value = atSteps.find((s) => s.agent !== "approval")?.agent === "planner" ? "" : (atOutputs.list[0]?.id ?? "");
